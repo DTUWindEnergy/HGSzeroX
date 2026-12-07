@@ -3,6 +3,12 @@
 #include <sstream>
 #include <stdexcept>
 
+// Inserts after the equal elements, as std::multiset::insert does
+static void insertByProximity(std::vector < std::pair < double, Individual * > > & proximity, const std::pair < double, Individual * > & entry)
+{
+	proximity.insert(std::upper_bound(proximity.begin(), proximity.end(), entry), entry);
+}
+
 void Population::generatePopulation()
 {
 	// Individuals given before the run count towards the initial population, so that supplying
@@ -51,8 +57,8 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
 	for (Individual * myIndividual2 : subpop)
 	{
 		double myDistance = brokenPairsDistance(*myIndividual,*myIndividual2);
-		myIndividual2->indivsPerProximity.insert({ myDistance, myIndividual });
-		myIndividual->indivsPerProximity.insert({ myDistance, myIndividual2 });
+		insertByProximity(myIndividual2->indivsPerProximity, { myDistance, myIndividual });
+		insertByProximity(myIndividual->indivsPerProximity, { myDistance, myIndividual2 });
 	}
 
 	// Identify the correct location in the subpopulation and insert the individual
@@ -128,12 +134,14 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	// Removing the individual from the population and freeing memory
 	pop.erase(pop.begin() + worstIndividualPosition); 
 
-	// Cleaning its distances from the other individuals in the population
-	for (Individual * indiv2 : pop)
+	// Cleaning its distances from the other individuals in the population. Distances are recorded
+	// on both sides, so each entry of the removed individual locates the matching entry exactly.
+	for (const std::pair < double, Individual * > & entry : worstIndividual->indivsPerProximity)
 	{
-		auto it = indiv2->indivsPerProximity.begin();
-		while (it->second != worstIndividual) ++it;
-		indiv2->indivsPerProximity.erase(it);
+		std::vector < std::pair < double, Individual * > > & proximity = entry.second->indivsPerProximity;
+		auto it = std::lower_bound(proximity.begin(), proximity.end(), std::pair < double, Individual * >(entry.first, worstIndividual));
+		if (it == proximity.end() || it->second != worstIndividual) throw std::logic_error("Asymmetric proximity structure: this should not occur in HGS");
+		proximity.erase(it);
 	}
 
 	// Freeing memory
