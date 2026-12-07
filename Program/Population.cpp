@@ -56,7 +56,6 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
 		if (indiv.eval.penalizedCost < bestSolutionOverall.eval.penalizedCost - MY_EPSILON)
 		{
 			bestSolutionOverall = indiv;
-			searchProgress.push_back({ clock() - params.startTime , bestSolutionOverall.eval.penalizedCost });
 		}
 		return true;
 	}
@@ -266,32 +265,6 @@ double Population::getAverageCost(const SubPopulation & pop)
 	for (int i = 0; i < size; i++) average += pop[i]->eval.penalizedCost;
 	if (size > 0) return average / (double)size;
 	else return -1.0;
-}
-
-void Population::exportSearchProgress(std::string fileName, std::string instanceName)
-{
-	std::ofstream myfile(fileName);
-	for (std::pair<clock_t, double> state : searchProgress)
-		myfile << instanceName << ";" << params.ap.seed << ";" << state.second << ";" << (double)state.first / (double)CLOCKS_PER_SEC << std::endl;
-}
-
-void Population::exportCVRPLibFormat(const Individual & indiv, std::string fileName)
-{
-	std::ofstream myfile(fileName);
-	if (myfile.is_open())
-	{
-		for (int k = 0; k < (int)indiv.chromR.size(); k++)
-		{
-			if (!indiv.chromR[k].empty())
-			{
-				myfile << "Route #" << k + 1 << ":"; // Route IDs start at 1 in the file format
-				for (int i : indiv.chromR[k]) myfile << " " << i;
-				myfile << std::endl;
-			}
-		}
-		myfile << "Cost " << indiv.eval.penalizedCost << std::endl;
-	}
-	else std::cout << "----- IMPOSSIBLE TO OPEN: " << fileName << std::endl;
 }
 
 Population::Population(Params & params, Split & split, LocalSearch & localSearch) : params(params), split(split), localSearch(localSearch), bestSolutionRestart(params), bestSolutionOverall(params)
