@@ -72,7 +72,7 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 	// Find the adequate subpopulation in relation to the individual feasibility
 	SubPopulation & subpop = (indiv.eval.isSearchFeasible) ? feasibleSubpop : infeasibleSubpop;
 
-	// Create a copy of the individual and updade the proximity structures calculating inter-individual distances
+	// Create a copy of the individual and update the proximity structures calculating inter-individual distances
 	Individual * myIndividual = new Individual(indiv);
 	if (!indiv.eval.isSearchFeasible) myIndividual->discoveryTime = params.elapsedSeconds();
 	bool hasClone = false;
@@ -97,7 +97,7 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 	while (place > 0 && subpop[place - 1]->eval.penalizedCost > indiv.eval.penalizedCost - MY_EPSILON) place--;
 	subpop.emplace(subpop.begin() + place, myIndividual);
 
-	// Trigger a survivor selection if the maximimum subpopulation size is exceeded
+	// Trigger a survivor selection if the maximum subpopulation size is exceeded
 	if ((int)subpop.size() > params.ap.mu + params.ap.lambda)
 		while ((int)subpop.size() > params.ap.mu)
 			removeWorstBiasedFitness(subpop);
@@ -135,19 +135,35 @@ double Population::outputThreshold() const
 {
 	// Detours are a small part of the length, so a solution much longer than the best one cannot be
 	// shorter than it once detoured: only those within 1% of the best are worth repairing
-	double threshold = ((int)feasiblePool.size() >= params.ap.poolSize) ? feasiblePool.back()->eval.length : 1.e30;
+	double threshold = ((int)feasiblePool.size() >= params.ap.poolSize) ? feasiblePool.back().length : 1.e30;
 	if (bestSolutionOverall.eval.isFeasible) threshold = std::min<double>(threshold, 1.01 * bestSolutionOverall.eval.length);
 	return threshold;
 }
 
 bool Population::needsCrossingRepair(const Individual & indiv) const
 {
-	return indiv.eval.isSearchFeasible && indiv.eval.nbCrossings > 0 && indiv.eval.length < outputThreshold();
+	if (!indiv.eval.isSearchFeasible || indiv.eval.nbCrossings <= 0 || indiv.eval.length >= outputThreshold())
+		return false;
+	if (repairedCrossingHashes &&
+		std::binary_search(repairedCrossingHashes->begin(), repairedCrossingHashes->end(), indiv.linkBits.hash))
+		return false;
+	return true;
+}
+
+void Population::recordCrossingRepair(uint64_t linkHash)
+{
+	if (repairedCrossingHashes && std::binary_search(repairedCrossingHashes->begin(), repairedCrossingHashes->end(), linkHash))
+		return;
+	auto updated = repairedCrossingHashes ? std::make_shared<std::vector<uint64_t>>(*repairedCrossingHashes) : std::make_shared<std::vector<uint64_t>>();
+	auto pos = std::lower_bound(updated->begin(), updated->end(), linkHash);
+	updated->insert(pos, linkHash);
+	repairedCrossingHashes = std::move(updated);
 }
 
 bool Population::repairCrossings(const Individual & indiv)
 {
 	if (!needsCrossingRepair(indiv)) return false;
+	recordCrossingRepair(indiv.linkBits.hash);
 	Individual repaired = indiv;
 	if (!localSearch.repairCrossings(repaired)) return false;
 	return addIndividual(repaired, false);
@@ -235,6 +251,7 @@ void Population::reset()
 	for (Individual * indiv : infeasibleSubpop) release(indiv);
 	feasibleSubpop.clear();
 	infeasibleSubpop.clear();
+	repairedCrossingHashes.reset();
 	bestSolutionRestart = Individual(params);
 }
 
@@ -310,11 +327,12 @@ const Individual * Population::getBestInfeasible ()
 	else return NULL ;
 }
 
-const Individual * Population::resultCandidate()
+Individual * Population::resultCandidate()
 {
-	if (auto best = getBestFound()) return best;
+	if (bestSolutionOverall.eval.isFeasible) return &bestSolutionOverall;
 	if (crossingFallback) return crossingFallback.get();
-	return getBestInfeasible();
+	if (!infeasibleSubpop.empty()) return infeasibleSubpop[0];
+	return NULL;
 }
 
 const Individual * Population::getBestFound()
@@ -333,9 +351,9 @@ std::vector < const Individual * > Population::getInfeasibleSubpop() const
 	return std::vector < const Individual * >(infeasibleSubpop.begin(), infeasibleSubpop.end());
 }
 
-std::vector < const Individual * > Population::getFeasiblePool() const
+const std::vector < PoolRecord > & Population::getFeasiblePool() const
 {
-	return std::vector < const Individual * >(feasiblePool.begin(), feasiblePool.end());
+	return feasiblePool;
 }
 
 void Population::offerToPool(const Individual & indiv)
@@ -343,38 +361,29 @@ void Population::offerToPool(const Individual & indiv)
 	if (!indiv.eval.isFeasible) return;
 	const double length = indiv.eval.length;
 	const double blockage = indiv.eval.blockage;
-	if ((int)feasiblePool.size() >= params.ap.poolSize && length > feasiblePool.back()->eval.length) return;
-	auto dominates = [](const EvalIndiv & a, const EvalIndiv & b) { return a.length <= b.length + MY_EPSILON && a.blockage <= b.blockage; };
+	if ((int)feasiblePool.size() >= params.ap.poolSize && length > feasiblePool.back().length) return;
+	auto dominates = [](double lenA, double blkA, double lenB, double blkB) { return lenA <= lenB + MY_EPSILON && blkA <= blkB; };
 
 	// Members are shorter first, so only those up to the length of indiv may dominate it
 	int nbDominating = 0;
-	for (const Individual * member : feasiblePool)
+	for (const PoolRecord & member : feasiblePool)
 	{
-		if (member->eval.length > length + MY_EPSILON) break;
-		if (!dominates(member->eval, indiv.eval)) continue;
-		// A copy of a member has the same length and blockage, up to rounding
-		if (member->eval.length > length - MY_EPSILON && member->eval.blockage == blockage && brokenPairsDistance(indiv, *member) < MY_EPSILON)
-		{
-			if (params.topology == Topology::Ringed) return;
-			// A tied feeder length can give reversed paths distinct physical feeders.
-			auto feeders = [&](const Individual & candidate) {
-				std::vector<int> ends;
-				for (const auto & group : candidate.chromR)
-					if (!group.empty()) ends.push_back(isFedAtLast(params.d(), group.front(), group.back()) ? group.back() : group.front());
-				std::sort(ends.begin(), ends.end());
-				return ends;
-			};
-			if (feeders(indiv) == feeders(*member)) return;
-		}
+		if (member.length > length + MY_EPSILON) break;
+		if (!dominates(member.length, member.blockage, length, blockage)) continue;
+		if (member.length > length - MY_EPSILON && member.blockage == blockage && member.linkBits == indiv.linkBits)
+			return;
 		if (++nbDominating >= params.ap.poolDepth) return;
 	}
 
+	PoolRecord record;
+	record.linkBits = indiv.linkBits;
+	record.length = length;
+	record.blockage = blockage;
+
 	// Inserted after the members of equal length, so that the earlier one comes first
-	Individual * copy = new Individual(indiv);
-	copy->indivsPerProximity.clear();
 	auto place = std::upper_bound(feasiblePool.begin(), feasiblePool.end(), length,
-		[](double value, const Individual * member) { return value < member->eval.length; });
-	feasiblePool.insert(place, copy);
+		[](double value, const PoolRecord & member) { return value < member.length; });
+	feasiblePool.insert(place, std::move(record));
 
 	// Evict the members that poolDepth others now dominate (the earlier of two equal ones counts as dominating the later one)
 	std::vector < char > isEvicted(feasiblePool.size(), 0);
@@ -383,24 +392,24 @@ void Population::offerToPool(const Individual & indiv)
 		int count = 0;
 		for (size_t j = 0; j < feasiblePool.size() && count < params.ap.poolDepth; j++)
 		{
-			if (i == j || !dominates(feasiblePool[j]->eval, feasiblePool[i]->eval)) continue;
-			if (dominates(feasiblePool[i]->eval, feasiblePool[j]->eval) && j > i) continue; // equal: only the earlier one dominates
+			if (i == j || !dominates(feasiblePool[j].length, feasiblePool[j].blockage, feasiblePool[i].length, feasiblePool[i].blockage)) continue;
+			if (dominates(feasiblePool[i].length, feasiblePool[i].blockage, feasiblePool[j].length, feasiblePool[j].blockage) && j > i) continue;
 			count++;
 		}
 		isEvicted[i] = (count >= params.ap.poolDepth);
 	}
-	std::vector < Individual * > kept;
+	size_t write = 0;
 	for (size_t i = 0; i < feasiblePool.size(); i++)
 	{
-		if (isEvicted[i]) delete feasiblePool[i];
-		else kept.push_back(feasiblePool[i]);
+		if (!isEvicted[i])
+		{
+			if (write != i) feasiblePool[write] = std::move(feasiblePool[i]);
+			write++;
+		}
 	}
-	feasiblePool = std::move(kept);
-	while ((int)feasiblePool.size() > params.ap.poolSize)
-	{
-		delete feasiblePool.back();
-		feasiblePool.pop_back();
-	}
+	feasiblePool.resize(write);
+	if ((int)feasiblePool.size() > params.ap.poolSize)
+		feasiblePool.resize(params.ap.poolSize);
 }
 
 void Population::printState(int nbIter, int nbIterNoImprovement)
@@ -430,6 +439,8 @@ void Population::printState(int nbIter, int nbIterNoImprovement)
 
 double Population::brokenPairsDistance(const Individual & indiv1, const Individual & indiv2) const
 {
+	if (!indiv1.linkBits.empty() && !indiv2.linkBits.empty())
+		return indiv1.linkBits.normalizedDistance(indiv2.linkBits);
 	int differences = 0;
 	for (int j = 1; j <= params.nbTerminals; j++)
 	{
@@ -481,5 +492,4 @@ Population::~Population()
 {
 	for (int i = 0; i < (int)feasibleSubpop.size(); i++) delete feasibleSubpop[i];
 	for (int i = 0; i < (int)infeasibleSubpop.size(); i++) delete infeasibleSubpop[i];
-	for (Individual * indiv : feasiblePool) delete indiv;
 }

@@ -10,8 +10,8 @@ set(
         Program/LocalSearch.cpp
         Program/Params.cpp
         Program/Population.cpp
-        Program/Solve.cpp
         Program/Split.cpp
+        Program/Solve.cpp
         Program/AlgorithmParameters.cpp)
 
 set(
@@ -20,11 +20,12 @@ set(
         Program/CircleSector.h
         Program/Genetic.h
         Program/Individual.h
+        Program/LinkBits.h
         Program/LocalSearch.h
         Program/Params.h
         Program/Population.h
-        Program/Solve.h
         Program/Split.h
+        Program/Solve.h
         Program/ThreadCpuTimer.h)
 
 if (MSVC)
@@ -66,8 +67,9 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Program>
             $<INSTALL_INTERFACE:include>)
 
-    # Test Library (C++ interface)
     include(CTest)
+
+    # Test Library (C++ interface)
     add_subdirectory(Test/Test-cpp/)
     add_test(NAME       lib_test_cpp
              COMMAND    lib_test_cpp)

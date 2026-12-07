@@ -58,11 +58,6 @@ void Genetic::run()
 	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
 }
 
-void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2)
-{
-	crossoverOX(result, parent1, parent2, params, split);
-}
-
 void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split, bool evaluate)
 {
 	// Frequency table to track the terminals which have been already inserted

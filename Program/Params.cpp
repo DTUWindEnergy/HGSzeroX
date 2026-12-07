@@ -2,6 +2,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 
 std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, const AlgorithmParameters & ap)
 {
@@ -69,18 +70,20 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 		if (D.isFeederAvailable[i]) D.maxLength = std::max<double>(D.maxLength, length);
 	}
 
-	// Pairs of terminals: straight-line lengths, then the links
+	// Pairs of terminals: straight-line lengths, then the links.
+	// pairLink encodes >= 0 for an available link, -1 for an unavailable terminal pair, -2 for root or self.
 	D.pairLength.assign(N * N, 0.);
-	D.pairUnavailable.assign(N * N, 0.);
-	D.pairLink.assign(N * N, -1);
+	D.pairLink.assign(N * N, -2);
 	for (int i = 1; i < N; i++)
 		for (int j = 1; j < N; j++)
 			if (i != j)
 			{
 				D.pairLength[i * N + j] = straight(i, j);
-				D.pairUnavailable[i * N + j] = 1.;
+				D.pairLink[i * N + j] = -1;
 			}
 	const int E = (int)problem.links.size();
+	D.nbLinks = E;
+	D.nbLinkBits = E + T;
 	D.linkU.resize(E);
 	D.linkV.resize(E);
 	D.linkBlockage.assign(E, 0.);
@@ -104,13 +107,12 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 		for (auto k : {i * N + j, j * N + i})
 		{
 			D.pairLength[k] = length;
-			D.pairUnavailable[k] = 0.;
 			D.pairLink[k] = e;
 		}
 		D.maxLength = std::max<double>(D.maxLength, length);
 	}
 
-	// Crossings: each group is a clique of links that cross pairwise
+	// Crossings: pairwise mutually exclusive links
 	std::vector < std::set < int > > conflictSets(E);
 	for (const auto & pair : problem.conflictPairs)
 	{
@@ -118,19 +120,43 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 		if (e < 0 || e >= E || f < 0 || f >= E) throw std::invalid_argument("A crossing refers to an unknown link.");
 		if (e != f) { conflictSets[e].insert(f); conflictSets[f].insert(e); }
 	}
-	for (const auto & group : problem.crossings)
-	{
-		for (int e : group)
-			if (e < 0 || e >= E) throw std::invalid_argument("A crossing refers to link " + std::to_string(e) + ", which is not in [0, " + std::to_string(E) + ").");
-		for (int e : group)
-			for (int f : group)
-				if (e != f) conflictSets[e].insert(f);
-	}
 	D.conflictStart.assign(E + 1, 0);
 	for (int e = 0; e < E; e++) D.conflictStart[e + 1] = D.conflictStart[e] + (int)conflictSets[e].size();
 	D.conflicts.reserve(D.conflictStart[E]);
 	for (int e = 0; e < E; e++) D.conflicts.insert(D.conflicts.end(), conflictSets[e].begin(), conflictSets[e].end());
 	D.hasCrossings = !D.conflicts.empty();
+
+	// Oriented half-CSR for evaluateCompleteCost: attach each conflict {e, f} once to the endpoint with
+	// higher (conflict degree, link length, index), giving short low-degree links (e.g. Delaunay edges) out-degree 0
+	D.evalConflictStart.assign(E + 1, 0);
+	if (D.hasCrossings)
+	{
+		std::vector < std::vector < int > > oriented(E);
+		for (int e = 0; e < E; e++)
+		{
+			const auto keyE = std::make_tuple((int)conflictSets[e].size(), problem.linkLength[e], e);
+			for (int f : conflictSets[e])
+			{
+				const auto keyF = std::make_tuple((int)conflictSets[f].size(), problem.linkLength[f], f);
+				if (keyE > keyF) oriented[e].push_back(f);
+			}
+		}
+		for (int e = 0; e < E; e++) D.evalConflictStart[e + 1] = D.evalConflictStart[e] + (int)oriented[e].size();
+		D.evalConflicts.reserve(D.evalConflictStart[E]);
+		for (int e = 0; e < E; e++) D.evalConflicts.insert(D.evalConflicts.end(), oriented[e].begin(), oriented[e].end());
+
+		// Dense upper-triangular bitset rows only when the conflict graph is genuinely dense
+		const int wordsE = (E + 63) / 64;
+		const double avgDeg = E > 0 ? double(D.conflicts.size()) / double(E) : 0.;
+		if (avgDeg >= std::max(12., 0.5 * wordsE) && size_t(E) * size_t(wordsE) * sizeof(uint64_t) <= (4u << 20))
+		{
+			D.conflictMaskWords = wordsE;
+			D.conflictMaskUpper.assign(size_t(E) * size_t(wordsE), 0ULL);
+			for (int e = 0; e < E; e++)
+				for (int f : conflictSets[e])
+					if (f > e) D.conflictMaskUpper[size_t(e) * size_t(wordsE) + size_t(f >> 6)] |= (1ULL << (f & 63));
+		}
+	}
 
 	// Neighborhood restriction of the local search: the links of each terminal, shortest first. If i is
 	// among the closest of j, then j is made a neighbor of i too, so that the relation is symmetric

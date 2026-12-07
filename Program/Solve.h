@@ -1,27 +1,40 @@
 #pragma once
 
+#include "Individual.h"
 #include "Params.h"
 
 struct SolutionEntry
 {
-	std::vector<std::vector<int>> groups; // Terminal IDs, starting at the fed end
-	std::vector<int> ringSplits;          // Prefix sizes for rings with a specified arm capacity
-	double length;
-	double blockage;
+	std::vector<uint8_t> linkBits;        // Packed big-endian (E terminal-link bits + T feeder bits); empty if !isSearchFeasible
+	int nbLinkBits = 0;                   // Number of valid bits in linkBits (0 when linkBits is empty)
+	double length = 0.;
+	double blockage = 0.;
+
+	// Reconstruct canonical 0-based groups (fed end first; rings oriented with front < back) on demand from linkBits,
+	// or return the directly stored groups when linkBits is empty.
+	std::vector<std::vector<int>> groups() const;
+
+	// Prefix sizes for rings with a specified arm capacity, matching the orientation of groups().
+	std::vector<int> ringSplits() const;
+
+	std::shared_ptr<const ProblemData> problemData;
+	std::vector<std::vector<int>> directGroups;
 };
 
 struct SolveResult
 {
 	SolutionEntry best;
 	std::vector<SolutionEntry> pool;
-	bool feasible;
-	double loadViolation;
-	int groupsShortfall, unavailable, crossings;
-	double elapsed, discoveryTime;
+	bool feasible = false;
+	double loadViolation = 0.;
+	int groupsShortfall = 0, unavailable = 0, crossings = 0;
+	double elapsed = 0., discoveryTime = 0.;
 	std::string termination;
 };
 
 // Run an independent search over an immutable, prepared single-root problem.
+// Initial seeds may be supplied as 0-based groups, packed big-endian linkbits, or both.
 SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const AlgorithmParameters & options,
-	const std::vector<std::vector<std::vector<int>>> & seeds = {}, bool allowInfeasible = false,
-	bool verbose = false, std::ostream & log = std::cout);
+	const std::vector<std::vector<std::vector<int>>> & seeds = {},
+	const std::vector<std::vector<uint8_t>> & seedLinkBits = {},
+	bool allowInfeasible = false, bool verbose = false, std::ostream & log = std::cout);

@@ -122,6 +122,7 @@ struct Job
 	std::vector < const Individual * > infeasibleMembers;
 
 	double outputThreshold = 1.e30;					// Population::outputThreshold at dispatch
+	std::shared_ptr < const std::vector < uint64_t > > repairedCrossingHashes; // Snapshot at dispatch
 
 	// Written by the worker
 	Individual child;
@@ -129,6 +130,7 @@ struct Job
 	bool hasRepaired = false;
 	Individual crossingFree;						// Repair of the crossings of the child or of its repair, valid when hasCrossingFree (feasible)
 	bool hasCrossingFree = false;
+	uint64_t attemptedCrossingHash = 0;				// LinkBits hash of the candidate whose crossing repair was attempted (0 if none)
 	DistanceList childDistances;					// To the members of the child's subpopulation, sorted by address
 	DistanceList repairedDistances;					// To the feasible members, sorted by address
 	DistanceList crossingFreeDistances;				// To the feasible members, sorted by address
@@ -279,11 +281,15 @@ private:
 			}
 		}
 
-		// Repair of the crossings, as in Population::repairCrossings (with the threshold at dispatch)
+		// Repair of the crossings, as in Population::repairCrossings (with the threshold and repair cache at dispatch)
 		job.hasCrossingFree = false;
+		job.attemptedCrossingHash = 0;
 		const Individual & candidate = job.hasRepaired ? job.repaired : job.child;
-		if (candidate.eval.isSearchFeasible && candidate.eval.nbCrossings > 0 && candidate.eval.length < job.outputThreshold)
+		if (candidate.eval.isSearchFeasible && candidate.eval.nbCrossings > 0 && candidate.eval.length < job.outputThreshold
+			&& !(job.repairedCrossingHashes &&
+				std::binary_search(job.repairedCrossingHashes->begin(), job.repairedCrossingHashes->end(), candidate.linkBits.hash)))
 		{
+			job.attemptedCrossingHash = candidate.linkBits.hash;
 			job.crossingFree = candidate;
 			job.hasCrossingFree = worker.localSearch.repairCrossings(job.crossingFree);
 			if (job.hasCrossingFree) computeDistances(job.crossingFree, job.feasibleMembers, job.crossingFreeDistances);
@@ -389,6 +395,7 @@ void Genetic::runParallel()
 			job.epoch = epoch;
 			job.penalties = params.penalties;
 			job.outputThreshold = population.outputThreshold();
+			job.repairedCrossingHashes = population.getRepairedCrossingHashes();
 			job.feasibleMembers = population.getFeasibleSubpop();
 			job.infeasibleMembers = population.getInfeasibleSubpop();
 			if (isRandom)
@@ -424,6 +431,7 @@ void Genetic::runParallel()
 				indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
 			bool isNewBest = population.addIndividual(job.child, true, job.childDistances);
 			if (job.hasRepaired) isNewBest = (population.addIndividual(job.repaired, false, job.repairedDistances) || isNewBest);
+			if (job.attemptedCrossingHash != 0) population.recordCrossingRepair(job.attemptedCrossingHash);
 			if (job.hasCrossingFree)
 			{
 				job.crossingFree.eval.penalizedCost = job.crossingFree.eval.penalized(params.penalties);

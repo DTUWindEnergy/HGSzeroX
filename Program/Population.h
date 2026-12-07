@@ -26,10 +26,18 @@ SOFTWARE.*/
 #include "Individual.h"
 #include "LocalSearch.h"
 #include "Split.h"
-#include <fstream>
 #include <list>
 
 typedef std::vector <Individual*> SubPopulation ;
+
+// Compact snapshot of a feasible solution kept in the Pareto/depth pool.
+// linkBits alone identifies the topology and decodes groups/ringSplits on demand.
+struct PoolRecord
+{
+   LinkBits linkBits;
+   double length = 0.;
+   double blockage = 0.;
+};
 
 class Population
 {
@@ -46,7 +54,8 @@ class Population
    Individual bestSolutionRestart;              // Best solution found during the current restart of the algorithm, as the genetic search sees it (crossings allowed)
    std::unique_ptr<Individual> crossingFallback;
    Individual bestSolutionOverall;              // Best feasible solution (without crossings) found during the complete execution of the algorithm
-   SubPopulation feasiblePool;                  // Feasible solutions that few others dominate in length and blockage, ordered by increasing length (see getFeasiblePool)
+   std::vector < PoolRecord > feasiblePool;     // Feasible solutions that few others dominate in length and blockage, ordered by increasing length
+   std::shared_ptr < const std::vector < uint64_t > > repairedCrossingHashes; // Sorted linkBits hashes already submitted to repairCrossings in this restart
 
    // Records a copy of indiv in feasiblePool if it is feasible, distinct from the members and fewer
    // than ap.poolDepth members dominate it, evicting the members that become dominated that often
@@ -95,6 +104,12 @@ class Population
    // Whether indiv would be repaired by repairCrossings
    bool needsCrossingRepair(const Individual & indiv) const;
 
+   // Read-only sorted snapshot of linkBits hashes already submitted to repairCrossings in this restart
+   std::shared_ptr < const std::vector < uint64_t > > getRepairedCrossingHashes() const { return repairedCrossingHashes; }
+
+   // Records a linkBits hash as submitted to repairCrossings in this restart
+   void recordCrossingRepair(uint64_t linkHash);
+
    // Repairs the crossings of indiv if needsCrossingRepair, and adds the result if feasible; returns
    // whether it is a new best solution of the run (as addIndividual)
    bool repairCrossings(const Individual & indiv);
@@ -139,7 +154,7 @@ class Population
    const Individual * getBestFound();
 
    // Select the candidate to report, including one whose only violations are crossings.
-   const Individual * resultCandidate();
+   Individual * resultCandidate();
 
    // Accesses every feasible individual, ordered by increasing cost, the best one first. The
    // pointers are owned by the population and are invalidated by anything that changes it, on the
@@ -163,7 +178,7 @@ class Population
    // earlier restarts and those removed by survivor selection. It is only recorded and never read by
    // the search. The pointers are owned by the population and are invalidated by addIndividual (which
    // may evict a member) and by its destruction, but not by reset or restart.
-   std::vector < const Individual * > getFeasiblePool() const;
+   const std::vector < PoolRecord > & getFeasiblePool() const;
 
    // Prints population state
    void printState(int nbIter, int nbIterNoImprovement);

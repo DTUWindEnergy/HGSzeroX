@@ -15,7 +15,7 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 		matrix = &*std::min_element(costMatrices.begin(), costMatrices.end(), [](const CostMatrix & a, const CostMatrix & b) { return a.lastUse < b.lastUse; });
 		matrix->cost.resize(stride * stride);
 		matrix->feeder.resize(stride);
-		for (int k = 0; k < stride * stride; k++) matrix->cost[k] = data->pairLength[k] + data->pairUnavailable[k] * penalties.link;
+		for (int k = 0; k < stride * stride; k++) matrix->cost[k] = data->pairLength[k] + (data->pairLink[k] == -1 ? penalties.link : 0.);
 		for (int i = 0; i < stride; i++) matrix->feeder[i] = data->feederLength[i] + (data->isFeederAvailable[i] ? 0. : penalties.link);
 		matrix->linkPenalty = penalties.link;
 	}
@@ -244,8 +244,8 @@ void LocalSearch::applyLinkChange(const LinkChange & change)
 	if (!hasCrossings) return;
 	int removed[8], added[8], nbRemoved, nbAdded;
 	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nbRemoved, added, nbAdded);
-	for (int r = 0; r < nbRemoved; r++) activateLink(removed[r], -1);
-	for (int a = 0; a < nbAdded; a++) activateLink(added[a], 1);
+	for (int r = 0; r < nbRemoved; r++) { activateLink(removed[r], -1); currentCrossings -= crossCount[removed[r]]; }
+	for (int a = 0; a < nbAdded; a++) { currentCrossings += crossCount[added[a]]; activateLink(added[a], 1); }
 }
 
 void LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
@@ -1057,6 +1057,9 @@ double LocalSearch::penalizedCostFromScratch() const
 			if (next[data.linkU[f]] == data.linkV[f] || next[data.linkV[f]] == data.linkU[f]) crossingEnds++;
 		}
 	}
+	if (currentCrossings != crossingEnds / 2)
+		throw std::logic_error("Incremental crossing count drifted: tracked " + std::to_string(currentCrossings)
+			+ ", actual " + std::to_string(crossingEnds / 2));
 	return total + penalties.crossing * (crossingEnds / 2);
 }
 
@@ -1108,6 +1111,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		terminals[i].whenLastTestedRI = -1;
 
 	// Crossing state of the links of the solution
+	currentCrossings = 0;
 	if (hasCrossings)
 	{
 		std::fill(crossCount.begin(), crossCount.end(), 0);
@@ -1115,7 +1119,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 			for (int k = 1; k < (int)group.size(); k++)
 			{
 				const int e = linkOf(group[k - 1], group[k]);
-				if (e >= 0) activateLink(e, 1);
+				if (e >= 0) { currentCrossings += crossCount[e]; activateLink(e, 1); }
 			}
 	}
 #ifdef HGS_CHECK_MOVES
@@ -1144,7 +1148,7 @@ void LocalSearch::exportIndividual(Individual & indiv)
 		}
 	}
 
-	indiv.evaluateCompleteCost(params);
+	indiv.evaluateCompleteCost(params, hasCrossings ? currentCrossings : EvalIndiv::UNKNOWN_CROSSINGS);
 }
 
 LocalSearch::LocalSearch(Params & params) : params (params)

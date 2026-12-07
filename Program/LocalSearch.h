@@ -172,6 +172,7 @@ private:
 
 	/* CROSSINGS OF THE CURRENT SOLUTION */
 	std::vector < int > crossCount;				// [e] Number of links in the solution that cross link e
+	int currentCrossings = 0;					// Number of crossing pairs in the current solution (maintained when hasCrossings)
 	bool hasCrossings;							// Whether the current run penalizes crossings and any two links of the problem cross (otherwise the crossing state is not kept)
 
 	/* TEMPORARY VARIABLES USED IN THE LOCAL SEARCH LOOPS */

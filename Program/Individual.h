@@ -23,17 +23,20 @@ SOFTWARE.*/
 #ifndef INDIVIDUAL_H
 #define INDIVIDUAL_H
 
+#include "LinkBits.h"
 #include "Params.h"
 
 struct EvalIndiv
 {
+	static constexpr int UNKNOWN_CROSSINGS = -1;
+
 	double penalizedCost = 0.;		// Length plus the penalties of the violations
 	int nbGroups = 0;				// Number of groups (non-empty routes)
 	double length = 0.;				// Total length of the links and feeders
 	double loadViolation = 0.;		// Sum over the groups of their load above groupLoadMax or below groupLoadMin
 	int groupsShortfall = 0;		// Number of groups missing below groupsMin
 	int nbUnavailable = 0;			// Number of connections that are not available links or feeders
-	int nbCrossings = 0;			// Number of pairs of crossing links
+	int nbCrossings = 0;			// Number of pairs of crossing links (UNKNOWN_CROSSINGS when deferred on an infeasible individual)
 	double blockage = 0.;			// Sum of the blockage of the links
 	bool isFeasible = false;		// Whether there is no violation
 	bool isSearchFeasible = false;	// Whether there is no violation but crossings: the feasibility that the genetic search works with
@@ -42,7 +45,7 @@ struct EvalIndiv
 	double penalized(const Penalties & penalties) const
 	{
 		return length + penalties.load * loadViolation + penalties.groups * groupsShortfall
-			+ penalties.link * nbUnavailable + penalties.crossing * nbCrossings;
+			+ penalties.link * nbUnavailable + (nbCrossings > 0 ? penalties.crossing * nbCrossings : 0.);
 	}
 };
 
@@ -50,18 +53,23 @@ class Individual
 {
 public:
 
-  std::vector<int> ringSplits; // Prefix size of each non-empty ring with a per-arm capacity
   double discoveryTime = 0.;
   EvalIndiv eval;															// Solution cost parameters
   std::vector < int > chromT ;												// Giant tour representing the individual
   std::vector < std::vector <int> > chromR ;								// For each group slot, the associated sequence of terminals (complete solution)
-  std::vector < int > successors ;											// For each terminal, the successor in the solution (can be the root 0)
-  std::vector < int > predecessors ;										// For each terminal, the predecessor in the solution (can be the root 0)
+  LinkBits linkBits;														// Canonical (E + T)-bit topology encoding (populated iff isSearchFeasible)
+  std::vector < int > successors ;											// Infeasible-only adjacency for brokenPairsDistance and deferred ensureCrossings
+  std::vector < int > predecessors ;										// Infeasible-only adjacency for brokenPairsDistance
   std::vector < std::pair < double, Individual* > > indivsPerProximity ;	// The other individuals in the population, ordered by increasing proximity (sorted by the natural ordering of the pairs, first by distance)
   double biasedFitness;														// Biased fitness of the solution
 
-  // Measuring cost and feasibility of an Individual from the information of chromR (needs chromR filled and access to Params)
-  void evaluateCompleteCost(const Params & params);
+  // Measuring cost and feasibility of an Individual from the information of chromR (needs chromR filled and access to Params).
+  // When knownCrossings >= 0 (e.g. tracked incrementally by LocalSearch), skips recomputing crossings.
+  // When !isSearchFeasible and knownCrossings == UNKNOWN_CROSSINGS, defers the crossing scan until ensureCrossings().
+  void evaluateCompleteCost(const Params & params, int knownCrossings = EvalIndiv::UNKNOWN_CROSSINGS);
+
+  // Computes eval.nbCrossings if it was deferred (UNKNOWN_CROSSINGS), updating penalizedCost.
+  int ensureCrossings(const Params & params);
 
   // The groups as sequences of terminals numbered from 0 (as in Problem), each starting from a terminal
   // connected by a feeder: for a radial subtree, the end whose feeder is available, or the shorter
@@ -72,20 +80,24 @@ public:
   Individual(Params & params);
 
   // Constructor of an individual from groups given as sequences of terminals numbered from 0 (as in
-  // Problem and as returned by groups()). The groups must together contain every terminal exactly once
-  // and must not outnumber params.maxGroups, otherwise std::invalid_argument is thrown.
-  // An infeasible solution is rejected in the same way, on the assumption that it was not meant to be:
-  // set allowInfeasible to seed the search deliberately with one, which the population accommodates in
-  // its infeasible subpopulation.
-  // Unlike the random constructor, this one does not draw from params.ran, so seeding a population
-  // leaves the random stream untouched.
+  // Problem and as returned by groups()).
   Individual(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible = false);
+
+  // Constructor of an individual from packed big-endian linkbits (E terminal-link bits + T feeder bits).
+  Individual(Params & params, const uint8_t * packedLinkBits, size_t nBytes, bool allowInfeasible = false);
 
 private:
 
   // Allocates the chromosome structures for an empty solution, without drawing from params.ran
   void allocateChromosomes(const Params & params);
+  void initFromGroups(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible);
 };
+
+// Reconstruct canonical 0-based groups from a valid LinkBits encoding (fed end first; rings oriented with front < back).
+std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits);
+
+// Compute arm-capacity ring splits for a list of 0-based groups (empty if data.armCapacity == 0).
+std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups);
 
 // Feeder cost of a group from its first and last terminals (internal indices) and its size: for a
 // radial subtree, the cheaper of the available feeders of its ends (with linkPenalty added if neither

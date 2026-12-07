@@ -72,7 +72,7 @@ static Problem grid(int rows, int cols, double rootX, double rootY, Topology top
 				const bool keep1 = uniform(rng) >= dropRate, keep2 = uniform(rng) >= dropRate;
 				int d1 = keep1 ? addLink(id(r, c), id(r + 1, c + 1)) : -1;
 				int d2 = keep2 ? addLink(id(r, c + 1), id(r + 1, c)) : -1;
-				if (d1 >= 0 && d2 >= 0) problem.crossings.push_back({d1, d2});
+				if (d1 >= 0 && d2 >= 0) problem.conflictPairs.push_back({d1, d2});
 			}
 		}
 	problem.groupLoadMax = groupLoadMax;
@@ -83,7 +83,7 @@ struct Result
 {
 	std::vector < std::vector < int > > groups;
 	EvalIndiv eval;
-	std::vector < EvalIndiv > pool;
+	std::vector < std::pair < double, double > > pool;
 	std::vector < std::vector < std::vector < int > > > poolGroups;
 };
 
@@ -96,10 +96,10 @@ static Result solve(const Problem & problem, AlgorithmParameters ap, const std::
 	const Individual * best = solver.population.getBestFound();
 	if (best == nullptr) throw std::runtime_error("no feasible solution");
 	Result result{best->groups(params), best->eval, {}, {}};
-	for (const Individual * member : solver.population.getFeasiblePool())
+	for (const PoolRecord & member : solver.population.getFeasiblePool())
 	{
-		result.pool.push_back(member->eval);
-		result.poolGroups.push_back(member->groups(params));
+		result.pool.push_back({member.length, member.blockage});
+		result.poolGroups.push_back(decodeGroupsFromLinkBits(params.d(), member.linkBits));
 	}
 	return result;
 }
@@ -148,12 +148,8 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 	for (int t = 0; t < T; t++) CHECK(seen[t] == 1);
 	CHECK((int)groups.size() >= problem.groupsMin);
 	CHECK(problem.groupsMax < 0 || (int)groups.size() <= problem.groupsMax);
-	for (const auto & crossing : problem.crossings)
-	{
-		int nbUsed = 0;
-		for (int e : crossing) nbUsed += (int)used.count(e);
-		CHECK(nbUsed <= 1); // no crossings
-	}
+	for (const auto & pair : problem.conflictPairs)
+		CHECK(!(used.count(pair[0]) && used.count(pair[1]))); // no crossings
 	return length;
 }
 
@@ -161,14 +157,13 @@ static void checkPool(const Result & result, int poolSize, int poolDepth)
 {
 	CHECK(!result.pool.empty());
 	CHECK((int)result.pool.size() <= poolSize);
-	CHECK(std::fabs(result.pool[0].length - result.eval.length) < 1.e-6);
+	CHECK(std::fabs(result.pool[0].first - result.eval.length) < 1.e-6);
 	for (size_t i = 0; i < result.pool.size(); i++)
 	{
-		CHECK(result.pool[i].isFeasible);
-		if (i > 0) CHECK(result.pool[i - 1].length <= result.pool[i].length);
+		if (i > 0) CHECK(result.pool[i - 1].first <= result.pool[i].first);
 		int nbDominating = 0;
 		for (size_t j = 0; j < result.pool.size(); j++)
-			if (i != j && result.pool[j].length <= result.pool[i].length + MY_EPSILON && result.pool[j].blockage <= result.pool[i].blockage)
+			if (i != j && result.pool[j].first <= result.pool[i].first + MY_EPSILON && result.pool[j].second <= result.pool[i].second)
 				nbDominating++;
 		CHECK(nbDominating < poolDepth);
 	}
@@ -295,7 +290,7 @@ int main()
 		Problem base = grid(2, 2, 0.5, -1., Topology::Radial, 2);
 		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
 		p = base; p.links.push_back({0, 1}); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated link
-		p = base; p.crossings.push_back({0, 99}); CHECK(rejects(p));
+		p = base; p.conflictPairs.push_back({0, 99}); CHECK(rejects(p));
 		p = base; p.groupsMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
 		p = base; p.VertexC.pop_back(); CHECK(rejects(p));
 		p = base; p.inflow = {1, 1, 3, 1}; CHECK(rejects(p)); // inflow above the group load
@@ -318,7 +313,7 @@ int main()
 		problem.links.clear();
 		problem.linkLength.clear();
 		problem.linkBlockage.clear();
-		problem.crossings.clear();
+		problem.conflictPairs.clear();
 		auto prepared = prepareProblem(problem, ap);
 		problem.d2root.assign(7, INFINITY);
 		for (int threads : {1, 2})
@@ -327,7 +322,7 @@ int main()
 			options.numThreads = threads;
 			options.nbIter = 5;
 			const auto result = solveProblem(prepared, options);
-			CHECK(result.feasible && result.best.groups.size() == 7);
+			CHECK(result.feasible && result.best.groups().size() == 7);
 			CHECK(result.discoveryTime <= result.elapsed);
 		}
 	});
@@ -343,11 +338,69 @@ int main()
 		problem.inflow = {3, 1, 2};
 		auto result = solveProblem(prepareProblem(problem, ap), ap);
 		CHECK(result.feasible);
-		CHECK(result.best.ringSplits.size() == 1);
+		const auto groups = result.best.groups();
+		const auto splits = result.best.ringSplits();
+		CHECK(splits.size() == 1);
 		int left = 0;
-		for (int i = 0; i < result.best.ringSplits.front(); ++i)
-			left += problem.inflow[result.best.groups.front()[i]];
+		for (int i = 0; i < splits.front(); ++i)
+			left += problem.inflow[groups.front()[i]];
 		CHECK(left == 3);
+	});
+
+	run("linkbits round-trip, warm start and validation", [&] {
+		for (Topology topo : {Topology::Radial, Topology::Ringed})
+		{
+			Problem problem = grid(3, 4, 1.5, -1., topo, 6, 0.1);
+			auto prepared = prepareProblem(problem, ap);
+			AlgorithmParameters options = ap;
+			options.nbIter = 400;
+			auto result = solveProblem(prepared, options);
+			CHECK(result.feasible);
+			CHECK(!result.best.linkBits.empty());
+			CHECK(result.best.nbLinkBits == prepared->nbLinkBits);
+			const auto decoded = result.best.groups();
+			const double len = checkSolution(problem, decoded);
+			CHECK(std::fabs(len - result.best.length) < 1.e-6);
+
+			// Warm-start from packed linkbits
+			auto seeded = solveProblem(prepared, options, {}, {result.best.linkBits});
+			CHECK(seeded.feasible);
+			CHECK(seeded.best.length <= result.best.length + 1.e-6);
+
+			// Reject malformed linkbits (wrong byte count / non-zero padding)
+			bool thrown = false;
+			try { solveProblem(prepared, options, {}, {{0xFF}}); }
+			catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown);
+		}
+	});
+
+	run("dense conflict graph uses bitset mask path accurately", [&] {
+		Problem problem = grid(5, 6, 2.5, -1., Topology::Radial, 6, 0.);
+		// Add many synthetic conflicts so avgDeg >> 12 and dense mask activates
+		const int E = (int)problem.links.size();
+		for (int e = 0; e < E; ++e)
+			for (int d = 3; d <= 20; ++d)
+				if (e + d < E) problem.conflictPairs.push_back({e, e + d});
+		auto prepared = prepareProblem(problem, ap);
+		CHECK(prepared->conflictMaskWords > 0);
+		Params params(prepared, ap);
+		Individual indiv(params);
+		Split split(params);
+		split.generalSplit(indiv, params.maxGroups, true);
+		const int counted = indiv.ensureCrossings(params);
+		// Cross-check against direct pair scan
+		std::set<int> used;
+		for (const auto & g : indiv.chromR)
+			for (size_t k = 1; k < g.size(); ++k)
+			{
+				int e = params.pairLink(g[k - 1], g[k]);
+				if (e >= 0) used.insert(e);
+			}
+		std::set<std::pair<int,int>> expected;
+		for (auto [e, f] : problem.conflictPairs)
+			if (used.count(e) && used.count(f)) expected.insert({std::min(e, f), std::max(e, f)});
+		CHECK(counted == (int)expected.size());
 	});
 
 	if (nbFailures > 0)

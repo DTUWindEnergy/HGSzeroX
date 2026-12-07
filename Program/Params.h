@@ -66,7 +66,6 @@ struct Problem
 	std::vector < double > linkLength;					// Length of each link
 	std::vector < double > linkBlockage;				// Blockage of each link (empty if none): see Population::getFeasiblePool
 	std::vector<std::array<int, 2>> conflictPairs;       // Pairwise conflicts indexed by link row
-	std::vector < std::vector < int > > crossings;		// Groups of links (indices into links) of which at most one may be used
 	std::vector < int > inflow;							// Inflow (load) of each terminal (empty if one each)
 	int armCapacity = 0;                                // Optional per-arm capacity of a ring
 	int groupLoadMax = 0;								// Maximum load of a group
@@ -112,13 +111,19 @@ struct ProblemData
 	// Dense (T + 1) x (T + 1) matrices over the internal indices; the row and the column of the root are
 	// zero, so that the connections to the root weigh nothing in a sum of link lengths
 	std::vector < double > pairLength;					// Link length, or straight-line length if not a link
-	std::vector < double > pairUnavailable;				// 1 if the pair of terminals is not a link, else 0
-	std::vector < int > pairLink;						// Index of the link, or -1
+	std::vector < int > pairLink;						// Index of the link (>= 0), -1 if unavailable terminal pair, -2 if root or self
+
+	int nbLinks = 0;
+	int nbLinkBits = 0;									// nbLinks + nbTerminals
 
 	std::vector < int > linkU, linkV;					// Internal indices of the ends of each link
 	std::vector < double > linkBlockage;
-	std::vector < int > conflictStart;					// Links crossing link e: conflicts[conflictStart[e] .. conflictStart[e + 1]]
+	std::vector < int > conflictStart;					// Symmetric CSR of crossing links (for LocalSearch)
 	std::vector < int > conflicts;
+	std::vector < int > evalConflictStart;				// Oriented half-CSR for evaluateCompleteCost (each conflict stored once on the higher-(degree, length, id) end)
+	std::vector < int > evalConflicts;
+	int conflictMaskWords = 0;							// Non-zero only on dense conflict graphs: words per upper-triangular row
+	std::vector < uint64_t > conflictMaskUpper;			// [e * conflictMaskWords + w] upper-triangular bitset of conflicts of link e
 
 	std::vector < std::vector < int > > neighbors;		// [i] Terminals linked to i, by increasing link length (at most nbGranular)
 };
@@ -160,13 +165,12 @@ public:
 
 	// Length of the connection between internal indices i and j, the root weighing nothing
 	inline double pairLength(int i, int j) const { return data->pairLength[i * stride + j]; }
-	inline bool isPairUnavailable(int i, int j) const { return data->pairUnavailable[i * stride + j] != 0.; }
 	inline int pairLink(int i, int j) const { return data->pairLink[i * stride + j]; }
 	// Length of the connection, plus linkPenalty if it is not a link
 	inline double pairCost(int i, int j, double linkPenalty) const
 	{
 		const int k = i * stride + j;
-		return data->pairLength[k] + data->pairUnavailable[k] * linkPenalty;
+		return data->pairLength[k] + (data->pairLink[k] == -1 ? linkPenalty : 0.);
 	}
 
 	// Validates the problem and prepares its data.
