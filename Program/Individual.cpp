@@ -5,6 +5,7 @@ void Individual::evaluateCompleteCost(const Params & params)
 {
 	const ProblemData & data = params.d();
 	eval = EvalIndiv();
+	ringSplits.clear();
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		const std::vector < int > & group = chromR[r];
@@ -39,6 +40,22 @@ void Individual::evaluateCompleteCost(const Params & params)
 			if (!data.isFeederAvailable[end]) eval.nbUnavailable++;
 		}
 
+		if (data.armCapacity)
+		{
+			double left = 0., imbalance = load;
+			int split = 1;
+			for (int k = 0; k < (int)group.size(); ++k)
+			{
+				left += data.inflow[group[k]];
+				const double difference = std::abs(2. * left - load);
+				if (difference > imbalance) break;
+				imbalance = difference;
+				split = k + 1;
+			}
+			ringSplits.push_back(split);
+			const double larger = (load + imbalance) / 2.;
+			eval.loadViolation += std::max(0., larger - data.armCapacity);
+		}
 		eval.nbGroups++;
 		eval.loadViolation += std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load);
 	}

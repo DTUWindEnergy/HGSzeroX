@@ -11,13 +11,22 @@ void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 	const int first = tour[i + 1];
 	double linkCost = 0.;
 	double load = 0.;
+	double leftLoad = 0.;
+	int split = i;
 	for (int j = i + 1; j <= T; j++)
 	{
 		const int last = tour[j];
 		if (j > i + 1) linkCost += params.pairCost(tour[j - 1], last, linkPenalty);
 		load += data.inflow[last];
 		if (isLoadBounded && j > i + 1 && load > loadAllowance) break;
-		const double loadPenalty = params.penalties.load * (std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load));
+		double armExcess = 0.;
+		if (data.armCapacity)
+		{
+			while (split < j && std::abs(2. * (leftLoad + data.inflow[tour[split + 1]]) - load) <= std::abs(2. * leftLoad - load))
+				leftLoad += data.inflow[tour[++split]];
+			armExcess = std::max(0., std::max(leftLoad, load - leftLoad) - data.armCapacity);
+		}
+		const double loadPenalty = params.penalties.load * (armExcess + std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load));
 		visit(j, linkCost + groupFeederCost(data, first, last, j - i, linkPenalty) + loadPenalty);
 	}
 }
@@ -47,6 +56,8 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 {
 	const int T = params.nbTerminals;
 	const int N = T + 1;
+	potential.resize(size_t(maxK + 1) * N);
+	pred.resize(potential.size());
 	for (int k = 0; k <= maxK; k++)
 		for (int j = 0; j <= T; j++)
 			potential[k * N + j] = 1.e30;
@@ -75,7 +86,7 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 	return isReached;
 }
 
-void Split::generalSplit(Individual & indiv, int nbMaxGroups)
+void Split::generalSplit(Individual & indiv, int nbMaxGroups, bool evaluate)
 {
 	const ProblemData & data = params.d();
 	const int T = params.nbTerminals;
@@ -98,7 +109,7 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups)
 	if (nbGroups > 0 && nbGroups <= params.maxGroups && nbGroups >= data.groupsMin)
 	{
 		fill(nbGroups, T, [&](int, int end) { return pred[end]; });
-		indiv.evaluateCompleteCost(params);
+		if (evaluate || data.armCapacity) indiv.evaluateCompleteCost(params);
 		return;
 	}
 
@@ -112,13 +123,13 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups)
 		if (potential[k * N + T] < 1.e29 && (bestK < 0 || potential[k * N + T] < potential[bestK * N + T]))
 			bestK = k;
 	fill(bestK, T, [&](int k, int end) { return pred[k * N + end]; });
-	indiv.evaluateCompleteCost(params);
+	if (evaluate || data.armCapacity) indiv.evaluateCompleteCost(params);
 }
 
 Split::Split(const Params & params): params(params)
 {
 	const int N = params.nbTerminals + 1;
-	potential = std::vector < double >((params.maxGroups + 1) * N, 1.e30);
-	pred = std::vector < int >((params.maxGroups + 1) * N, 0);
+	potential = std::vector < double >(N, 1.e30);
+	pred = std::vector < int >(N, 0);
 	tour = std::vector < int >(N, 0);
 }

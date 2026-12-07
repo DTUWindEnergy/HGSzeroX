@@ -10,6 +10,7 @@ set(
         Program/LocalSearch.cpp
         Program/Params.cpp
         Program/Population.cpp
+        Program/Solve.cpp
         Program/Split.cpp
         Program/AlgorithmParameters.cpp)
 
@@ -22,6 +23,7 @@ set(
         Program/LocalSearch.h
         Program/Params.h
         Program/Population.h
+        Program/Solve.h
         Program/Split.h
         Program/ThreadCpuTimer.h)
 

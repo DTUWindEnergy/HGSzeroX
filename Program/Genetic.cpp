@@ -2,6 +2,12 @@
 
 void Genetic::run()
 {	
+	if (params.nbTerminals == 1)
+	{
+		population.addIndividual(Individual(params, {{0}}, true), false);
+		termination = "singleton";
+		return;
+	}
 	if (params.ap.numThreads > 1)
 	{
 		runParallel();
@@ -17,7 +23,7 @@ void Genetic::run()
 	for (nbIter = 0 ; nbIterNonProd <= params.ap.nbIter && (params.ap.timeLimit == 0 || params.elapsedSeconds() < params.ap.timeLimit) ; nbIter++)
 	{	
 		/* SELECTION AND CROSSOVER */
-		crossoverOX(offspring, population.getBinaryTournament(),population.getBinaryTournament());
+		crossoverOX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params, split, false);
 
 		/* LOCAL SEARCH */
 		localSearch.run(offspring, params.penalties);
@@ -48,6 +54,7 @@ void Genetic::run()
 			nbIterNonProd = 1;
 		}
 	}
+	if (nbIterNonProd <= params.ap.nbIter) termination = "time_limit";
 	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
 }
 
@@ -56,7 +63,7 @@ void Genetic::crossoverOX(Individual & result, const Individual & parent1, const
 	crossoverOX(result, parent1, parent2, params, split);
 }
 
-void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split)
+void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split, bool evaluate)
 {
 	// Frequency table to track the terminals which have been already inserted
 	std::vector <bool> freqTerminal = std::vector <bool> (params.nbTerminals + 1, false);
@@ -90,7 +97,7 @@ void Genetic::crossoverOX(Individual & result, const Individual & parent1, const
 	}
 
 	// Complete the individual with the Split algorithm
-	split.generalSplit(result, parent1.eval.nbGroups);
+	split.generalSplit(result, parent1.eval.nbGroups, evaluate);
 }
 
 Genetic::Genetic(Params & params) : 

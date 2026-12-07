@@ -3,14 +3,13 @@
 #include <set>
 #include <stdexcept>
 
-namespace
-{
-
-std::shared_ptr < const ProblemData > prepare(const Problem & problem, const AlgorithmParameters & ap)
+std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, const AlgorithmParameters & ap)
 {
 	auto data = std::make_shared < ProblemData >();
 	ProblemData & D = *data;
 	const int T = (int)problem.d2root.size();
+	if (problem.d2root.size() > 46339)
+		throw std::invalid_argument("Too many terminals for dense matrix indices.");
 	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
 	if ((int)problem.VertexC.size() != T + 1)
 		throw std::invalid_argument("VertexC must have one row per terminal plus one for the root (" + std::to_string(T + 1) + "), got " + std::to_string(problem.VertexC.size()) + ".");
@@ -21,11 +20,18 @@ std::shared_ptr < const ProblemData > prepare(const Problem & problem, const Alg
 	if (!problem.linkBlockage.empty() && problem.linkBlockage.size() != problem.links.size())
 		throw std::invalid_argument("linkBlockage must be empty or have one entry per link.");
 
+	if (ap.nbGranular < 1) throw std::invalid_argument("nbGranular must be positive.");
+	D.nbGranular = ap.nbGranular;
 	D.topology = problem.topology;
+	D.armCapacity = problem.armCapacity;
+	if (D.armCapacity < 0 || (D.armCapacity && D.topology != Topology::Ringed))
+		throw std::invalid_argument("armCapacity must be positive for rings or zero when unused.");
 	D.nbTerminals = T;
 	const int N = T + 1;
 
 	// Terminals and root (the root is the last row of VertexC, and internal index 0)
+	for (const auto & point : problem.VertexC)
+		if (!std::isfinite(point[0]) || !std::isfinite(point[1])) throw std::invalid_argument("Coordinates must be finite.");
 	D.inflow.assign(N, 0.);
 	D.coordX.assign(N, 0.);
 	D.coordY.assign(N, 0.);
@@ -38,6 +44,7 @@ std::shared_ptr < const ProblemData > prepare(const Problem & problem, const Alg
 	{
 		const int i = t + 1;
 		const int inflow = problem.inflow.empty() ? 1 : problem.inflow[t];
+		if (D.armCapacity && inflow > D.armCapacity) throw std::invalid_argument("A terminal exceeds the ring arm capacity.");
 		if (inflow < 1) throw std::invalid_argument("The inflow of terminal " + std::to_string(t) + " must be at least 1.");
 		D.inflow[i] = inflow;
 		D.totalInflow += inflow;
@@ -88,7 +95,12 @@ std::shared_ptr < const ProblemData > prepare(const Problem & problem, const Alg
 		if (D.pairLink[i * N + j] >= 0) throw std::invalid_argument("Link " + std::to_string(e) + " repeats the link " + std::to_string(D.pairLink[i * N + j]) + ".");
 		D.linkU[e] = i;
 		D.linkV[e] = j;
-		if (!problem.linkBlockage.empty()) D.linkBlockage[e] = problem.linkBlockage[e];
+		if (!problem.linkBlockage.empty())
+		{
+			D.linkBlockage[e] = problem.linkBlockage[e];
+			if (!std::isfinite(D.linkBlockage[e]) || D.linkBlockage[e] < 0.)
+				throw std::invalid_argument("Link blockage must be finite and non-negative.");
+		}
 		for (auto k : {i * N + j, j * N + i})
 		{
 			D.pairLength[k] = length;
@@ -100,6 +112,12 @@ std::shared_ptr < const ProblemData > prepare(const Problem & problem, const Alg
 
 	// Crossings: each group is a clique of links that cross pairwise
 	std::vector < std::set < int > > conflictSets(E);
+	for (const auto & pair : problem.conflictPairs)
+	{
+		const auto [e, f] = pair;
+		if (e < 0 || e >= E || f < 0 || f >= E) throw std::invalid_argument("A crossing refers to an unknown link.");
+		if (e != f) { conflictSets[e].insert(f); conflictSets[f].insert(e); }
+	}
 	for (const auto & group : problem.crossings)
 	{
 		for (int e : group)
@@ -144,9 +162,8 @@ std::shared_ptr < const ProblemData > prepare(const Problem & problem, const Alg
 	D.groupLoadMax = problem.groupLoadMax;
 	D.groupLoadMin = problem.groupLoadMin;
 	D.groupsMin = problem.groupsMin;
-	if (problem.groupsMax >= 0) D.maxGroups = problem.groupsMax;
-	else D.maxGroups = std::max<int>(problem.groupsMin, (int)std::ceil(1.3 * D.totalInflow / D.groupLoadMax) + 3); // Safety margin: 30% + 3 more groups than the trivial bin packing bound
-	D.maxGroups = std::min<int>(D.maxGroups, T);
+	if (problem.groupsMax < -1) throw std::invalid_argument("groupsMax must be non-negative or -1.");
+	D.maxGroups = problem.groupsMax == -1 ? T : std::min(problem.groupsMax, T);
 	if (D.groupsMin > T) throw std::invalid_argument("groupsMin exceeds the number of terminals.");
 	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within groupsMax and groupLoadMax.");
 	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill groupsMin groups to groupLoadMin.");
@@ -157,10 +174,11 @@ std::shared_ptr < const ProblemData > prepare(const Problem & problem, const Alg
 	return data;
 }
 
-} // namespace
-
 Params::Params(const Problem & problem, const AlgorithmParameters & ap, bool verbose, std::ostream & logStream)
-	: verbose(verbose), ap(ap), logStream(&logStream)
+	: Params(prepareProblem(problem, ap), ap, verbose, logStream) {}
+
+Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParameters & ap, bool verbose, std::ostream & logStream)
+	: verbose(verbose), ap(ap), logStream(&logStream), data(std::move(prepared))
 {
 	// This marks the starting time of the algorithm
 	startTime = ThreadCpuTimer::now();
@@ -171,7 +189,16 @@ Params::Params(const Problem & problem, const AlgorithmParameters & ap, bool ver
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
 	if (ap.poolDepth < 1) throw std::invalid_argument("The pool depth must be at least 1.");
 
-	data = prepare(problem, ap);
+	if (!data || ap.nbGranular != data->nbGranular)
+		throw std::invalid_argument("The neighborhood size must match the prepared problem.");
+	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nbClose < 1 || ap.nbElite < 0 ||
+		ap.nbIter < 0 || ap.nbIterPenaltyManagement < 1 || ap.nbIterTraces < 1 ||
+		!std::isfinite(ap.timeLimit) || ap.timeLimit < 0.)
+		throw std::invalid_argument("Invalid population, iteration or time limit.");
+	if (!(ap.targetFeasible >= 0. && ap.targetFeasible <= 1.) ||
+		!(ap.penaltyDecrease > 0. && ap.penaltyDecrease <= 1.) ||
+		!std::isfinite(ap.penaltyIncrease) || ap.penaltyIncrease < 1.)
+		throw std::invalid_argument("Invalid penalty adaptation parameters.");
 	nbTerminals = data->nbTerminals;
 	maxGroups = data->maxGroups;
 	topology = data->topology;

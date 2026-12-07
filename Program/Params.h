@@ -65,8 +65,10 @@ struct Problem
 	std::vector < std::array < int, 2 > > links;		// Available links, as pairs of terminals
 	std::vector < double > linkLength;					// Length of each link
 	std::vector < double > linkBlockage;				// Blockage of each link (empty if none): see Population::getFeasiblePool
+	std::vector<std::array<int, 2>> conflictPairs;       // Pairwise conflicts indexed by link row
 	std::vector < std::vector < int > > crossings;		// Groups of links (indices into links) of which at most one may be used
 	std::vector < int > inflow;							// Inflow (load) of each terminal (empty if one each)
+	int armCapacity = 0;                                // Optional per-arm capacity of a ring
 	int groupLoadMax = 0;								// Maximum load of a group
 	int groupLoadMin = 0;								// Minimum load of a group
 	int groupsMin = 0;									// Minimum number of groups
@@ -88,6 +90,8 @@ struct Penalties
 // is the root and index t + 1 is terminal t.
 struct ProblemData
 {
+	int nbGranular;
+	int armCapacity;
 	Topology topology;
 	int nbTerminals;
 	int groupLoadMax;
@@ -118,6 +122,8 @@ struct ProblemData
 
 	std::vector < std::vector < int > > neighbors;		// [i] Terminals linked to i, by increasing link length (at most nbGranular)
 };
+
+std::shared_ptr<const ProblemData> prepareProblem(const Problem & problem, const AlgorithmParameters & ap);
 
 class Params
 {
@@ -168,6 +174,8 @@ public:
 	// bounds cannot accommodate the inflow), if the lengths are on a scale that risks numerical
 	// instability, or if ap.numThreads or ap.window is below 1.
 	Params(const Problem & problem, const AlgorithmParameters & ap, bool verbose = false, std::ostream & logStream = std::cout);
+
+	Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParameters & ap, bool verbose = false, std::ostream & logStream = std::cout);
 
 	// Penalty weights of a step of the repair of the crossings of an individual (see
 	// LocalSearch::repairCrossings): ten times the current ones, with a crossing penalty of crossingFactor

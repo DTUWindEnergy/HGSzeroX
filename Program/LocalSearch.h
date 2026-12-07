@@ -81,7 +81,7 @@ struct LinkChange
 // Structure used in SWAP* to remember the three best insertion positions of a terminal in a given route
 struct ThreeBestInsert
 {
-	int whenLastCalculated;
+	int whenLastCalculated = -1;
 	double bestCost[3];
 	Node * bestLocation[3];
 
@@ -147,7 +147,7 @@ struct SwapStarElement
 //
 // Crossings are priced only in the runs whose crossing penalty is positive. The genetic search runs
 // with no crossing penalty (see Population::repairCrossings); repairCrossings raises it to remove the
-// crossings of an individual. The crossing state (isLinkActive, crossCount, nbCrossings) and the link
+// crossings of an individual. The crossing state (crossCount) and the link
 // changes of the moves are kept only in the runs that price crossings (hasCrossings).
 class LocalSearch
 {
@@ -171,9 +171,7 @@ private:
 	std::vector < std::vector < ThreeBestInsert > > bestInsertTerminal;   // (SWAP*) For each route and node, storing the cheapest insertion cost
 
 	/* CROSSINGS OF THE CURRENT SOLUTION */
-	std::vector < char > isLinkActive;			// [e] Whether link e is in the solution
 	std::vector < int > crossCount;				// [e] Number of links in the solution that cross link e
-	int nbCrossings;							// Number of pairs of crossing links in the solution
 	bool hasCrossings;							// Whether the current run penalizes crossings and any two links of the problem cross (otherwise the crossing state is not kept)
 
 	/* TEMPORARY VARIABLES USED IN THE LOCAL SEARCH LOOPS */

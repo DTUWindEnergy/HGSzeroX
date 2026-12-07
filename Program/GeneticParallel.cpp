@@ -259,10 +259,10 @@ private:
 		if (job.kind == JobKind::Random)
 		{
 			job.child = Individual(params);
-			worker.split.generalSplit(job.child, params.maxGroups);
+			worker.split.generalSplit(job.child, params.maxGroups, false);
 		}
 		else
-			Genetic::crossoverOX(job.child, *job.parent1, *job.parent2, params, worker.split);
+			Genetic::crossoverOX(job.child, *job.parent1, *job.parent2, params, worker.split, false);
 
 		worker.localSearch.run(job.child, job.penalties);
 		computeDistances(job.child, job.child.eval.isSearchFeasible ? job.feasibleMembers : job.infeasibleMembers, job.childDistances);
@@ -372,7 +372,8 @@ void Genetic::runParallel()
 	{
 		const bool isPopulationNonEmpty = !isPopulationEmpty();
 		const bool timeUp = isTimeUp();
-		if (isPopulationNonEmpty && (timeUp || nbIterNonProd > params.ap.nbIter)) break;
+		if (isPopulationNonEmpty && timeUp) { termination = "time_limit"; break; }
+		if (isPopulationNonEmpty && nbIterNonProd > params.ap.nbIter) break;
 
 		// Dispatch every job the window allows. Offspring need a non-empty population, and once the
 		// time is up the only job left to dispatch is the single random individual that the genetic
@@ -410,7 +411,7 @@ void Genetic::runParallel()
 		const Clock::time_point waitStart = Clock::now();
 		const bool isFinished = pool.waitFinished(nextCommit, [&] { return isPopulationNonEmpty && isTimeUp(); });
 		waitingSeconds += std::chrono::duration<double>(Clock::now() - waitStart).count();
-		if (!isFinished) break;
+		if (!isFinished) { termination = "time_limit"; break; }
 		Job & job = *slots[nextCommit % window];
 		if (job.error) std::rethrow_exception(job.error);
 

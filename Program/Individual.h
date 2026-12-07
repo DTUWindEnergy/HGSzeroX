@@ -50,6 +50,8 @@ class Individual
 {
 public:
 
+  std::vector<int> ringSplits; // Prefix size of each non-empty ring with a per-arm capacity
+  double discoveryTime = 0.;
   EvalIndiv eval;															// Solution cost parameters
   std::vector < int > chromT ;												// Giant tour representing the individual
   std::vector < std::vector <int> > chromR ;								// For each group slot, the associated sequence of terminals (complete solution)

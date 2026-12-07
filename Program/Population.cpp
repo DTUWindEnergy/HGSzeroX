@@ -1,5 +1,6 @@
 #include "Population.h"
 #include <functional>
+#include <tuple>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -30,7 +31,7 @@ void Population::generatePopulation()
 		if (!isPopulationEmpty && params.ap.timeLimit != 0 && params.elapsedSeconds() >= params.ap.timeLimit) break;
 
 		Individual randomIndiv(params);
-		split.generalSplit(randomIndiv, params.maxGroups);
+		split.generalSplit(randomIndiv, params.maxGroups, false);
 		localSearch.run(randomIndiv, params.penalties);
 		addIndividual(randomIndiv, true);
 		repairCrossings(randomIndiv);
@@ -73,6 +74,7 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 
 	// Create a copy of the individual and updade the proximity structures calculating inter-individual distances
 	Individual * myIndividual = new Individual(indiv);
+	if (!indiv.eval.isSearchFeasible) myIndividual->discoveryTime = params.elapsedSeconds();
 	bool hasClone = false;
 	for (Individual * myIndividual2 : subpop)
 	{
@@ -101,6 +103,13 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 			removeWorstBiasedFitness(subpop);
 
 	if (indiv.eval.isFeasible) offerOutput(indiv);
+	else if (indiv.eval.isSearchFeasible && !bestSolutionOverall.eval.isFeasible &&
+		(!crossingFallback || std::tie(indiv.eval.nbCrossings, indiv.eval.length) <
+		std::tie(crossingFallback->eval.nbCrossings, crossingFallback->eval.length)))
+	{
+		crossingFallback = std::make_unique<Individual>(indiv);
+		crossingFallback->discoveryTime = params.elapsedSeconds();
+	}
 
 	// Track best solution of the search
 	if (indiv.eval.isSearchFeasible && indiv.eval.penalizedCost < bestSolutionRestart.eval.penalizedCost - MY_EPSILON)
@@ -118,6 +127,7 @@ void Population::offerOutput(const Individual & indiv)
 	if (!bestSolutionOverall.eval.isFeasible || indiv.eval.length < bestSolutionOverall.eval.length - MY_EPSILON)
 	{
 		bestSolutionOverall = indiv;
+		bestSolutionOverall.discoveryTime = params.elapsedSeconds();
 	}
 }
 
@@ -300,6 +310,13 @@ const Individual * Population::getBestInfeasible ()
 	else return NULL ;
 }
 
+const Individual * Population::resultCandidate()
+{
+	if (auto best = getBestFound()) return best;
+	if (crossingFallback) return crossingFallback.get();
+	return getBestInfeasible();
+}
+
 const Individual * Population::getBestFound()
 {
 	if (bestSolutionOverall.eval.isFeasible) return &bestSolutionOverall;
@@ -336,7 +353,19 @@ void Population::offerToPool(const Individual & indiv)
 		if (member->eval.length > length + MY_EPSILON) break;
 		if (!dominates(member->eval, indiv.eval)) continue;
 		// A copy of a member has the same length and blockage, up to rounding
-		if (member->eval.length > length - MY_EPSILON && member->eval.blockage == blockage && brokenPairsDistance(indiv, *member) < MY_EPSILON) return;
+		if (member->eval.length > length - MY_EPSILON && member->eval.blockage == blockage && brokenPairsDistance(indiv, *member) < MY_EPSILON)
+		{
+			if (params.topology == Topology::Ringed) return;
+			// A tied feeder length can give reversed paths distinct physical feeders.
+			auto feeders = [&](const Individual & candidate) {
+				std::vector<int> ends;
+				for (const auto & group : candidate.chromR)
+					if (!group.empty()) ends.push_back(isFedAtLast(params.d(), group.front(), group.back()) ? group.back() : group.front());
+				std::sort(ends.begin(), ends.end());
+				return ends;
+			};
+			if (feeders(indiv) == feeders(*member)) return;
+		}
 		if (++nbDominating >= params.ap.poolDepth) return;
 	}
 

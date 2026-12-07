@@ -22,6 +22,9 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	matrix->lastUse = nbRuns;
 	costMatrix = matrix->cost.data();
 	feederPenalized = matrix->feeder.data();
+	// Move pricing relaxes the weighted arm split. Keep a feasible split if a move loses it.
+	std::unique_ptr<Individual> before;
+	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
 	loadIndividual(indiv);
 
 	// Shuffling the order of the nodes explored by the LS to allow for more diversity in the search
@@ -30,6 +33,20 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	for (int i = 1; i <= params.nbTerminals; i++)
 		if (params.ran() % params.ap.nbGranular == 0)  // O(n/nbGranular) calls to the inner function on average, to achieve linear-time complexity overall
 			std::shuffle(params.correlatedVertices[i].begin(), params.correlatedVertices[i].end(), params.ran);
+
+	if (hasCrossings)
+	{
+		// Try the ends of currently crossing links first during repair.
+		std::stable_partition(orderNodes.begin(), orderNodes.end(), [&](int i) {
+			const Node & node = terminals[i];
+			for (int neighbor : {node.prev->cour, node.next->cour})
+			{
+				int e = linkOf(i, neighbor);
+				if (e >= 0 && crossCount[e]) return true;
+			}
+			return false;
+		});
+	}
 
 	searchCompleted = false;
 	for (loopID = 0; !searchCompleted; loopID++)
@@ -46,7 +63,7 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 			for (int posV = 0; posV < (int)params.correlatedVertices[nodeU->cour].size(); posV++)
 			{
 				nodeV = &terminals[params.correlatedVertices[nodeU->cour][posV]];
-				if (loopID == 0 || std::max<int>(nodeU->route->whenLastModified, nodeV->route->whenLastModified) > lastTestRINodeU) // only evaluate moves involving routes that have been modified since last move evaluations for nodeU
+				if (hasCrossings || loopID == 0 || std::max<int>(nodeU->route->whenLastModified, nodeV->route->whenLastModified) > lastTestRINodeU) // only evaluate moves involving routes that have been modified since last move evaluations for nodeU
 				{
 					// Randomizing the order of the neighborhoods within this loop does not matter much as we are already randomizing the order of the node pairs (and it's not very common to find improving moves of different types for the same node pair)
 					setLocalVariablesRouteU();
@@ -91,16 +108,19 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 		if (params.ap.useSwapStar == 1)
 		{
 			/* (SWAP*) MOVES LIMITED TO ROUTE PAIRS WHOSE CIRCLE SECTORS OVERLAP */
-			for (int rU = 0; rU < params.maxGroups; rU++)
+			std::vector<int> activeRoutes;
+			for (int r : orderRoutes)
+				if (routes[r].nbTerminals) activeRoutes.push_back(r);
+			for (int rU : activeRoutes)
 			{
-				routeU = &routes[orderRoutes[rU]];
+				routeU = &routes[rU];
 				int lastTestSWAPStarRouteU = routeU->whenLastTestedSWAPStar;
 				routeU->whenLastTestedSWAPStar = nbMoves;
-				for (int rV = 0; rV < params.maxGroups; rV++)
+				for (int rV : activeRoutes)
 				{
-					routeV = &routes[orderRoutes[rV]];
+					routeV = &routes[rV];
 					if (routeU->nbTerminals > 0 && routeV->nbTerminals > 0 && routeU->cour < routeV->cour
-						&& (loopID == 0 || std::max<int>(routeU->whenLastModified, routeV->whenLastModified)
+						&& (hasCrossings || loopID == 0 || std::max<int>(routeU->whenLastModified, routeV->whenLastModified)
 							> lastTestSWAPStarRouteU))
 						if (CircleSector::overlap(routeU->sector, routeV->sector))
 							swapStar();
@@ -111,6 +131,7 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 
 	// Register the solution produced by the LS in the individual
 	exportIndividual(indiv);
+	if (before && !indiv.eval.isFeasible) indiv = std::move(*before);
 }
 
 bool LocalSearch::repairCrossings(Individual & indiv)
@@ -214,8 +235,6 @@ int LocalSearch::crossingDelta(const LinkChange & change) const
 void LocalSearch::activateLink(int e, int sign)
 {
 	const ProblemData & data = params.d();
-	isLinkActive[e] = (sign > 0);
-	nbCrossings += sign * crossCount[e];
 	for (int k = data.conflictStart[e]; k < data.conflictStart[e + 1]; k++)
 		crossCount[data.conflicts[k]] += sign;
 }
@@ -806,6 +825,7 @@ double LocalSearch::getCheapestInsertSimultRemoval(Node * U, Node * V, Node *& b
 
 void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 {
+	bestInsertTerminal[R2->cour].resize(params.nbTerminals + 1);
 	const RouteEnds ends1 = endsOf(R1), ends2 = endsOf(R2);
 	for (Node * U = R1->root->next; !U->isRoot; U = U->next)
 	{
@@ -1081,8 +1101,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		}
 		updateRouteData(&routes[r]);
 		routes[r].whenLastTestedSWAPStar = -1;
-		for (int i = 1; i <= params.nbTerminals; i++) // Initializing memory structures
-			bestInsertTerminal[r][i].whenLastCalculated = -1;
+		for (auto & slot : bestInsertTerminal[r]) slot.whenLastCalculated = -1;
 	}
 
 	for (int i = 1; i <= params.nbTerminals; i++) // Initializing memory structures
@@ -1091,9 +1110,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 	// Crossing state of the links of the solution
 	if (hasCrossings)
 	{
-		std::fill(isLinkActive.begin(), isLinkActive.end(), 0);
 		std::fill(crossCount.begin(), crossCount.end(), 0);
-		nbCrossings = 0;
 		for (const std::vector < int > & group : indiv.chromR)
 			for (int k = 1; k < (int)group.size(); k++)
 			{
@@ -1136,10 +1153,8 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 	routes = std::vector < Route >(params.maxGroups);
 	roots = std::vector < Node >(params.maxGroups);
 	rootsEnd = std::vector < Node >(params.maxGroups);
-	bestInsertTerminal = std::vector < std::vector <ThreeBestInsert> >(params.maxGroups, std::vector <ThreeBestInsert>(params.nbTerminals + 1));
-	isLinkActive = std::vector < char >(params.d().linkU.size(), 0);
+	bestInsertTerminal = std::vector < std::vector <ThreeBestInsert> >(params.maxGroups);
 	crossCount = std::vector < int >(params.d().linkU.size(), 0);
-	nbCrossings = 0;
 	data = params.data.get();
 	hasCrossings = data->hasCrossings;
 	groupLoadMax = data->groupLoadMax;

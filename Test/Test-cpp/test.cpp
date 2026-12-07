@@ -7,6 +7,7 @@
 
 #include "AlgorithmParameters.h"
 #include "Genetic.h"
+#include "Solve.h"
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -310,6 +311,43 @@ int main()
 		Result b = solve(problem, ap2);
 		CHECK(a.groups == b.groups);
 		checkSolution(problem, a.groups);
+	});
+
+	run("a prepared problem owns immutable data across searches", [&] {
+		Problem problem = grid(1, 7, 0., -1., Topology::Radial, 7);
+		problem.links.clear();
+		problem.linkLength.clear();
+		problem.linkBlockage.clear();
+		problem.crossings.clear();
+		auto prepared = prepareProblem(problem, ap);
+		problem.d2root.assign(7, INFINITY);
+		for (int threads : {1, 2})
+		{
+			AlgorithmParameters options = ap;
+			options.numThreads = threads;
+			options.nbIter = 5;
+			const auto result = solveProblem(prepared, options);
+			CHECK(result.feasible && result.best.groups.size() == 7);
+			CHECK(result.discoveryTime <= result.elapsed);
+		}
+	});
+
+	run("weighted ring open point determines feasibility", [&] {
+		Problem problem = grid(1, 3, 0., -1., Topology::Ringed, 6);
+		problem.armCapacity = 3;
+		problem.groupsMax = 1;
+		problem.inflow = {2, 2, 2};
+		Params params(problem, ap);
+		Individual overloaded(params, {{0, 1, 2}}, true);
+		CHECK(!overloaded.eval.isFeasible && overloaded.eval.loadViolation == 1.);
+		problem.inflow = {3, 1, 2};
+		auto result = solveProblem(prepareProblem(problem, ap), ap);
+		CHECK(result.feasible);
+		CHECK(result.best.ringSplits.size() == 1);
+		int left = 0;
+		for (int i = 0; i < result.best.ringSplits.front(); ++i)
+			left += problem.inflow[result.best.groups.front()[i]];
+		CHECK(left == 3);
 	});
 
 	if (nbFailures > 0)

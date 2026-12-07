@@ -31,6 +31,7 @@ class Genetic
 public:
 
 	Params & params;				// Problem parameters
+	std::string termination = "iteration_limit";
 	Split split;					// Split algorithm
 	LocalSearch localSearch;		// Local Search structure
 	Population population;			// Population (public for now to give access to the solutions, but should be be improved later on)
@@ -40,7 +41,7 @@ public:
 	void crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2);
 
 	// OX Crossover drawing from params.ran and completing the result with the given Split
-	static void crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split);
+	static void crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split, bool evaluate = true);
 
     // Running the genetic algorithm until maxIterNonProd consecutive iterations or a time limit
     void run() ;
