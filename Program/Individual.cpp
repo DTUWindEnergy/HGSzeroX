@@ -1,81 +1,129 @@
 #include "Individual.h"
-#include <sstream>
 #include <stdexcept>
 
 void Individual::evaluateCompleteCost(const Params & params)
 {
+	const ProblemData & data = params.d();
 	eval = EvalIndiv();
-	for (int r = 0; r < params.nbVehicles; r++)
+	for (int r = 0; r < params.maxGroups; r++)
 	{
-		if (!chromR[r].empty())
+		const std::vector < int > & group = chromR[r];
+		if (group.empty()) continue;
+		const int first = group.front(), last = group.back();
+		double load = data.inflow[first];
+		predecessors[first] = 0;
+		for (int k = 1; k < (int)group.size(); k++)
 		{
-			double distance = params.timeCost[0][chromR[r][0]];
-			double load = params.cli[chromR[r][0]].demand;
-			double service = params.cli[chromR[r][0]].serviceDuration;
-			predecessors[chromR[r][0]] = 0;
-			for (int i = 1; i < (int)chromR[r].size(); i++)
+			eval.length += params.pairLength(group[k - 1], group[k]);
+			if (params.isPairUnavailable(group[k - 1], group[k])) eval.nbUnavailable++;
+			load += data.inflow[group[k]];
+			predecessors[group[k]] = group[k - 1];
+			successors[group[k - 1]] = group[k];
+		}
+		successors[last] = 0;
+
+		// Feeders: those of a ring's ends (twice the same one for a single terminal), or the one of a
+		// radial subtree's ends chosen by groups()
+		if (data.topology == Topology::Ringed)
+		{
+			for (int end : {first, last})
 			{
-				distance += params.timeCost[chromR[r][i-1]][chromR[r][i]];
-				load += params.cli[chromR[r][i]].demand;
-				service += params.cli[chromR[r][i]].serviceDuration;
-				predecessors[chromR[r][i]] = chromR[r][i-1];
-				successors[chromR[r][i-1]] = chromR[r][i];
+				eval.length += data.feederLength[end];
+				if (!data.isFeederAvailable[end]) eval.nbUnavailable++;
 			}
-			successors[chromR[r][chromR[r].size()-1]] = 0;
-			distance += params.timeCost[chromR[r][chromR[r].size()-1]][0];
-			eval.distance += distance;
-			eval.nbRoutes++;
-			if (load > params.vehicleCapacity) eval.capacityExcess += load - params.vehicleCapacity;
-			if (distance + service > params.durationLimit) eval.durationExcess += distance + service - params.durationLimit;
+		}
+		else
+		{
+			const int end = isFedAtLast(data, first, last) ? last : first;
+			eval.length += data.feederLength[end];
+			if (!data.isFeederAvailable[end]) eval.nbUnavailable++;
+		}
+
+		eval.nbGroups++;
+		eval.loadViolation += std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load);
+	}
+	eval.groupsShortfall = std::max<int>(0, data.groupsMin - eval.nbGroups);
+
+	// Blockage and crossings of the links, once the successors are known (each crossing is seen twice)
+	int crossingEnds = 0;
+	for (int i = 1; i <= params.nbTerminals; i++)
+	{
+		const int j = successors[i];
+		const int e = (j == 0) ? -1 : params.pairLink(i, j);
+		if (e < 0) continue;
+		eval.blockage += data.linkBlockage[e];
+		for (int k = data.conflictStart[e]; k < data.conflictStart[e + 1]; k++)
+		{
+			const int f = data.conflicts[k];
+			const int u = data.linkU[f], v = data.linkV[f];
+			if (successors[u] == v || successors[v] == u) crossingEnds++;
 		}
 	}
+	eval.nbCrossings = crossingEnds / 2;
 
-	eval.penalizedCost = eval.distance + eval.capacityExcess*params.penaltyCapacity + eval.durationExcess*params.penaltyDuration;
-	eval.isFeasible = (eval.capacityExcess < MY_EPSILON && eval.durationExcess < MY_EPSILON);
+	eval.penalizedCost = eval.penalized(params.penalties);
+	eval.isFeasible = (eval.loadViolation < MY_EPSILON && eval.groupsShortfall == 0 && eval.nbUnavailable == 0 && eval.nbCrossings == 0);
+}
+
+std::vector < std::vector < int > > Individual::groups(const Params & params) const
+{
+	std::vector < std::vector < int > > result;
+	for (const std::vector < int > & group : chromR)
+	{
+		if (group.empty()) continue;
+		result.emplace_back();
+		const bool isReversed = params.topology == Topology::Radial && isFedAtLast(params.d(), group.front(), group.back());
+		if (isReversed)
+			for (auto it = group.rbegin(); it != group.rend(); ++it) result.back().push_back(*it - 1);
+		else
+			for (int i : group) result.back().push_back(i - 1);
+	}
+	return result;
 }
 
 void Individual::allocateChromosomes(const Params & params)
 {
-	successors = std::vector <int>(params.nbClients + 1);
-	predecessors = std::vector <int>(params.nbClients + 1);
-	chromR = std::vector < std::vector <int> >(params.nbVehicles);
+	successors = std::vector <int>(params.nbTerminals + 1);
+	predecessors = std::vector <int>(params.nbTerminals + 1);
+	chromR = std::vector < std::vector <int> >(params.maxGroups);
 	chromT.clear();
-	chromT.reserve(params.nbClients);
+	chromT.reserve(params.nbTerminals);
 	eval.penalizedCost = 1.e30;
 }
 
-Individual::Individual(Params & params, const std::vector < std::vector <int> > & routes, bool allowInfeasible)
+Individual::Individual(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible)
 {
 	allocateChromosomes(params);
 
-	// chromR has one entry per vehicle, so a solution using more routes than that would write past its end
-	if ((int)routes.size() > params.nbVehicles)
-		throw std::invalid_argument("Input solution uses " + std::to_string(routes.size())
-			+ " routes, more than the fleet size of " + std::to_string(params.nbVehicles));
+	// chromR has one entry per group slot, so a solution using more groups than that would write past its end
+	if ((int)groups.size() > params.maxGroups)
+		throw std::invalid_argument("Input solution has " + std::to_string(groups.size())
+			+ " groups, more than the maximum of " + std::to_string(params.maxGroups));
 
-	// The chromosomes, and the crossover operating on them, are only meaningful if every client is
+	// The chromosomes, and the crossover operating on them, are only meaningful if every terminal is
 	// visited exactly once, so a malformed solution is rejected rather than silently corrupting them
-	std::vector <bool> isVisited(params.nbClients + 1, false);
-	for (int r = 0; r < (int)routes.size(); r++)
+	const int T = params.nbTerminals;
+	std::vector <bool> isVisited(T, false);
+	for (int r = 0; r < (int)groups.size(); r++)
 	{
-		for (int client : routes[r])
+		for (int terminal : groups[r])
 		{
-			if (client < 1 || client > params.nbClients)
-				throw std::invalid_argument("Input solution visits " + std::to_string(client)
-					+ ", which is not a client index in [1, " + std::to_string(params.nbClients) + "]");
-			if (isVisited[client])
-				throw std::invalid_argument("Input solution visits client " + std::to_string(client) + " more than once");
-			isVisited[client] = true;
-			chromT.push_back(client);
-			chromR[r].push_back(client);
+			if (terminal < 0 || terminal >= T)
+				throw std::invalid_argument("Input solution visits " + std::to_string(terminal)
+					+ ", which is not a terminal in [0, " + std::to_string(T) + ")");
+			if (isVisited[terminal])
+				throw std::invalid_argument("Input solution visits terminal " + std::to_string(terminal) + " more than once");
+			isVisited[terminal] = true;
+			chromT.push_back(terminal + 1);
+			chromR[r].push_back(terminal + 1);
 		}
 	}
-	if ((int)chromT.size() != params.nbClients)
+	if ((int)chromT.size() != T)
 	{
-		// Without duplicates or out-of-range entries, too few visits means a client was left out
-		int missing = 1;
-		while (missing <= params.nbClients && isVisited[missing]) missing++;
-		throw std::invalid_argument("Input solution does not visit client " + std::to_string(missing));
+		// Without duplicates or out-of-range entries, too few visits means a terminal was left out
+		int missing = 0;
+		while (missing < T && isVisited[missing]) missing++;
+		throw std::invalid_argument("Input solution does not visit terminal " + std::to_string(missing));
 	}
 
 	evaluateCompleteCost(params);
@@ -83,18 +131,20 @@ Individual::Individual(Params & params, const std::vector < std::vector <int> > 
 	if (!allowInfeasible && !eval.isFeasible)
 	{
 		std::ostringstream reason;
-		reason << "Input solution is infeasible: it exceeds ";
-		if (eval.capacityExcess >= MY_EPSILON) reason << "the vehicle capacity by " << eval.capacityExcess;
-		if (eval.capacityExcess >= MY_EPSILON && eval.durationExcess >= MY_EPSILON) reason << " and ";
-		if (eval.durationExcess >= MY_EPSILON) reason << "the duration limit by " << eval.durationExcess;
-		reason << ".";
-		throw std::invalid_argument(reason.str());
+		reason << "Input solution is infeasible:";
+		if (eval.loadViolation >= MY_EPSILON) reason << " group loads outside the bounds by " << eval.loadViolation << ";";
+		if (eval.groupsShortfall > 0) reason << " " << eval.groupsShortfall << " group(s) short of the minimum;";
+		if (eval.nbUnavailable > 0) reason << " " << eval.nbUnavailable << " connection(s) not available;";
+		if (eval.nbCrossings > 0) reason << " " << eval.nbCrossings << " crossing(s);";
+		std::string message = reason.str();
+		message.back() = '.';
+		throw std::invalid_argument(message);
 	}
 }
 
 Individual::Individual(Params & params)
 {
 	allocateChromosomes(params);
-	for (int i = 1; i <= params.nbClients; i++) chromT.push_back(i);
+	for (int i = 1; i <= params.nbTerminals; i++) chromT.push_back(i);
 	std::shuffle(chromT.begin(), chromT.end(), params.ran);
 }

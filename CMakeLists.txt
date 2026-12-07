@@ -31,6 +31,12 @@ endif (MSVC)
 
 find_package(Threads REQUIRED)
 
+# Verifies the pricing of every move of the local search against a recomputation of the cost (slow)
+option(HGS_CHECK_MOVES "Check every move of the local search" OFF)
+if (HGS_CHECK_MOVES)
+    add_compile_definitions(HGS_CHECK_MOVES)
+endif ()
+
 # object to be used by both static and shared (compile only once)
 add_library(objlib OBJECT ${src_files})
 set_property(TARGET objlib PROPERTY POSITION_INDEPENDENT_CODE 1)

@@ -1,204 +1,322 @@
 //
-// Functional test using the C++ interfaces directly (Params, Genetic, Population).
+// Functional tests of the C++ interface (Problem, Params, Genetic, Population) on grid problems: the
+// terminals of a grid are linked to their horizontal, vertical and diagonal neighbors, and the two
+// diagonals of each cell cross. Built with HGS_CHECK_MOVES, the local search also verifies the pricing
+// of every move it applies.
 //
 
 #include "AlgorithmParameters.h"
 #include "Genetic.h"
-#include <cassert>
 #include <cmath>
 #include <iostream>
+#include <map>
+#include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
-struct TestSolution {
-    double cost;
-    double time;
-    std::vector<std::vector<int>> routes;
+// Unlike assert, also active in release builds
+#define CHECK(condition) do { if (!(condition)) throw std::runtime_error(std::string("CHECK failed at line ") + std::to_string(__LINE__) + ": " #condition); } while (0)
+
+static int nbFailures = 0;
+
+template < class Test >
+static void run(const std::string & name, Test test)
+{
+	try
+	{
+		test();
+		std::cout << "[ OK ] " << name << std::endl;
+	}
+	catch (const std::exception & e)
+	{
+		nbFailures++;
+		std::cout << "[FAIL] " << name << ": " << e.what() << std::endl;
+	}
+}
+
+// Grid of rows x cols terminals at unit spacing, the root at (rootX, rootY). Each link is dropped with
+// probability dropRate (the diagonals only, so that the grid stays connected).
+static Problem grid(int rows, int cols, double rootX, double rootY, Topology topology, int groupLoadMax, double dropRate = 0., unsigned seed = 1)
+{
+	std::mt19937 rng(seed);
+	std::uniform_real_distribution < double > uniform(0., 1.);
+	Problem problem;
+	problem.topology = topology;
+	auto id = [&](int r, int c) { return r * cols + c; };
+	for (int r = 0; r < rows; r++)
+		for (int c = 0; c < cols; c++)
+		{
+			problem.VertexC.push_back({(double)c, (double)r});
+			problem.d2root.push_back(std::hypot(c - rootX, r - rootY));
+		}
+	problem.VertexC.push_back({rootX, rootY});
+	auto addLink = [&](int a, int b) {
+		problem.links.push_back({a, b});
+		const auto & A = problem.VertexC[a];
+		const auto & B = problem.VertexC[b];
+		problem.linkLength.push_back(std::hypot(A[0] - B[0], A[1] - B[1]));
+		problem.linkBlockage.push_back(std::floor(10. * uniform(rng)));
+		return (int)problem.links.size() - 1;
+	};
+	for (int r = 0; r < rows; r++)
+		for (int c = 0; c < cols; c++)
+		{
+			if (c + 1 < cols) addLink(id(r, c), id(r, c + 1));
+			if (r + 1 < rows) addLink(id(r, c), id(r + 1, c));
+			if (r + 1 < rows && c + 1 < cols)
+			{
+				const bool keep1 = uniform(rng) >= dropRate, keep2 = uniform(rng) >= dropRate;
+				int d1 = keep1 ? addLink(id(r, c), id(r + 1, c + 1)) : -1;
+				int d2 = keep2 ? addLink(id(r, c + 1), id(r + 1, c)) : -1;
+				if (d1 >= 0 && d2 >= 0) problem.crossings.push_back({d1, d2});
+			}
+		}
+	problem.groupLoadMax = groupLoadMax;
+	return problem;
+}
+
+struct Result
+{
+	std::vector < std::vector < int > > groups;
+	EvalIndiv eval;
+	std::vector < EvalIndiv > pool;
+	std::vector < std::vector < std::vector < int > > > poolGroups;
 };
 
-// Run HGS and extract the best solution
-static TestSolution solve(
-    const std::vector<double>& x_coords,
-    const std::vector<double>& y_coords,
-    const std::vector<std::vector<double>>& dist_mtx,
-    const std::vector<double>& service_time,
-    const std::vector<double>& demands,
-    double vehicleCapacity,
-    double durationLimit,
-    int nbVeh,
-    bool isDurationConstraint,
-    bool verbose,
-    const AlgorithmParameters& ap,
-    std::ostream& logStream = std::cout)
+static Result solve(const Problem & problem, AlgorithmParameters ap, const std::vector < std::vector < std::vector < int > > > & initial = {})
 {
-    Params params(x_coords, y_coords, dist_mtx, service_time, demands,
-                  vehicleCapacity, durationLimit, nbVeh,
-                  isDurationConstraint, verbose, ap, logStream);
-    Genetic solver(params);
-    solver.run();
-
-    TestSolution result{};
-    const Individual* best = solver.population.getBestFound();
-    assert(best != nullptr);
-    result.cost = best->eval.penalizedCost;
-    result.time = params.elapsedSeconds();
-    for (const auto& route : best->chromR) {
-        if (!route.empty()) {
-            result.routes.push_back(route);
-        }
-    }
-    return result;
+	Params params(problem, ap, false);
+	Genetic solver(params);
+	for (const auto & groups : initial) solver.population.addIndividual(Individual(params, groups), false);
+	solver.run();
+	const Individual * best = solver.population.getBestFound();
+	if (best == nullptr) throw std::runtime_error("no feasible solution");
+	Result result{best->groups(params), best->eval, {}, {}};
+	for (const Individual * member : solver.population.getFeasiblePool())
+	{
+		result.pool.push_back(member->eval);
+		result.poolGroups.push_back(member->groups(params));
+	}
+	return result;
 }
 
-// Compute Euclidean distance matrix with integer rounding
-static std::vector<std::vector<double>> euclidean_dist_mtx(
-    const std::vector<double>& x, const std::vector<double>& y, bool rounding)
+// Checks a solution against the problem from scratch, independently of the solver's evaluation
+static double checkSolution(const Problem & problem, const std::vector < std::vector < int > > & groups)
 {
-    int n = static_cast<int>(x.size());
-    std::vector<std::vector<double>> mtx(n, std::vector<double>(n, 0.0));
-    for (int i = 0; i < n; i++) {
-        for (int j = i + 1; j < n; j++) {
-            double dx = x[i] - x[j];
-            double dy = y[i] - y[j];
-            double dist = std::sqrt(dx * dx + dy * dy);
-            if (rounding) dist = std::round(dist);
-            mtx[i][j] = dist;
-            mtx[j][i] = dist;
-        }
-    }
-    return mtx;
+	const int T = (int)problem.d2root.size();
+	std::map < std::pair < int, int >, int > linkOf;
+	for (int e = 0; e < (int)problem.links.size(); e++)
+	{
+		linkOf[{problem.links[e][0], problem.links[e][1]}] = e;
+		linkOf[{problem.links[e][1], problem.links[e][0]}] = e;
+	}
+	std::vector < int > seen(T, 0);
+	std::set < int > used;
+	double length = 0.;
+	for (const auto & group : groups)
+	{
+		CHECK(!group.empty());
+		int load = 0;
+		for (int k = 0; k < (int)group.size(); k++)
+		{
+			seen[group[k]]++;
+			load += problem.inflow.empty() ? 1 : problem.inflow[group[k]];
+			if (k > 0)
+			{
+				auto it = linkOf.find({group[k - 1], group[k]});
+				CHECK(it != linkOf.end()); // only available links
+				used.insert(it->second);
+				length += problem.linkLength[it->second];
+			}
+		}
+		CHECK(std::isfinite(problem.d2root[group.front()]));
+		length += problem.d2root[group.front()];
+		if (problem.topology == Topology::Ringed)
+		{
+			CHECK(std::isfinite(problem.d2root[group.back()]));
+			length += problem.d2root[group.back()];
+		}
+		else if (problem.topology == Topology::Radial && group.size() > 1)
+			CHECK(!std::isfinite(problem.d2root[group.back()]) || problem.d2root[group.front()] <= problem.d2root[group.back()]); // fed at the cheaper end
+		CHECK(load <= problem.groupLoadMax);
+		CHECK(load >= problem.groupLoadMin);
+	}
+	for (int t = 0; t < T; t++) CHECK(seen[t] == 1);
+	CHECK((int)groups.size() >= problem.groupsMin);
+	CHECK(problem.groupsMax < 0 || (int)groups.size() <= problem.groupsMax);
+	for (const auto & crossing : problem.crossings)
+	{
+		int nbUsed = 0;
+		for (int e : crossing) nbUsed += (int)used.count(e);
+		CHECK(nbUsed <= 1); // no crossings
+	}
+	return length;
 }
 
-static void print_solution(const TestSolution& sol) {
-    std::cout << "Total Route Cost = " << sol.cost << std::endl;
-    std::cout << "Total CPU Time = " << sol.time << std::endl;
-    std::cout << "Number of Routes = " << sol.routes.size() << std::endl;
-    for (size_t i = 0; i < sol.routes.size(); i++) {
-        std::cout << "Route #" << i << ": [";
-        for (size_t j = 0; j < sol.routes[i].size(); j++) {
-            if (j > 0) std::cout << ", ";
-            std::cout << sol.routes[i][j];
-        }
-        std::cout << "]" << std::endl;
-    }
+static void checkPool(const Result & result, int poolSize, int poolDepth)
+{
+	CHECK(!result.pool.empty());
+	CHECK((int)result.pool.size() <= poolSize);
+	CHECK(std::fabs(result.pool[0].length - result.eval.length) < 1.e-6);
+	for (size_t i = 0; i < result.pool.size(); i++)
+	{
+		CHECK(result.pool[i].isFeasible);
+		if (i > 0) CHECK(result.pool[i - 1].length <= result.pool[i].length);
+		int nbDominating = 0;
+		for (size_t j = 0; j < result.pool.size(); j++)
+			if (i != j && result.pool[j].length <= result.pool[i].length + MY_EPSILON && result.pool[j].blockage <= result.pool[i].blockage)
+				nbDominating++;
+		CHECK(nbDominating < poolDepth);
+	}
 }
 
 int main()
 {
-    AlgorithmParameters ap = default_algorithm_parameters();
-    ap.timeLimit = 1.73;
-    ap.nbIter = 10000;
+	AlgorithmParameters ap = default_algorithm_parameters();
+	ap.nbIter = 2000;
+	ap.seed = 1;
 
-    int n = 10;
-    std::vector<double> x = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-    std::vector<double> y = {5, 4, 3, 2, 1, 9, 8, 7, 6, 5};
-    std::vector<double> s(n, 0.0);
-    std::vector<double> d = {0, 2, 3, 1, 2, 3, 1, 2, 3, 1};
-    double v_cap = 10;
-    double duration_limit = 100000000;
-    bool isDurationConstraint = false;
-    int max_nbVeh = 2;
-    bool verbose = true;
+	run("radial subtrees use only available links and do not cross", [&] {
+		Problem problem = grid(6, 7, -1.5, 2.5, Topology::Radial, 5, 0.2);
+		Result result = solve(problem, ap);
+		const double length = checkSolution(problem, result.groups);
+		CHECK(std::fabs(length - result.eval.length) < 1.e-6);
+		CHECK(result.eval.isFeasible);
+		checkPool(result, ap.poolSize, ap.poolDepth);
+		for (const auto & groups : result.poolGroups) checkSolution(problem, groups);
+	});
 
-    std::cout << "-------- test.cpp #1 -----" << std::endl;
-    auto dist1 = euclidean_dist_mtx(x, y, true);
-    auto sol = solve(x, y, dist1, s, d, v_cap, duration_limit, max_nbVeh,
-                     isDurationConstraint, verbose, ap);
-    print_solution(sol);
-    assert(sol.cost == 29);
-    assert(ap.useSwapStar == 1);
+	run("a pool of depth 1 keeps only the Pareto front", [&] {
+		Problem problem = grid(6, 7, -1.5, 2.5, Topology::Radial, 5, 0.2);
+		AlgorithmParameters ap2 = ap;
+		ap2.poolDepth = 1;
+		Result result = solve(problem, ap2);
+		checkPool(result, ap2.poolSize, 1);
+		for (const auto & groups : result.poolGroups) checkSolution(problem, groups);
+	});
 
-    std::cout << "-------- test.cpp #2 -----" << std::endl;
-    std::vector<std::vector<double>> dist_mtx(n, std::vector<double>(n));
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) {
-            dist_mtx[i][j] = std::sqrt((x[i] - x[j]) * (x[i] - x[j]) + (y[i] - y[j]) * (y[i] - y[j]));
-            dist_mtx[i][j] *= (1 + 0.05 * i - 0.03 * j);
-        }
-    }
+	run("rings use only available links and do not cross", [&] {
+		Problem problem = grid(5, 6, 2.5, -1.5, Topology::Ringed, 8, 0.1);
+		Result result = solve(problem, ap);
+		const double length = checkSolution(problem, result.groups);
+		CHECK(std::fabs(length - result.eval.length) < 1.e-6);
+		checkPool(result, ap.poolSize, ap.poolDepth);
+	});
 
-    auto sol2 = solve(x, y, dist_mtx, s, d, v_cap, duration_limit, max_nbVeh,
-                      isDurationConstraint, verbose, ap);
-    print_solution(sol2);
-    assert(std::round(sol2.cost) == 32);
-    assert(ap.useSwapStar == 1);
+	run("a ring of a single terminal pays two feeders", [&] {
+		Problem problem = grid(1, 3, 1., -10., Topology::Ringed, 1);
+		Result result = solve(problem, ap);
+		CHECK(result.groups.size() == 3);
+		CHECK(std::fabs(result.eval.length - 2. * (problem.d2root[0] + problem.d2root[1] + problem.d2root[2])) < 1.e-6);
+	});
 
-    std::cout << "-------- test.cpp #3 -----" << std::endl;
-    std::vector<double> zero(n, 0.0);
-    auto sol3 = solve(zero, zero, dist_mtx, s, d, v_cap, duration_limit, max_nbVeh,
-                      isDurationConstraint, verbose, ap);
-    print_solution(sol3);
-    assert(std::round(sol2.cost) == std::round(sol3.cost));
-    assert(ap.useSwapStar == 1);
+	run("balanced loads with an exact group count", [&] {
+		Problem problem = grid(5, 5, 2., -2., Topology::Radial, 6, 0.3, 7);
+		problem.groupsMin = problem.groupsMax = 5;
+		problem.groupLoadMin = 5;
+		problem.groupLoadMax = 5;
+		Result result = solve(problem, ap);
+		checkSolution(problem, result.groups);
+		CHECK(result.groups.size() == 5);
+	});
 
-    std::cout << "-------- test.cpp #4 -----" << std::endl;
-    std::vector<double> empty;
-    auto sol4 = solve(empty, empty, dist_mtx, s, d, v_cap, duration_limit, max_nbVeh,
-                      isDurationConstraint, verbose, ap);
-    print_solution(sol4);
-    assert(std::round(sol2.cost) == std::round(sol4.cost));
-    assert(ap.useSwapStar == 1);
+	run("group count above the minimum", [&] {
+		Problem problem = grid(4, 6, -1., 1.5, Topology::Radial, 8);
+		problem.groupsMin = 6;
+		Result result = solve(problem, ap);
+		checkSolution(problem, result.groups);
+		CHECK(result.groups.size() >= 6);
+	});
 
-    std::cout << "-------- test.cpp #5 -----" << std::endl;
-    ap.useSwapStar = 0;
-    auto sol5 = solve(empty, empty, dist_mtx, s, d, v_cap, duration_limit, max_nbVeh,
-                      isDurationConstraint, verbose, ap);
-    print_solution(sol5);
-    assert(std::round(sol2.cost) == std::round(sol5.cost));
-    assert(ap.useSwapStar == 0);
+	run("unequal inflow", [&] {
+		Problem problem = grid(4, 5, 2., -1., Topology::Radial, 7);
+		for (int t = 0; t < 20; t++) problem.inflow.push_back(1 + t % 3);
+		Result result = solve(problem, ap);
+		checkSolution(problem, result.groups);
+	});
 
-    std::cout << "-------- test.cpp #6 (redundant duration constraint) -----" << std::endl;
-    ap.useSwapStar = 0;
-    duration_limit = 1000;
-    isDurationConstraint = true;
-    auto sol6 = solve(empty, empty, dist_mtx, s, d, v_cap, duration_limit, max_nbVeh,
-                      isDurationConstraint, verbose, ap);
-    print_solution(sol6);
-    assert(std::round(sol5.cost) == std::round(sol6.cost));
+	run("terminals without a feeder are inside their subtrees", [&] {
+		Problem problem = grid(4, 4, -1., 1.5, Topology::Radial, 6);
+		for (int t : {0, 4, 8, 12}) problem.d2root[t] = INFINITY; // the column next to the root
+		Result result = solve(problem, ap);
+		checkSolution(problem, result.groups);
+	});
 
-    std::cout << "-------- test.cpp #7 (tight duration constraint) -----" << std::endl;
-    std::vector<std::vector<double>> rounded_dist_mtx(n, std::vector<double>(n));
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) {
-            rounded_dist_mtx[i][j] = std::round(
-                std::sqrt((x[i] - x[j]) * (x[i] - x[j]) + (y[i] - y[j]) * (y[i] - y[j])));
-        }
-    }
+	run("an isolated terminal gets its own subtree", [&] {
+		Problem problem = grid(3, 3, 1., -2., Topology::Radial, 9);
+		problem.VertexC.insert(problem.VertexC.end() - 1, {10., 10.});
+		problem.d2root.push_back(std::hypot(9., 12.));
+		Result result = solve(problem, ap);
+		checkSolution(problem, result.groups);
+		bool isAlone = false;
+		for (const auto & group : result.groups) isAlone |= (group.size() == 1 && group[0] == 9);
+		CHECK(isAlone);
+	});
 
-    ap.useSwapStar = 1;
-    ap.seed = 12;
-    max_nbVeh = 5;
-    duration_limit = 18;
-    isDurationConstraint = true;
-    auto sol7 = solve(empty, empty, rounded_dist_mtx, s, d, v_cap, duration_limit, max_nbVeh,
-                      isDurationConstraint, verbose, ap);
-    print_solution(sol7);
+	run("larger sparse grid with crossings", [&] {
+		Problem problem = grid(10, 12, 5.5, -2., Topology::Radial, 9, 0.15, 3);
+		AlgorithmParameters ap2 = ap;
+		ap2.nbIter = 1000;
+		Result result = solve(problem, ap2);
+		checkSolution(problem, result.groups);
+		checkPool(result, ap2.poolSize, ap2.poolDepth);
+		std::cout << "       length " << result.eval.length << ", " << result.groups.size() << " groups, pool of " << result.pool.size() << std::endl;
+	});
 
-    for (size_t r = 0; r < sol7.routes.size(); r++) {
-        const auto& route = sol7.routes[r];
-        double duration = 0.0;
-        duration += rounded_dist_mtx[0][route[0]];
-        for (size_t k = 0; k + 1 < route.size(); k++) {
-            duration += rounded_dist_mtx[route[k]][route[k + 1]];
-        }
-        duration += rounded_dist_mtx[route.back()][0];
-        assert(duration <= duration_limit);
-    }
-    assert(sol7.cost == 42);
+	run("a warm start is validated", [&] {
+		Problem problem = grid(2, 3, 1., -1., Topology::Radial, 3);
+		Params params(problem, ap, false);
+		Individual valid(params, {{0, 1, 2}, {3, 4, 5}});
+		CHECK(valid.eval.isFeasible);
+		bool thrown = false;
+		try { Individual(params, {{0, 1, 2}, {3, 4}}); } catch (const std::invalid_argument &) { thrown = true; }
+		CHECK(thrown); // terminal 5 left out
+		thrown = false;
+		try { Individual(params, {{0, 2, 1}, {3, 4, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
+		CHECK(thrown); // 0-2 is not a link
+		thrown = false;
+		try { Individual(params, {{0, 4}, {1, 3}, {2, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
+		CHECK(thrown); // the diagonals 0-4 and 1-3 cross
+		Individual infeasible(params, {{0, 4}, {1, 3}, {2, 5}}, true);
+		CHECK(infeasible.eval.nbCrossings == 1 && !infeasible.eval.isFeasible);
+		Result result = solve(problem, ap, {{{0, 1, 2}, {3, 4, 5}}});
+		checkSolution(problem, result.groups);
+	});
 
-    std::cout << "-------- test.cpp #8 (log capture) -----" << std::endl;
-    std::ostringstream log_capture;
-    ap = default_algorithm_parameters();
-    ap.timeLimit = 0.5;
-    auto dist8 = euclidean_dist_mtx(x, y, true);
-    auto sol8 = solve(x, y, dist8, s, d, v_cap, 100000000, 2,
-                      false, true, ap, log_capture);
-    std::string log = log_capture.str();
-    assert(!log.empty());
-    assert(log.find("GENETIC ALGORITHM") != std::string::npos);
-    assert(sol8.cost == 29);
+	run("malformed problems are rejected", [&] {
+		auto rejects = [&](Problem problem) {
+			try { Params params(problem, ap, false); } catch (const std::invalid_argument &) { return true; }
+			return false;
+		};
+		Problem base = grid(2, 2, 0.5, -1., Topology::Radial, 2);
+		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
+		p = base; p.links.push_back({0, 1}); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated link
+		p = base; p.crossings.push_back({0, 99}); CHECK(rejects(p));
+		p = base; p.groupsMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
+		p = base; p.VertexC.pop_back(); CHECK(rejects(p));
+		p = base; p.inflow = {1, 1, 3, 1}; CHECK(rejects(p)); // inflow above the group load
+	});
 
-    std::cout << "======== ALL TESTS PASSED ========" << std::endl;
-    return 0;
+	run("threaded results do not depend on the thread count", [&] {
+		Problem problem = grid(6, 6, 2.5, -1., Topology::Radial, 6, 0.2);
+		AlgorithmParameters ap2 = ap;
+		ap2.nbIter = 500;
+		ap2.numThreads = 2;
+		Result a = solve(problem, ap2);
+		ap2.numThreads = 4;
+		Result b = solve(problem, ap2);
+		CHECK(a.groups == b.groups);
+		checkSolution(problem, a.groups);
+	});
+
+	if (nbFailures > 0)
+	{
+		std::cout << nbFailures << " test(s) failed" << std::endl;
+		return 1;
+	}
+	std::cout << "All tests passed" << std::endl;
+	return 0;
 }

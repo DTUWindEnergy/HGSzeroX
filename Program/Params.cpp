@@ -1,130 +1,194 @@
 #include "Params.h"
+#include <map>
+#include <set>
 #include <stdexcept>
 
-// The universal constructor for both executable and shared library
-// When the executable is run from the commandline,
-// it will first generate an CVRPLIB instance from .vrp file, then supply necessary information.
-Params::Params(
-	const std::vector<double>& x_coords,
-	const std::vector<double>& y_coords,
-	const std::vector<std::vector<double>>& dist_mtx,
-	const std::vector<double>& service_time,
-	const std::vector<double>& demands,
-	double vehicleCapacity,
-	double durationLimit,
-	int nbVeh,
-	bool isDurationConstraint,
-	bool verbose,
-	const AlgorithmParameters& ap,
-	std::ostream& logStream
-)
-	: ap(ap), isDurationConstraint(isDurationConstraint), nbVehicles(nbVeh), durationLimit(durationLimit),
-	  vehicleCapacity(vehicleCapacity), timeCost(dist_mtx), verbose(verbose), logStream(logStream)
+namespace
+{
+
+std::shared_ptr < const ProblemData > prepare(const Problem & problem, const AlgorithmParameters & ap)
+{
+	auto data = std::make_shared < ProblemData >();
+	ProblemData & D = *data;
+	const int T = (int)problem.d2root.size();
+	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
+	if ((int)problem.VertexC.size() != T + 1)
+		throw std::invalid_argument("VertexC must have one row per terminal plus one for the root (" + std::to_string(T + 1) + "), got " + std::to_string(problem.VertexC.size()) + ".");
+	if (!problem.inflow.empty() && (int)problem.inflow.size() != T)
+		throw std::invalid_argument("inflow must have one entry per terminal.");
+	if (problem.linkLength.size() != problem.links.size())
+		throw std::invalid_argument("linkLength must have one entry per link.");
+	if (!problem.linkBlockage.empty() && problem.linkBlockage.size() != problem.links.size())
+		throw std::invalid_argument("linkBlockage must be empty or have one entry per link.");
+
+	D.topology = problem.topology;
+	D.nbTerminals = T;
+	const int N = T + 1;
+
+	// Terminals and root (the root is the last row of VertexC, and internal index 0)
+	D.inflow.assign(N, 0.);
+	D.coordX.assign(N, 0.);
+	D.coordY.assign(N, 0.);
+	D.polarAngle.assign(N, 0);
+	D.coordX[0] = problem.VertexC[T][0];
+	D.coordY[0] = problem.VertexC[T][1];
+	D.totalInflow = 0.;
+	D.maxInflow = 0.;
+	for (int t = 0; t < T; t++)
+	{
+		const int i = t + 1;
+		const int inflow = problem.inflow.empty() ? 1 : problem.inflow[t];
+		if (inflow < 1) throw std::invalid_argument("The inflow of terminal " + std::to_string(t) + " must be at least 1.");
+		D.inflow[i] = inflow;
+		D.totalInflow += inflow;
+		D.maxInflow = std::max<double>(D.maxInflow, inflow);
+		D.coordX[i] = problem.VertexC[t][0];
+		D.coordY[i] = problem.VertexC[t][1];
+		D.polarAngle[i] = CircleSector::positive_mod(32768. * atan2(D.coordY[i] - D.coordY[0], D.coordX[i] - D.coordX[0]) / PI);
+	}
+	auto straight = [&](int i, int j) { return std::hypot(D.coordX[i] - D.coordX[j], D.coordY[i] - D.coordY[j]); };
+
+	// Feeders
+	D.maxLength = 0.;
+	D.feederLength.assign(N, 0.);
+	D.isFeederAvailable.assign(N, 0);
+	for (int t = 0; t < T; t++)
+	{
+		const int i = t + 1;
+		const double length = problem.d2root[t];
+		if (std::isnan(length) || length < 0.) throw std::invalid_argument("The d2root of terminal " + std::to_string(t) + " must be non-negative or +inf.");
+		D.isFeederAvailable[i] = std::isfinite(length);
+		D.feederLength[i] = std::isfinite(length) ? length : straight(0, i);
+		if (D.isFeederAvailable[i]) D.maxLength = std::max<double>(D.maxLength, length);
+	}
+
+	// Pairs of terminals: straight-line lengths, then the links
+	D.pairLength.assign(N * N, 0.);
+	D.pairUnavailable.assign(N * N, 0.);
+	D.pairLink.assign(N * N, -1);
+	for (int i = 1; i < N; i++)
+		for (int j = 1; j < N; j++)
+			if (i != j)
+			{
+				D.pairLength[i * N + j] = straight(i, j);
+				D.pairUnavailable[i * N + j] = 1.;
+			}
+	const int E = (int)problem.links.size();
+	D.linkU.resize(E);
+	D.linkV.resize(E);
+	D.linkBlockage.assign(E, 0.);
+	for (int e = 0; e < E; e++)
+	{
+		const int u = problem.links[e][0], v = problem.links[e][1];
+		if (u < 0 || u >= T || v < 0 || v >= T || u == v)
+			throw std::invalid_argument("Link " + std::to_string(e) + " must join two distinct terminals in [0, " + std::to_string(T) + ").");
+		const double length = problem.linkLength[e];
+		if (!std::isfinite(length) || length < 0.) throw std::invalid_argument("The length of link " + std::to_string(e) + " must be finite and non-negative.");
+		const int i = u + 1, j = v + 1;
+		if (D.pairLink[i * N + j] >= 0) throw std::invalid_argument("Link " + std::to_string(e) + " repeats the link " + std::to_string(D.pairLink[i * N + j]) + ".");
+		D.linkU[e] = i;
+		D.linkV[e] = j;
+		if (!problem.linkBlockage.empty()) D.linkBlockage[e] = problem.linkBlockage[e];
+		for (auto k : {i * N + j, j * N + i})
+		{
+			D.pairLength[k] = length;
+			D.pairUnavailable[k] = 0.;
+			D.pairLink[k] = e;
+		}
+		D.maxLength = std::max<double>(D.maxLength, length);
+	}
+
+	// Crossings: each group is a clique of links that cross pairwise
+	std::vector < std::set < int > > conflictSets(E);
+	for (const auto & group : problem.crossings)
+	{
+		for (int e : group)
+			if (e < 0 || e >= E) throw std::invalid_argument("A crossing refers to link " + std::to_string(e) + ", which is not in [0, " + std::to_string(E) + ").");
+		for (int e : group)
+			for (int f : group)
+				if (e != f) conflictSets[e].insert(f);
+	}
+	D.conflictStart.assign(E + 1, 0);
+	for (int e = 0; e < E; e++) D.conflictStart[e + 1] = D.conflictStart[e] + (int)conflictSets[e].size();
+	D.conflicts.reserve(D.conflictStart[E]);
+	for (int e = 0; e < E; e++) D.conflicts.insert(D.conflicts.end(), conflictSets[e].begin(), conflictSets[e].end());
+	D.hasCrossings = !D.conflicts.empty();
+
+	// Neighborhood restriction of the local search: the links of each terminal, shortest first. If i is
+	// among the closest of j, then j is made a neighbor of i too, so that the relation is symmetric
+	std::vector < std::set < int > > neighborSets(N);
+	std::vector < std::vector < std::pair < double, int > > > linked(N);
+	for (int e = 0; e < E; e++)
+	{
+		linked[D.linkU[e]].emplace_back(problem.linkLength[e], D.linkV[e]);
+		linked[D.linkV[e]].emplace_back(problem.linkLength[e], D.linkU[e]);
+	}
+	for (int i = 1; i < N; i++)
+	{
+		std::sort(linked[i].begin(), linked[i].end());
+		for (int k = 0; k < std::min<int>(ap.nbGranular, (int)linked[i].size()); k++)
+		{
+			neighborSets[i].insert(linked[i][k].second);
+			neighborSets[linked[i][k].second].insert(i);
+		}
+	}
+	D.neighbors.assign(N, {});
+	for (int i = 1; i < N; i++) D.neighbors[i].assign(neighborSets[i].begin(), neighborSets[i].end());
+
+	// Group bounds
+	if (problem.groupLoadMax < 1) throw std::invalid_argument("groupLoadMax must be at least 1.");
+	if (problem.groupLoadMax < D.maxInflow) throw std::invalid_argument("groupLoadMax is below the inflow of some terminal.");
+	if (problem.groupLoadMin < 0 || problem.groupLoadMin > problem.groupLoadMax) throw std::invalid_argument("groupLoadMin must be in [0, groupLoadMax].");
+	if (problem.groupsMin < 0) throw std::invalid_argument("groupsMin must be non-negative.");
+	if (problem.groupsMax >= 0 && problem.groupsMax < problem.groupsMin) throw std::invalid_argument("groupsMax is below groupsMin.");
+	D.groupLoadMax = problem.groupLoadMax;
+	D.groupLoadMin = problem.groupLoadMin;
+	D.groupsMin = problem.groupsMin;
+	if (problem.groupsMax >= 0) D.maxGroups = problem.groupsMax;
+	else D.maxGroups = std::max<int>(problem.groupsMin, (int)std::ceil(1.3 * D.totalInflow / D.groupLoadMax) + 3); // Safety margin: 30% + 3 more groups than the trivial bin packing bound
+	D.maxGroups = std::min<int>(D.maxGroups, T);
+	if (D.groupsMin > T) throw std::invalid_argument("groupsMin exceeds the number of terminals.");
+	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within groupsMax and groupLoadMax.");
+	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill groupsMin groups to groupLoadMin.");
+
+	// Safeguard against numerical instability: the penalties are bounded in absolute terms
+	if (D.maxLength < 0.1 || D.maxLength > 100000)
+		throw std::invalid_argument("The lengths are of very small or large scale. This could impact numerical stability. Please rescale the problem and run again.");
+	return data;
+}
+
+} // namespace
+
+Params::Params(const Problem & problem, const AlgorithmParameters & ap, bool verbose, std::ostream & logStream)
+	: verbose(verbose), ap(ap), logStream(&logStream)
 {
 	// This marks the starting time of the algorithm
 	startTime = ThreadCpuTimer::now();
 	startWallTime = std::chrono::steady_clock::now();
 
-	nbClients = (int)demands.size() - 1; // Need to substract the depot from the number of nodes
-	totalDemand = 0.;
-	maxDemand = 0.;
+	if (ap.numThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
+	if (ap.window < 1) throw std::invalid_argument("The window must be at least 1.");
+	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
+	if (ap.poolDepth < 1) throw std::invalid_argument("The pool depth must be at least 1.");
 
-	// Initialize RNG
+	data = prepare(problem, ap);
+	nbTerminals = data->nbTerminals;
+	maxGroups = data->maxGroups;
+	topology = data->topology;
+	stride = nbTerminals + 1;
+	correlatedVertices = data->neighbors;
 	ran.seed(ap.seed);
 
-	// check if valid coordinates are provided
-	areCoordinatesProvided = (demands.size() == x_coords.size()) && (demands.size() == y_coords.size());
-
-	cli = std::vector<Client>(nbClients + 1);
-	for (int i = 0; i <= nbClients; i++)
-	{
-		// If useSwapStar==false, x_coords and y_coords may be empty.
-		if (ap.useSwapStar == 1 && areCoordinatesProvided)
-		{
-			cli[i].coordX = x_coords[i];
-			cli[i].coordY = y_coords[i];
-			cli[i].polarAngle = CircleSector::positive_mod(
-				32768. * atan2(cli[i].coordY - cli[0].coordY, cli[i].coordX - cli[0].coordX) / PI);
-		}
-		else
-		{
-			cli[i].coordX = 0.0;
-			cli[i].coordY = 0.0;
-			cli[i].polarAngle = 0.0;
-		}
-
-		cli[i].serviceDuration = service_time[i];
-		cli[i].demand = demands[i];
-		if (cli[i].demand > maxDemand) maxDemand = cli[i].demand;
-		totalDemand += cli[i].demand;
-	}
-
-	if (verbose && ap.useSwapStar == 1 && !areCoordinatesProvided)
-		logStream << "----- NO COORDINATES HAVE BEEN PROVIDED, SWAP* NEIGHBORHOOD WILL BE DEACTIVATED BY DEFAULT" << std::endl;
-
-	// Default initialization if the number of vehicles has not been provided by the user
-	if (nbVehicles == INT_MAX)
-	{
-		nbVehicles = (int)std::ceil(1.3*totalDemand/vehicleCapacity) + 3;  // Safety margin: 30% + 3 more vehicles than the trivial bin packing LB
-		if (verbose) 
-			logStream << "----- FLEET SIZE WAS NOT SPECIFIED: DEFAULT INITIALIZATION TO " << nbVehicles << " VEHICLES" << std::endl;
-	}
-	else
-	{
-		if (verbose)
-			logStream << "----- FLEET SIZE SPECIFIED: SET TO " << nbVehicles << " VEHICLES" << std::endl;
-	}
-
-	// Calculation of the maximum distance
-	maxDist = 0.;
-	for (int i = 0; i <= nbClients; i++)
-		for (int j = 0; j <= nbClients; j++)
-			if (timeCost[i][j] > maxDist) maxDist = timeCost[i][j];
-
-	// Calculation of the correlated vertices for each customer (for the granular restriction)
-	correlatedVertices = std::vector<std::vector<int> >(nbClients + 1);
-	std::vector<std::set<int> > setCorrelatedVertices = std::vector<std::set<int> >(nbClients + 1);
-	std::vector<std::pair<double, int> > orderProximity;
-	for (int i = 1; i <= nbClients; i++)
-	{
-		orderProximity.clear();
-		for (int j = 1; j <= nbClients; j++)
-			if (i != j) orderProximity.emplace_back(timeCost[i][j], j);
-		std::sort(orderProximity.begin(), orderProximity.end());
-
-		for (int j = 0; j < std::min<int>(ap.nbGranular, nbClients - 1); j++)
-		{
-			// If i is correlated with j, then j should be correlated with i
-			setCorrelatedVertices[i].insert(orderProximity[j].second);
-			setCorrelatedVertices[orderProximity[j].second].insert(i);
-		}
-	}
-
-	// Filling the vector of correlated vertices
-	for (int i = 1; i <= nbClients; i++)
-		for (int x : setCorrelatedVertices[i])
-			correlatedVertices[i].push_back(x);
-
-	// Safeguards to avoid possible numerical instability in case of instances containing arbitrarily small or large numerical values
-	if (maxDist < 0.1 || maxDist > 100000)
-		throw std::invalid_argument(
-			"The distances are of very small or large scale. This could impact numerical stability. Please rescale the dataset and run again.");
-	if (maxDemand < 0.1 || maxDemand > 100000)
-		throw std::invalid_argument(
-			"The demand quantities are of very small or large scale. This could impact numerical stability. Please rescale the dataset and run again.");
-	if (nbVehicles < std::ceil(totalDemand / vehicleCapacity))
-		throw std::invalid_argument("Fleet size is insufficient to service the considered clients.");
-	if (ap.numThreads < 1)
-		throw std::invalid_argument("The number of threads must be at least 1.");
-	if (ap.window < 1)
-		throw std::invalid_argument("The window must be at least 1.");
-
 	// A reasonable scale for the initial values of the penalties
-	penaltyDuration = 1;
-	penaltyCapacity = std::max<double>(0.1, std::min<double>(1000., maxDist / maxDemand));
+	const double length = data->maxLength;
+	penalties.load = std::max<double>(0.1, std::min<double>(1000., length / data->maxInflow));
+	penalties.groups = length;
+	penalties.link = length;
+	penalties.crossing = length;
 
 	if (verbose)
-		logStream << "----- INSTANCE SUCCESSFULLY LOADED WITH " << nbClients << " CLIENTS AND " << nbVehicles << " VEHICLES" << std::endl;
+		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nbTerminals << " TERMINALS, " << data->linkU.size() << " LINKS, "
+			<< data->conflicts.size() / 2 << " CROSSING PAIRS AND UP TO " << maxGroups << " GROUPS" << std::endl;
 }
 
 double Params::elapsedSeconds() const
@@ -133,5 +197,3 @@ double Params::elapsedSeconds() const
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - startWallTime).count();
 	return ThreadCpuTimer::elapsedSeconds(startTime);
 }
-
-

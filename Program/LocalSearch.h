@@ -24,41 +24,61 @@ SOFTWARE.*/
 #define LOCALSEARCH_H
 
 #include "Individual.h"
+#include <set>
 
 struct Node ;
 
-// Structure containing a route
+// Structure containing a route (the sequence of a group, between two sentinels of the root)
 struct Route
 {
 	int cour;							// Route index
-	int nbCustomers;					// Number of customers visited in the route
+	int nbTerminals;					// Number of terminals in the route
+	int first;							// First terminal (0 if empty)
+	int last;							// Last terminal (0 if empty)
 	int whenLastModified;				// "When" this route has been last modified
 	int whenLastTestedSWAPStar;			// "When" the SWAP* moves for this route have been last tested
-	Node * depot;						// Pointer to the associated depot
-	double duration;					// Total time on the route
-	double load;						// Total load on the route
-	double reversalDistance;			// Difference of cost if the route is reversed
-	double penalty;						// Current sum of load and duration penalties
+	Node * root;						// Sentinel of the root at the start of the route (root->prev is the sentinel at its end)
+	double load;						// Total load of the route
+	double linkCost;					// Sum of the penalized costs of the links
+	double feederCost;					// Penalized cost of the feeders (see groupFeederCost)
+	double penalty;						// Current load penalty
 	double polarAngleBarycenter;		// Polar angle of the barycenter of the route
-	CircleSector sector;				// Circle sector associated to the set of customers
+	CircleSector sector;				// Circle sector associated to the set of terminals
 };
 
 struct Node
 {
-	bool isDepot;						// Tells whether this node represents a depot or not
-	int cour;							// Node index
-	int position;						// Position in the route
+	bool isRoot;						// Tells whether this node is a sentinel of the root
+	int cour;							// Node index (0 for the root)
+	int position;						// Position in the route (0 for the sentinel at its start)
 	int whenLastTestedRI;				// "When" the RI moves for this node have been last tested
 	Node * next;						// Next node in the route order
 	Node * prev;						// Previous node in the route order
 	Route * route;						// Pointer towards the associated route
-	double cumulatedLoad;				// Cumulated load on this route until the customer (including itself)
-	double cumulatedTime;				// Cumulated time on this route until the customer (including itself)
-	double cumulatedReversalDistance;	// Difference of cost if the segment of route (0...cour) is reversed (useful for 2-opt moves with asymmetric problems)
+	double cumulatedLoad;				// Cumulated load on this route until the terminal (including itself)
 	double deltaRemoval;				// Difference of cost in the current route if the node is removed (used in SWAP*)
 };
 
-// Structure used in SWAP* to remember the three best insertion positions of a customer in a given route
+// Ends of a route: its first and last terminals (0 if empty) and its number of terminals
+struct RouteEnds
+{
+	int first;
+	int last;
+	int count;
+};
+
+// Links that a move removes and adds, as pairs of node indices (pairs involving the root are ignored)
+struct LinkChange
+{
+	int removed[8][2];
+	int added[8][2];
+	int nbRemoved = 0;
+	int nbAdded = 0;
+	void remove(int a, int b) { removed[nbRemoved][0] = a; removed[nbRemoved][1] = b; nbRemoved++; }
+	void add(int a, int b) { added[nbAdded][0] = a; added[nbAdded][1] = b; nbAdded++; }
+};
+
+// Structure used in SWAP* to remember the three best insertion positions of a terminal in a given route
 struct ThreeBestInsert
 {
 	int whenLastCalculated;
@@ -106,13 +126,20 @@ struct SwapStarElement
 	Node * bestPositionV = NULL;
 };
 
-// Main local learch structure
+// Main local learch structure.
+//
+// The penalized cost of a solution is the sum over its routes of the costs of their links, feeders and
+// load penalties, plus the penalties of the groups missing below groupsMin and of the crossings. The
+// root carries no cost in the link sums (see Params::pairCost), so the classical move evaluations of
+// HGS price the links of a move, and the feeders are priced separately from the ends of the routes
+// that the move produces.
 class LocalSearch
 {
 
 private:
-	
+
 	Params & params ;							// Problem parameters
+	Penalties penalties;						// Penalty weights of the current run
 	bool searchCompleted;						// Tells whether all moves have been evaluated without success
 	int nbMoves;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
 	std::vector < int > orderNodes;				// Randomized order for checking the nodes in the RI local search
@@ -121,64 +148,169 @@ private:
 	int loopID;									// Current loop index
 
 	/* THE SOLUTION IS REPRESENTED AS A LINKED LIST OF ELEMENTS */
-	std::vector < Node > clients;				// Elements representing clients (clients[0] is a sentinel and should not be accessed)
-	std::vector < Node > depots;				// Elements representing depots
-	std::vector < Node > depotsEnd;				// Duplicate of the depots to mark the end of the routes
+	std::vector < Node > terminals;				// Elements representing terminals (terminals[0] is a sentinel and should not be accessed)
+	std::vector < Node > roots;					// Sentinels of the root at the start of each route
+	std::vector < Node > rootsEnd;				// Sentinels of the root at the end of each route
 	std::vector < Route > routes;				// Elements representing routes
-	std::vector < std::vector < ThreeBestInsert > > bestInsertClient;   // (SWAP*) For each route and node, storing the cheapest insertion cost 
+	std::vector < std::vector < ThreeBestInsert > > bestInsertTerminal;   // (SWAP*) For each route and node, storing the cheapest insertion cost
+
+	/* CROSSINGS OF THE CURRENT SOLUTION */
+	std::vector < char > isLinkActive;			// [e] Whether link e is in the solution
+	std::vector < int > crossCount;				// [e] Number of links in the solution that cross link e
+	int nbCrossings;							// Number of pairs of crossing links in the solution
+	bool hasCrossings;							// Whether any two links of the problem cross (otherwise the crossing state is not kept)
 
 	/* TEMPORARY VARIABLES USED IN THE LOCAL SEARCH LOOPS */
 	// nodeUPrev -> nodeU -> nodeX -> nodeXNext
 	// nodeVPrev -> nodeV -> nodeY -> nodeYNext
 	Node * nodeU ;
 	Node * nodeX ;
-    Node * nodeV ;
+	Node * nodeV ;
 	Node * nodeY ;
 	Route * routeU ;
 	Route * routeV ;
-	int nodeUPrevIndex, nodeUIndex, nodeXIndex, nodeXNextIndex ;	
-	int nodeVPrevIndex, nodeVIndex, nodeYIndex, nodeYNextIndex ;	
+	int nodeUPrevIndex, nodeUIndex, nodeXIndex, nodeXNextIndex ;
+	int nodeVPrevIndex, nodeVIndex, nodeYIndex, nodeYNextIndex ;
 	double loadU, loadX, loadV, loadY;
-	double serviceU, serviceX, serviceV, serviceY;
-	double penaltyCapacityLS, penaltyDurationLS ;
 	bool intraRouteMove ;
 
 	void setLocalVariablesRouteU(); // Initializes some local variables and distances associated to routeU to avoid always querying the same values in the distance matrix
 	void setLocalVariablesRouteV(); // Initializes some local variables and distances associated to routeV to avoid always querying the same values in the distance matrix
 
-	inline double penaltyExcessDuration(double myDuration) {return std::max<double>(0., myDuration - params.durationLimit)*penaltyDurationLS;}
-	inline double penaltyExcessLoad(double myLoad) {return std::max<double>(0., myLoad - params.vehicleCapacity)*penaltyCapacityLS;}
+	/* COST COMPONENTS */
+	std::vector < double > costMatrix;			// [i * (T + 1) + j] Params::pairCost under the link penalty costMatrixLinkPenalty
+	double costMatrixLinkPenalty = -1.;
+	int stride;
+	inline double cost(int i, int j) const { return costMatrix[i * stride + j]; }
+	const ProblemData * data;					// Problem data (shorthand for params.d())
+	double groupLoadMax, groupLoadMin;
+	bool isRinged;
+	std::vector < double > feederPenalized;		// [i] Feeder length of terminal i, plus the link penalty if it is not available
+	inline double penaltyLoad(double load) const
+	{
+		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * penalties.load;
+	}
+	// Same as groupFeederCost, from feederPenalized
+	inline double feederCost(const RouteEnds & ends) const
+	{
+		if (ends.count == 0) return 0.;
+		const double costFirst = feederPenalized[ends.first];
+		const double costLast = feederPenalized[ends.last];
+		if (isRinged) return costFirst + costLast;
+		if (ends.count == 1) return costFirst;
+		const char availableFirst = data->isFeederAvailable[ends.first], availableLast = data->isFeederAvailable[ends.last];
+		if (availableFirst != availableLast) return availableFirst ? costFirst : costLast;
+		return std::min<double>(costFirst, costLast);
+	}
+	inline double penaltyGroups(int nbNonEmpty) const { return std::max<int>(0, data->groupsMin - nbNonEmpty) * penalties.groups; }
+	int nbNonEmptyRoutes() const { return params.maxGroups - (int)emptyRoutes.size(); }
+	static inline RouteEnds endsOf(const Route * route) { return {route->first, route->last, route->nbTerminals}; }
+
+	// Ends of a route after the removal of its consecutive nodes a to b (k terminals)
+	static inline RouteEnds afterRemoval(RouteEnds ends, const Node * a, const Node * b, int k)
+	{
+		ends.count -= k;
+		if (ends.count == 0) return {0, 0, 0};
+		if (a->prev->isRoot) ends.first = b->next->cour;
+		if (b->next->isRoot) ends.last = a->prev->cour;
+		return ends;
+	}
+
+	// Ends of a route (given after any removal) after the insertion of k terminals, the sequence p to q, after node V
+	static inline RouteEnds afterInsertion(RouteEnds ends, const Node * V, int p, int q, int k)
+	{
+		if (ends.count == 0) return {p, q, k};
+		if (V->isRoot) ends.first = p;
+		else if (V->cour == ends.last) ends.last = q;
+		ends.count += k;
+		return ends;
+	}
+
+	// Change of the feeder costs and of the penalty of the missing groups when routeU and routeV take the
+	// given ends (a single route when intraRouteMove)
+	inline double deltaFeedersAndGroups(const RouteEnds & endsU, const RouteEnds & endsV) const
+	{
+		double delta = feederCost(endsU) - routeU->feederCost;
+		if (!intraRouteMove)
+		{
+			delta += feederCost(endsV) - routeV->feederCost;
+			if (data->groupsMin > 0)
+			{
+				const int before = nbNonEmptyRoutes();
+				const int after = before + ((endsU.count > 0) - (routeU->nbTerminals > 0)) + ((endsV.count > 0) - (routeV->nbTerminals > 0));
+				delta += penaltyGroups(after) - penaltyGroups(before);
+			}
+		}
+		return delta;
+	}
+
+	/* CROSSINGS */
+	inline int linkOf(int a, int b) const { return params.pairLink(a, b); }
+	int crossingDelta(const LinkChange & change) const;	// Change of nbCrossings if the move is applied
+	void applyLinkChange(const LinkChange & change);	// Updates the crossing state for an applied move
+	void activateLink(int e, int sign);					// Adds (sign = 1) or removes (sign = -1) link e from the solution
+	// Largest decrease of the crossing penalty that the change can bring (that of all crossings of the removed links)
+	inline double maxCrossingGain(const LinkChange & change) const
+	{
+		if (!hasCrossings) return 0.;
+		int gain = 0;
+		for (int k = 0; k < change.nbRemoved; k++)
+		{
+			const int e = linkOf(change.removed[k][0], change.removed[k][1]);
+			if (e >= 0) gain += crossCount[e];
+		}
+		return penalties.crossing * gain;
+	}
+	// Completes the evaluation of a move priced at delta without its crossings, whose largest gain is
+	// crossingGain: adds the crossing penalty unless the move cannot improve anyway; returns whether it improves
+	inline bool finishEvaluation(double & delta, const LinkChange & change, double crossingGain) const
+	{
+		if (delta - crossingGain > -MY_EPSILON) return false;
+		if (hasCrossings) delta += penalties.crossing * crossingDelta(change);
+		return delta < -MY_EPSILON;
+	}
+
+	// Records an applied move and updates the routes
+	void commitMove(const LinkChange & change, double expectedDelta);
 
 	/* RELOCATE MOVES */
 	// (Legacy notations: move1...move9 from Prins 2004)
-	bool move1(); // If U is a client node, remove U and insert it after V
-	bool move2(); // If U and X are client nodes, remove them and insert (U,X) after V
-	bool move3(); // If U and X are client nodes, remove them and insert (X,U) after V
+	bool move1(); // If U is a terminal node, remove U and insert it after V
+	bool move2(); // If U and X are terminal nodes, remove them and insert (U,X) after V
+	bool move3(); // If U and X are terminal nodes, remove them and insert (X,U) after V
 
 	/* SWAP MOVES */
-	bool move4(); // If U and V are client nodes, swap U and V
-	bool move5(); // If U, X and V are client nodes, swap (U,X) and V
-	bool move6(); // If (U,X) and (V,Y) are client nodes, swap (U,X) and (V,Y) 
-	 
+	bool move4(); // If U and V are terminal nodes, swap U and V
+	bool move5(); // If U, X and V are terminal nodes, swap (U,X) and V
+	bool move6(); // If (U,X) and (V,Y) are terminal nodes, swap (U,X) and (V,Y)
+
 	/* 2-OPT and 2-OPT* MOVES */
-	bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y)
+	bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y), or, if U is an end of the route, reverse the part of the route from U to the node before V (or after V) so that U and V become linked
 	bool move8(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y)
 	bool move9(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,Y) and (V,X)
+	bool moveReverseSegment(Node * A, Node * B); // Reverse the nodes after A up to B (same route, A visited before B, A possibly the start of the route)
 
 	/* SUB-ROUTINES FOR EFFICIENT SWAP* EVALUATIONS */
 	bool swapStar(); // Calculates all SWAP* between routeU and routeV and apply the best improving move
 	double getCheapestInsertSimultRemoval(Node * U, Node * V, Node *& bestPosition); // Calculates the insertion cost and position in the route of V, where V is omitted
 	void preprocessInsertions(Route * R1, Route * R2); // Preprocess all insertion costs of nodes of route R1 in route R2
+	double exactSwapStarCost(const SwapStarElement & move, LinkChange & change) const; // Exact penalized change of a SWAP* move (the evaluation that selects it is approximate at the ends of the routes and ignores crossings)
+	double sequenceCost(const std::vector < int > & sequence) const; // Penalized cost of a route visiting the given terminals
 
 	/* ROUTINES TO UPDATE THE SOLUTIONS */
 	static void insertNode(Node * U, Node * V);		// Solution update: Insert U after V
-	static void swapNode(Node * U, Node * V) ;		// Solution update: Swap U and V							   
+	static void swapNode(Node * U, Node * V) ;		// Solution update: Swap U and V
+	static void reverseSegment(Node * first, Node * last);	// Solution update: Reverse the sequence from first to last (same route, first visited before last)
 	void updateRouteData(Route * myRoute);			// Updates the preprocessed data of a route
+
+	// Penalized cost of the solution, recomputed from scratch (for checking the move evaluations)
+	double penalizedCostFromScratch() const;
+	double runningCost = 0.;						// Penalized cost tracked through the move evaluations (with HGS_CHECK_MOVES)
 
 	public:
 
 	// Run the local search with the specified penalty values
-	void run(Individual & indiv, double penaltyCapacityLS, double penaltyDurationLS);
+	void run(Individual & indiv, const Penalties & penalties);
 
 	// Restores the identity order of nodes and routes that run() shuffles in place, so that the next
 	// run() depends only on the random generator and not on the previous runs

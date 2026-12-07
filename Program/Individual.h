@@ -27,12 +27,22 @@ SOFTWARE.*/
 
 struct EvalIndiv
 {
-	double penalizedCost = 0.;		// Penalized cost of the solution
-	int nbRoutes = 0;				// Number of routes
-	double distance = 0.;			// Total distance
-	double capacityExcess = 0.;		// Sum of excess load in all routes
-	double durationExcess = 0.;		// Sum of excess duration in all routes
-	bool isFeasible = false;		// Feasibility status of the individual
+	double penalizedCost = 0.;		// Length plus the penalties of the violations
+	int nbGroups = 0;				// Number of groups (non-empty routes)
+	double length = 0.;				// Total length of the links and feeders
+	double loadViolation = 0.;		// Sum over the groups of their load above groupLoadMax or below groupLoadMin
+	int groupsShortfall = 0;		// Number of groups missing below groupsMin
+	int nbUnavailable = 0;			// Number of connections that are not available links or feeders
+	int nbCrossings = 0;			// Number of pairs of crossing links
+	double blockage = 0.;			// Sum of the blockage of the links
+	bool isFeasible = false;		// Whether there is no violation
+
+	// Penalized cost under the given penalty weights
+	double penalized(const Penalties & penalties) const
+	{
+		return length + penalties.load * loadViolation + penalties.groups * groupsShortfall
+			+ penalties.link * nbUnavailable + penalties.crossing * nbCrossings;
+	}
 };
 
 class Individual
@@ -41,34 +51,57 @@ public:
 
   EvalIndiv eval;															// Solution cost parameters
   std::vector < int > chromT ;												// Giant tour representing the individual
-  std::vector < std::vector <int> > chromR ;								// For each vehicle, the associated sequence of deliveries (complete solution)
-  std::vector < int > successors ;											// For each node, the successor in the solution (can be the depot 0)
-  std::vector < int > predecessors ;										// For each node, the predecessor in the solution (can be the depot 0)
+  std::vector < std::vector <int> > chromR ;								// For each group slot, the associated sequence of terminals (complete solution)
+  std::vector < int > successors ;											// For each terminal, the successor in the solution (can be the root 0)
+  std::vector < int > predecessors ;										// For each terminal, the predecessor in the solution (can be the root 0)
   std::vector < std::pair < double, Individual* > > indivsPerProximity ;	// The other individuals in the population, ordered by increasing proximity (sorted by the natural ordering of the pairs, first by distance)
   double biasedFitness;														// Biased fitness of the solution
 
   // Measuring cost and feasibility of an Individual from the information of chromR (needs chromR filled and access to Params)
   void evaluateCompleteCost(const Params & params);
 
+  // The groups as sequences of terminals numbered from 0 (as in Problem), each starting from a terminal
+  // connected by a feeder: for a radial subtree, the end whose feeder is available, or the shorter
+  // feeder if both or neither are
+  std::vector < std::vector < int > > groups(const Params & params) const;
+
   // Constructor of a random individual containing only a giant tour with a shuffled visit order
   Individual(Params & params);
 
-  // Constructor of an individual from a solution given as one sequence of clients per route, in the
-  // same shape as chromR: the depot is implicit and clients are numbered from 1 (useful if a user
-  // wishes to input an initial solution). The routes must together visit every client exactly once
-  // and must not outnumber the fleet, otherwise std::invalid_argument is thrown.
-  // A solution breaching the capacity or duration limits is rejected in the same way, on the
-  // assumption that it was not meant to: an initial solution is usually believed to be feasible, and
-  // accepting one that is not would quietly weaken the search instead of reporting the mistake.
-  // Set allowInfeasible to seed the search deliberately with an infeasible solution, which the
-  // population accommodates in its infeasible subpopulation.
+  // Constructor of an individual from groups given as sequences of terminals numbered from 0 (as in
+  // Problem and as returned by groups()). The groups must together contain every terminal exactly once
+  // and must not outnumber params.maxGroups, otherwise std::invalid_argument is thrown.
+  // An infeasible solution is rejected in the same way, on the assumption that it was not meant to be:
+  // set allowInfeasible to seed the search deliberately with one, which the population accommodates in
+  // its infeasible subpopulation.
   // Unlike the random constructor, this one does not draw from params.ran, so seeding a population
   // leaves the random stream untouched.
-  Individual(Params & params, const std::vector < std::vector <int> > & routes, bool allowInfeasible = false);
+  Individual(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible = false);
 
 private:
 
   // Allocates the chromosome structures for an empty solution, without drawing from params.ran
   void allocateChromosomes(const Params & params);
 };
+
+// Feeder cost of a group from its first and last terminals (internal indices) and its size: for a
+// radial subtree, the cheaper of the available feeders of its ends (with linkPenalty added if neither
+// is available); for a ring, the feeders of both ends (twice the same one if it has a single terminal)
+inline double groupFeederCost(const ProblemData & data, int first, int last, int nbTerminals, double linkPenalty)
+{
+	if (nbTerminals == 0) return 0.;
+	const double costFirst = data.feederLength[first] + (data.isFeederAvailable[first] ? 0. : linkPenalty);
+	const double costLast = data.feederLength[last] + (data.isFeederAvailable[last] ? 0. : linkPenalty);
+	if (data.topology == Topology::Ringed) return costFirst + costLast;
+	if (nbTerminals == 1) return costFirst;
+	if (data.isFeederAvailable[first] != data.isFeederAvailable[last]) return data.isFeederAvailable[first] ? costFirst : costLast;
+	return std::min<double>(costFirst, costLast);
+}
+
+// Whether a radial subtree with these ends is connected at its last terminal rather than its first
+inline bool isFedAtLast(const ProblemData & data, int first, int last)
+{
+	if (data.isFeederAvailable[first] != data.isFeederAvailable[last]) return data.isFeederAvailable[last];
+	return data.feederLength[last] < data.feederLength[first];
+}
 #endif

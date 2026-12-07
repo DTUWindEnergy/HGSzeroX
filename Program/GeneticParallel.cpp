@@ -115,8 +115,7 @@ struct Job
 	// Written by the master before dispatch
 	JobKind kind = JobKind::Random;
 	int epoch = 0;									// Restart count at dispatch
-	double penaltyCapacity = 0.;
-	double penaltyDuration = 0.;
+	Penalties penalties;
 	const Individual * parent1 = NULL;				// Offspring jobs only
 	const Individual * parent2 = NULL;
 	std::vector < const Individual * > feasibleMembers;		// Population at dispatch
@@ -191,7 +190,7 @@ public:
 private:
 	struct Worker
 	{
-		Params params;				// Own copy: random generator, penalties and correlated vertices are per job
+		Params params;				// Own copy (sharing the problem data): random generator, penalties and correlated vertices are per job
 		Split split;
 		LocalSearch localSearch;
 		std::thread thread;
@@ -243,10 +242,9 @@ private:
 	{
 		// Every job starts from the same state whichever worker runs it and whatever it ran before
 		Params & params = worker.params;
-		params.penaltyCapacity = job.penaltyCapacity;
-		params.penaltyDuration = job.penaltyDuration;
+		params.penalties = job.penalties;
 		params.ran.seed(streamSeed(seed, (uint64_t)index));
-		for (int i = 1; i <= params.nbClients; i++)
+		for (int i = 1; i <= params.nbTerminals; i++)
 		{
 			params.correlatedVertices[i] = canonicalCorrelatedVertices[i];
 			std::shuffle(params.correlatedVertices[i].begin(), params.correlatedVertices[i].end(), params.ran);
@@ -256,19 +254,19 @@ private:
 		if (job.kind == JobKind::Random)
 		{
 			job.child = Individual(params);
-			worker.split.generalSplit(job.child, params.nbVehicles);
+			worker.split.generalSplit(job.child, params.maxGroups);
 		}
 		else
 			Genetic::crossoverOX(job.child, *job.parent1, *job.parent2, params, worker.split);
 
-		worker.localSearch.run(job.child, job.penaltyCapacity, job.penaltyDuration);
+		worker.localSearch.run(job.child, job.penalties);
 		computeDistances(job.child, job.child.eval.isFeasible ? job.feasibleMembers : job.infeasibleMembers, job.childDistances);
 
 		job.hasRepaired = false;
 		if (!job.child.eval.isFeasible && params.ran() % 2 == 0) // Repair half of the solutions in case of infeasibility
 		{
 			job.repaired = job.child;
-			worker.localSearch.run(job.repaired, job.penaltyCapacity*10., job.penaltyDuration*10.);
+			worker.localSearch.run(job.repaired, job.penalties.scaled(10.));
 			if (job.repaired.eval.isFeasible)
 			{
 				job.hasRepaired = true;
@@ -326,9 +324,9 @@ void Genetic::runParallel()
 	const int nbGiven = (int)(population.getFeasibleSubpop().size() + population.getInfeasibleSubpop().size());
 	if (params.verbose)
 	{
-		params.logStream << "----- BUILDING INITIAL POPULATION AND RUNNING THE GENETIC ALGORITHM WITH " << nbWorkers << " THREADS AND A WINDOW OF " << window;
-		if (nbGiven > 0) params.logStream << ", STARTING FROM " << nbGiven << " GIVEN SOLUTIONS";
-		params.logStream << std::endl;
+		params.log() << "----- BUILDING INITIAL POPULATION AND RUNNING THE GENETIC ALGORITHM WITH " << nbWorkers << " THREADS AND A WINDOW OF " << window;
+		if (nbGiven > 0) params.log() << ", STARTING FROM " << nbGiven << " GIVEN SOLUTIONS";
+		params.log() << std::endl;
 	}
 
 	// Declared before the pool, so that the pool joins its threads before the individuals are freed
@@ -373,8 +371,7 @@ void Genetic::runParallel()
 			Job & job = *slots[nextDispatch % window];
 			job.kind = isRandom ? JobKind::Random : JobKind::Offspring;
 			job.epoch = epoch;
-			job.penaltyCapacity = params.penaltyCapacity;
-			job.penaltyDuration = params.penaltyDuration;
+			job.penalties = params.penalties;
 			job.feasibleMembers = population.getFeasibleSubpop();
 			job.infeasibleMembers = population.getInfeasibleSubpop();
 			if (isRandom)
@@ -407,7 +404,7 @@ void Genetic::runParallel()
 		{
 			// The penalties may have changed since the dispatch
 			for (Individual * indiv : {&job.child, &job.repaired})
-				indiv->eval.penalizedCost = indiv->eval.distance + indiv->eval.capacityExcess*params.penaltyCapacity + indiv->eval.durationExcess*params.penaltyDuration;
+				indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
 			bool isNewBest = population.addIndividual(job.child, true, job.childDistances);
 			if (job.hasRepaired) isNewBest = (population.addIndividual(job.repaired, false, job.repairedDistances) || isNewBest);
 			isFitnessStale = true;
@@ -450,8 +447,8 @@ void Genetic::runParallel()
 	if (params.verbose)
 	{
 		const double totalSeconds = std::chrono::duration<double>(Clock::now() - startTime).count();
-		params.logStream << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
-		params.logStream << "----- PARALLEL STATS | threads " << nbWorkers << " window " << window
+		params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
+		params.log() << "----- PARALLEL STATS | threads " << nbWorkers << " window " << window
 			<< " | jobs dispatched " << nextDispatch << " committed " << nextCommit - nbDiscarded << " discarded " << nbDiscarded << " abandoned " << nextDispatch - nextCommit
 			<< " | restarts " << nbRestarts
 			<< " | initial population " << nbRandomCommitted << " in " << initialPopulationSeconds << " s"

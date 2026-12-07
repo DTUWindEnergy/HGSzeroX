@@ -25,32 +25,98 @@ SOFTWARE.*/
 
 #include "CircleSector.h"
 #include "AlgorithmParameters.h"
+#include "ThreadCpuTimer.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <climits>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <ostream>
+#include <random>
+#include <sstream>
 #include <string>
 #include <vector>
-#include <list>
-#include <set>
-#include <fstream>
-#include <iostream>
-#include <sstream>
-#include <cmath>
-#include <time.h>
-#include <climits>
-#include <algorithm>
-#include <unordered_set>
-#include <random>
-#include <ostream>
-#include <chrono>
-#include "ThreadCpuTimer.h"
+
 #define MY_EPSILON 0.00001 // Precision parameter, used to avoid numerical instabilities
 #define PI 3.14159265359
 
-struct Client
+// Electrical topology of the groups: a radial subtree is a path from the root through its terminals,
+// connected by one feeder at either end; a ring is a cycle through the root, connected by a feeder at
+// each end (a ring of a single terminal by two feeders, as OptiWindNet keeps both arcs of such a ring)
+enum class Topology { Radial, Ringed };
+
+// A cable routing problem with a single root, in the terms of OptiWindNet. The terminals are numbered
+// from 0 to T - 1, and a solution partitions them into groups (subtrees or rings), each an ordered
+// sequence of terminals joined by links and connected to the root by feeders.
+//
+// A pair of terminals is a link only if it is listed in links, and a terminal has a feeder only if its
+// d2root is finite. A solution using any other connection, crossing two of its links, or breaking the
+// bounds of the group count or the group loads is infeasible: the search penalizes it and never reports
+// it as a feasible solution. A connection that is not available is priced at the straight-line length
+// between its ends.
+struct Problem
 {
-	double coordX;			// Coordinate X
-	double coordY;			// Coordinate Y
-	double serviceDuration; // Service duration
-	double demand;			// Demand
-	int polarAngle;			// Polar angle of the client around the depot, measured in degrees and truncated for convenience
+	Topology topology = Topology::Radial;
+	std::vector < std::array < double, 2 > > VertexC;	// Coordinates of the terminals followed by those of the root (T + 1 rows)
+	std::vector < double > d2root;						// Feeder length of each terminal (+inf if it cannot have a feeder)
+	std::vector < std::array < int, 2 > > links;		// Available links, as pairs of terminals
+	std::vector < double > linkLength;					// Length of each link
+	std::vector < double > linkBlockage;				// Blockage of each link (empty if none): see Population::getFeasiblePool
+	std::vector < std::vector < int > > crossings;		// Groups of links (indices into links) of which at most one may be used
+	std::vector < int > inflow;							// Inflow (load) of each terminal (empty if one each)
+	int groupLoadMax = 0;								// Maximum load of a group
+	int groupLoadMin = 0;								// Minimum load of a group
+	int groupsMin = 0;									// Minimum number of groups
+	int groupsMax = -1;									// Maximum number of groups (-1 if unlimited)
+};
+
+// Weights of the penalties of the infeasible solutions, adapted through the search
+struct Penalties
+{
+	double load = 1.;		// Per unit of group load outside [groupLoadMin, groupLoadMax]
+	double groups = 1.;		// Per group missing below groupsMin
+	double link = 1.;		// Per connection that is not available
+	double crossing = 1.;	// Per pair of crossing links
+
+	Penalties scaled(double factor) const { return {load * factor, groups * factor, link * factor, crossing * factor}; }
+};
+
+// Data of a problem, prepared for the search and shared (read-only) by every thread. Internally, index 0
+// is the root and index t + 1 is terminal t.
+struct ProblemData
+{
+	Topology topology;
+	int nbTerminals;
+	int groupLoadMax;
+	int groupLoadMin;
+	int groupsMin;
+	int maxGroups;										// Number of group slots: groupsMax, or a default when unlimited
+	double totalInflow;
+	double maxInflow;
+	double maxLength;									// Longest available link or feeder
+	bool hasCrossings;									// Whether any two links cross
+
+	std::vector < double > inflow;						// [i] for i in 1..T (inflow[0] = 0)
+	std::vector < double > coordX, coordY;				// [i] for i in 0..T
+	std::vector < int > polarAngle;						// [i] Polar angle around the root, in 1/32768 of half a turn
+	std::vector < double > feederLength;				// [i] Feeder length (straight-line length if unavailable)
+	std::vector < char > isFeederAvailable;				// [i]
+
+	// Dense (T + 1) x (T + 1) matrices over the internal indices; the row and the column of the root are
+	// zero, so that the connections to the root weigh nothing in a sum of link lengths
+	std::vector < double > pairLength;					// Link length, or straight-line length if not a link
+	std::vector < double > pairUnavailable;				// 1 if the pair of terminals is not a link, else 0
+	std::vector < int > pairLink;						// Index of the link, or -1
+
+	std::vector < int > linkU, linkV;					// Internal indices of the ends of each link
+	std::vector < double > linkBlockage;
+	std::vector < int > conflictStart;					// Links crossing link e: conflicts[conflictStart[e] .. conflictStart[e + 1]]
+	std::vector < int > conflicts;
+
+	std::vector < std::vector < int > > neighbors;		// [i] Terminals linked to i, by increasing link length (at most nbGranular)
 };
 
 class Params
@@ -60,51 +126,55 @@ public:
 	/* PARAMETERS OF THE GENETIC ALGORITHM */
 	bool verbose;                       // Controls verbose level through the iterations
 	AlgorithmParameters ap;	            // Main parameters of the HGS algorithm
-	std::ostream& logStream;            // Per-instance log output stream
+	std::ostream* logStream;            // Per-instance log output stream
+
+	/* PROBLEM DATA, SHARED WITH THE COPIES OF THESE PARAMETERS */
+	std::shared_ptr < const ProblemData > data;
+	const ProblemData & d() const { return *data; }
 
 	/* ADAPTIVE PENALTY COEFFICIENTS */
-	double penaltyCapacity;				// Penalty for one unit of capacity excess (adapted through the search)
-	double penaltyDuration;				// Penalty for one unit of duration excess (adapted through the search)
+	Penalties penalties;
 
 	/* START TIME OF THE ALGORITHM */
 	ThreadCpuTimer::TimePoint startTime; // Start CPU time of the optimization (current thread)
 	std::chrono::steady_clock::time_point startWallTime; // Start wall-clock time of the optimization, which measures the time limit when ap.numThreads > 1
 
-	/* RANDOM NUMBER GENERATOR */       
+	/* RANDOM NUMBER GENERATOR */
 	std::minstd_rand ran;               // Using the fastest and simplest LCG. The quality of random numbers is not critical for the LS, but speed is
 
-	/* DATA OF THE PROBLEM INSTANCE */
-	bool isDurationConstraint ;								// Indicates if the problem includes duration constraints
-	int nbClients ;											// Number of clients (excluding the depot)
-	int nbVehicles ;										// Number of vehicles
-	double durationLimit;									// Route duration limit
-	double vehicleCapacity;									// Capacity limit
-	double totalDemand ;									// Total demand required by the clients
-	double maxDemand;										// Maximum demand of a client
-	double maxDist;											// Maximum distance between two clients
-	std::vector< Client > cli ;								// Vector containing information on each client
-	const std::vector< std::vector< double > >& timeCost;	// Distance matrix
-	std::vector< std::vector< int > > correlatedVertices;	// Neighborhood restrictions: For each client, list of nearby customers
-	bool areCoordinatesProvided;                            // Check if valid coordinates are provided
+	/* NEIGHBORHOOD RESTRICTION, SHUFFLED BY THE LOCAL SEARCH */
+	std::vector < std::vector < int > > correlatedVertices;
 
-	// Initialization from a given data set
-	Params(const std::vector<double>& x_coords,
-		const std::vector<double>& y_coords,
-		const std::vector<std::vector<double>>& dist_mtx,
-		const std::vector<double>& service_time,
-		const std::vector<double>& demands,
-		double vehicleCapacity,
-		double durationLimit,
-		int nbVeh,
-		bool isDurationConstraint,
-		bool verbose,
-		const AlgorithmParameters& ap,
-		std::ostream& logStream = std::cout);
+	/* SHORTHANDS */
+	int nbTerminals;
+	int maxGroups;
+	Topology topology;
+
+	// Length of the connection between internal indices i and j, the root weighing nothing
+	inline double pairLength(int i, int j) const { return data->pairLength[i * stride + j]; }
+	inline bool isPairUnavailable(int i, int j) const { return data->pairUnavailable[i * stride + j] != 0.; }
+	inline int pairLink(int i, int j) const { return data->pairLink[i * stride + j]; }
+	// Length of the connection, plus linkPenalty if it is not a link
+	inline double pairCost(int i, int j, double linkPenalty) const
+	{
+		const int k = i * stride + j;
+		return data->pairLength[k] + data->pairUnavailable[k] * linkPenalty;
+	}
+
+	// Validates the problem and prepares its data.
+	// Throws std::invalid_argument if the problem is malformed or cannot be feasible (e.g. the group
+	// bounds cannot accommodate the inflow), if the lengths are on a scale that risks numerical
+	// instability, or if ap.numThreads or ap.window is below 1.
+	Params(const Problem & problem, const AlgorithmParameters & ap, bool verbose = false, std::ostream & logStream = std::cout);
 
 	// Time elapsed since construction: the calling thread's CPU time when ap.numThreads == 1, so that
 	// solves running concurrently in one process each get their own budget, and wall-clock time
 	// otherwise, since the work then happens on other threads than the caller's
 	double elapsedSeconds() const;
+
+	std::ostream & log() const { return *logStream; }
+
+private:
+	int stride;
 };
 #endif
-

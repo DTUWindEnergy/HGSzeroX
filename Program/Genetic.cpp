@@ -13,18 +13,18 @@ void Genetic::run()
 
 	int nbIter;
 	int nbIterNonProd = 1;
-	if (params.verbose) params.logStream << "----- STARTING GENETIC ALGORITHM" << std::endl;
+	if (params.verbose) params.log() << "----- STARTING GENETIC ALGORITHM" << std::endl;
 	for (nbIter = 0 ; nbIterNonProd <= params.ap.nbIter && (params.ap.timeLimit == 0 || params.elapsedSeconds() < params.ap.timeLimit) ; nbIter++)
 	{	
 		/* SELECTION AND CROSSOVER */
 		crossoverOX(offspring, population.getBinaryTournament(),population.getBinaryTournament());
 
 		/* LOCAL SEARCH */
-		localSearch.run(offspring, params.penaltyCapacity, params.penaltyDuration);
+		localSearch.run(offspring, params.penalties);
 		bool isNewBest = population.addIndividual(offspring,true);
 		if (!offspring.eval.isFeasible && params.ran()%2 == 0) // Repair half of the solutions in case of infeasibility
 		{
-			localSearch.run(offspring, params.penaltyCapacity*10., params.penaltyDuration*10.);
+			localSearch.run(offspring, params.penalties.scaled(10.));
 			if (offspring.eval.isFeasible) isNewBest = (population.addIndividual(offspring,false) || isNewBest);
 		}
 
@@ -43,7 +43,7 @@ void Genetic::run()
 			nbIterNonProd = 1;
 		}
 	}
-	if (params.verbose) params.logStream << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
+	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
 }
 
 void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2)
@@ -53,11 +53,11 @@ void Genetic::crossoverOX(Individual & result, const Individual & parent1, const
 
 void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split)
 {
-	// Frequency table to track the customers which have been already inserted
-	std::vector <bool> freqClient = std::vector <bool> (params.nbClients + 1, false);
+	// Frequency table to track the terminals which have been already inserted
+	std::vector <bool> freqTerminal = std::vector <bool> (params.nbTerminals + 1, false);
 
 	// Picking the beginning and end of the crossover zone
-	std::uniform_int_distribution<> distr(0, params.nbClients-1);
+	std::uniform_int_distribution<> distr(0, params.nbTerminals-1);
 	int start = distr(params.ran);
 	int end = distr(params.ran);
 
@@ -66,26 +66,26 @@ void Genetic::crossoverOX(Individual & result, const Individual & parent1, const
 
 	// Copy from start to end
 	int j = start;
-	while (j % params.nbClients != (end + 1) % params.nbClients)
+	while (j % params.nbTerminals != (end + 1) % params.nbTerminals)
 	{
-		result.chromT[j % params.nbClients] = parent1.chromT[j % params.nbClients];
-		freqClient[result.chromT[j % params.nbClients]] = true;
+		result.chromT[j % params.nbTerminals] = parent1.chromT[j % params.nbTerminals];
+		freqTerminal[result.chromT[j % params.nbTerminals]] = true;
 		j++;
 	}
 
 	// Fill the remaining elements in the order given by the second parent
-	for (int i = 1; i <= params.nbClients; i++)
+	for (int i = 1; i <= params.nbTerminals; i++)
 	{
-		int temp = parent2.chromT[(end + i) % params.nbClients];
-		if (freqClient[temp] == false)
+		int temp = parent2.chromT[(end + i) % params.nbTerminals];
+		if (freqTerminal[temp] == false)
 		{
-			result.chromT[j % params.nbClients] = temp;
+			result.chromT[j % params.nbTerminals] = temp;
 			j++;
 		}
 	}
 
 	// Complete the individual with the Split algorithm
-	split.generalSplit(result, parent1.eval.nbRoutes);
+	split.generalSplit(result, parent1.eval.nbGroups);
 }
 
 Genetic::Genetic(Params & params) : 
@@ -94,4 +94,3 @@ Genetic::Genetic(Params & params) :
 	localSearch(params),
 	population(params,this->split,this->localSearch),
 	offspring(params){}
-

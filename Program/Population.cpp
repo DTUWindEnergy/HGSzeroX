@@ -17,9 +17,9 @@ void Population::generatePopulation()
 	const int nbGiven = (int)(feasibleSubpop.size() + infeasibleSubpop.size());
 	if (params.verbose)
 	{
-		params.logStream << "----- BUILDING INITIAL POPULATION";
-		if (nbGiven > 0) params.logStream << ", STARTING FROM " << nbGiven << " GIVEN SOLUTIONS";
-		params.logStream << std::endl;
+		params.log() << "----- BUILDING INITIAL POPULATION";
+		if (nbGiven > 0) params.log() << ", STARTING FROM " << nbGiven << " GIVEN SOLUTIONS";
+		params.log() << std::endl;
 	}
 
 	for (int i = nbGiven; i < 4*params.ap.mu ; i++)
@@ -28,13 +28,14 @@ void Population::generatePopulation()
 		// time limit is already spent, so that the genetic algorithm never starts on an empty population
 		const bool isPopulationEmpty = feasibleSubpop.empty() && infeasibleSubpop.empty();
 		if (!isPopulationEmpty && params.ap.timeLimit != 0 && params.elapsedSeconds() >= params.ap.timeLimit) break;
+
 		Individual randomIndiv(params);
-		split.generalSplit(randomIndiv, params.nbVehicles);
-		localSearch.run(randomIndiv, params.penaltyCapacity, params.penaltyDuration);
+		split.generalSplit(randomIndiv, params.maxGroups);
+		localSearch.run(randomIndiv, params.penalties);
 		addIndividual(randomIndiv, true);
 		if (!randomIndiv.eval.isFeasible && params.ran() % 2 == 0)  // Repair half of the solutions in case of infeasibility
 		{
-			localSearch.run(randomIndiv, params.penaltyCapacity*10., params.penaltyDuration*10.);
+			localSearch.run(randomIndiv, params.penalties.scaled(10.));
 			if (randomIndiv.eval.isFeasible) addIndividual(randomIndiv, false);
 		}
 	}
@@ -54,10 +55,14 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 {
 	if (updateFeasible)
 	{
-		listFeasibilityLoad.push_back(indiv.eval.capacityExcess < MY_EPSILON);
-		listFeasibilityDuration.push_back(indiv.eval.durationExcess < MY_EPSILON);
+		listFeasibilityLoad.push_back(indiv.eval.loadViolation < MY_EPSILON);
+		listFeasibilityGroups.push_back(indiv.eval.groupsShortfall == 0);
+		listFeasibilityLinks.push_back(indiv.eval.nbUnavailable == 0);
+		listFeasibilityCrossings.push_back(indiv.eval.nbCrossings == 0);
 		listFeasibilityLoad.pop_front();
-		listFeasibilityDuration.pop_front();
+		listFeasibilityGroups.pop_front();
+		listFeasibilityLinks.pop_front();
+		listFeasibilityCrossings.pop_front();
 	}
 
 	// Find the adequate subpopulation in relation to the individual feasibility
@@ -185,7 +190,7 @@ void Population::restart()
 
 void Population::reset()
 {
-	if (params.verbose) params.logStream << "----- RESET: CREATING A NEW POPULATION -----" << std::endl;
+	if (params.verbose) params.log() << "----- RESET: CREATING A NEW POPULATION -----" << std::endl;
 	for (Individual * indiv : feasibleSubpop) release(indiv);
 	for (Individual * indiv : infeasibleSubpop) release(indiv);
 	feasibleSubpop.clear();
@@ -195,25 +200,23 @@ void Population::reset()
 
 void Population::managePenalties()
 {
-	// Setting some bounds [0.1,100000] to the penalty values for safety
-	double fractionFeasibleLoad = (double)std::count(listFeasibilityLoad.begin(), listFeasibilityLoad.end(), true) / (double)listFeasibilityLoad.size();
-	if (fractionFeasibleLoad < params.ap.targetFeasible - 0.05 && params.penaltyCapacity < 100000.)
-		params.penaltyCapacity = std::min<double>(params.penaltyCapacity * params.ap.penaltyIncrease, 100000.);
-	else if (fractionFeasibleLoad > params.ap.targetFeasible + 0.05 && params.penaltyCapacity > 0.1)
-		params.penaltyCapacity = std::max<double>(params.penaltyCapacity * params.ap.penaltyDecrease, 0.1);
-
-	// Setting some bounds [0.1,100000] to the penalty values for safety
-	double fractionFeasibleDuration = (double)std::count(listFeasibilityDuration.begin(), listFeasibilityDuration.end(), true) / (double)listFeasibilityDuration.size();
-	if (fractionFeasibleDuration < params.ap.targetFeasible - 0.05 && params.penaltyDuration < 100000.)
-		params.penaltyDuration = std::min<double>(params.penaltyDuration * params.ap.penaltyIncrease, 100000.);
-	else if (fractionFeasibleDuration > params.ap.targetFeasible + 0.05 && params.penaltyDuration > 0.1)
-		params.penaltyDuration = std::max<double>(params.penaltyDuration * params.ap.penaltyDecrease, 0.1);
+	// Each penalty grows while too few recent individuals satisfy its constraint and shrinks while too
+	// many do, within [0.1, 100000] for safety
+	auto adapt = [&](double & penalty, const std::list <bool> & listFeasibility) {
+		double fractionFeasible = (double)std::count(listFeasibility.begin(), listFeasibility.end(), true) / (double)listFeasibility.size();
+		if (fractionFeasible < params.ap.targetFeasible - 0.05 && penalty < 100000.)
+			penalty = std::min<double>(penalty * params.ap.penaltyIncrease, 100000.);
+		else if (fractionFeasible > params.ap.targetFeasible + 0.05 && penalty > 0.1)
+			penalty = std::max<double>(penalty * params.ap.penaltyDecrease, 0.1);
+	};
+	adapt(params.penalties.load, listFeasibilityLoad);
+	adapt(params.penalties.groups, listFeasibilityGroups);
+	adapt(params.penalties.link, listFeasibilityLinks);
+	adapt(params.penalties.crossing, listFeasibilityCrossings);
 
 	// Update the evaluations
 	for (int i = 0; i < (int)infeasibleSubpop.size(); i++)
-		infeasibleSubpop[i]->eval.penalizedCost = infeasibleSubpop[i]->eval.distance
-		+ params.penaltyCapacity * infeasibleSubpop[i]->eval.capacityExcess
-		+ params.penaltyDuration * infeasibleSubpop[i]->eval.durationExcess;
+		infeasibleSubpop[i]->eval.penalizedCost = infeasibleSubpop[i]->eval.penalized(params.penalties);
 
 	// If needed, reorder the individuals in the infeasible subpopulation since the penalty values have changed (simple bubble sort for the sake of simplicity)
 	for (int i = 0; i < (int)infeasibleSubpop.size(); i++)
@@ -292,23 +295,50 @@ std::vector < const Individual * > Population::getFeasiblePool() const
 void Population::offerToPool(const Individual & indiv)
 {
 	if (!indiv.eval.isFeasible) return;
-	const double cost = indiv.eval.penalizedCost;
-	const int poolSize = params.ap.mu + params.ap.lambda;
-	if ((int)feasiblePool.size() >= poolSize && cost > feasiblePool.back()->eval.penalizedCost - MY_EPSILON) return;
+	const double length = indiv.eval.length;
+	const double blockage = indiv.eval.blockage;
+	if ((int)feasiblePool.size() >= params.ap.poolSize && length > feasiblePool.back()->eval.length) return;
+	auto dominates = [](const EvalIndiv & a, const EvalIndiv & b) { return a.length <= b.length + MY_EPSILON && a.blockage <= b.blockage; };
 
-	// A copy of a member has the same cost up to rounding, so only the members of nearly equal cost are compared
-	auto byCost = [](const Individual * member, double value) { return member->eval.penalizedCost < value; };
-	for (auto it = std::lower_bound(feasiblePool.begin(), feasiblePool.end(), cost - MY_EPSILON, byCost);
-		it != feasiblePool.end() && (*it)->eval.penalizedCost < cost + MY_EPSILON; ++it)
-		if (brokenPairsDistance(indiv, **it) < MY_EPSILON) return;
+	// Members are shorter first, so only those up to the length of indiv may dominate it
+	int nbDominating = 0;
+	for (const Individual * member : feasiblePool)
+	{
+		if (member->eval.length > length + MY_EPSILON) break;
+		if (!dominates(member->eval, indiv.eval)) continue;
+		// A copy of a member has the same length and blockage, up to rounding
+		if (member->eval.length > length - MY_EPSILON && member->eval.blockage == blockage && brokenPairsDistance(indiv, *member) < MY_EPSILON) return;
+		if (++nbDominating >= params.ap.poolDepth) return;
+	}
 
-	// Inserted after the members of equal cost, so that the earlier one comes first
+	// Inserted after the members of equal length, so that the earlier one comes first
 	Individual * copy = new Individual(indiv);
 	copy->indivsPerProximity.clear();
-	auto place = std::upper_bound(feasiblePool.begin(), feasiblePool.end(), cost,
-		[](double value, const Individual * member) { return value < member->eval.penalizedCost; });
+	auto place = std::upper_bound(feasiblePool.begin(), feasiblePool.end(), length,
+		[](double value, const Individual * member) { return value < member->eval.length; });
 	feasiblePool.insert(place, copy);
-	if ((int)feasiblePool.size() > poolSize)
+
+	// Evict the members that poolDepth others now dominate (the earlier of two equal ones counts as dominating the later one)
+	std::vector < char > isEvicted(feasiblePool.size(), 0);
+	for (size_t i = 0; i < feasiblePool.size(); i++)
+	{
+		int count = 0;
+		for (size_t j = 0; j < feasiblePool.size() && count < params.ap.poolDepth; j++)
+		{
+			if (i == j || !dominates(feasiblePool[j]->eval, feasiblePool[i]->eval)) continue;
+			if (dominates(feasiblePool[i]->eval, feasiblePool[j]->eval) && j > i) continue; // equal: only the earlier one dominates
+			count++;
+		}
+		isEvicted[i] = (count >= params.ap.poolDepth);
+	}
+	std::vector < Individual * > kept;
+	for (size_t i = 0; i < feasiblePool.size(); i++)
+	{
+		if (isEvicted[i]) delete feasiblePool[i];
+		else kept.push_back(feasiblePool[i]);
+	}
+	feasiblePool = std::move(kept);
+	while ((int)feasiblePool.size() > params.ap.poolSize)
 	{
 		delete feasiblePool.back();
 		feasiblePool.pop_back();
@@ -332,21 +362,23 @@ void Population::printState(int nbIter, int nbIterNoImprovement)
 		else trace << " | NO-INFEASIBLE";
 
 		trace << " | Div " << getDiversity(feasibleSubpop) << " " << getDiversity(infeasibleSubpop);
-		trace << " | Feas " << (double)std::count(listFeasibilityLoad.begin(), listFeasibilityLoad.end(), true) / (double)listFeasibilityLoad.size() << " " << (double)std::count(listFeasibilityDuration.begin(), listFeasibilityDuration.end(), true) / (double)listFeasibilityDuration.size();
-		trace << " | Pen " << params.penaltyCapacity << " " << params.penaltyDuration;
-		params.logStream << trace.str() << std::endl;
+		auto fraction = [](const std::list <bool> & list) { return (double)std::count(list.begin(), list.end(), true) / (double)list.size(); };
+		trace << " | Feas " << fraction(listFeasibilityLoad) << " " << fraction(listFeasibilityGroups) << " " << fraction(listFeasibilityLinks) << " " << fraction(listFeasibilityCrossings);
+		trace << " | Pen " << params.penalties.load << " " << params.penalties.groups << " " << params.penalties.link << " " << params.penalties.crossing;
+		trace << " | Pool " << feasiblePool.size();
+		params.log() << trace.str() << std::endl;
 	}
 }
 
 double Population::brokenPairsDistance(const Individual & indiv1, const Individual & indiv2) const
 {
 	int differences = 0;
-	for (int j = 1; j <= params.nbClients; j++)
+	for (int j = 1; j <= params.nbTerminals; j++)
 	{
 		if (indiv1.successors[j] != indiv2.successors[j] && indiv1.successors[j] != indiv2.predecessors[j]) differences++;
 		if (indiv1.predecessors[j] == 0 && indiv2.predecessors[j] != 0 && indiv2.successors[j] != 0) differences++;
 	}
-	return (double)differences / (double)params.nbClients;
+	return (double)differences / (double)params.nbTerminals;
 }
 
 double Population::averageBrokenPairsDistanceClosest(const Individual & indiv, int nbClosest)
@@ -383,7 +415,9 @@ double Population::getAverageCost(const SubPopulation & pop)
 Population::Population(Params & params, Split & split, LocalSearch & localSearch) : params(params), split(split), localSearch(localSearch), bestSolutionRestart(params), bestSolutionOverall(params)
 {
 	listFeasibilityLoad = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
-	listFeasibilityDuration = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
+	listFeasibilityGroups = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
+	listFeasibilityLinks = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
+	listFeasibilityCrossings = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
 }
 
 Population::~Population()
