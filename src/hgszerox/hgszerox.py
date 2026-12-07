@@ -1,0 +1,384 @@
+"""Python interface of HGSzeroX for capacitated, non-crossing network routing.
+
+A problem has a single root and ``T`` terminals, numbered from 0. A solution
+partitions the terminals into groups: radial subtrees (paths from the root) or
+rings (cycles through the root). Each group is an ordered sequence of
+terminals joined by links and connected to the root by feeders: a subtree by
+one feeder, at the end listed first; a ring by one feeder at each end (twice
+the same one for a ring of a single terminal).
+"""
+
+from collections.abc import Sequence
+from typing import overload
+
+import numpy as np
+
+from . import _core
+
+__all__ = (
+    'DEFAULT_ALGO_PARAMS',
+    'PoolEntry',
+    'PreparedProblem',
+    'Solution',
+    'prepare_problem',
+    'solve',
+    'solve_prepared',
+)
+
+PreparedProblem = _core.PreparedProblem
+
+DEFAULT_ALGO_PARAMS = _core.default_algorithm_parameters()
+"""Default algorithm parameters, by the names accepted by :func:`solve`."""
+
+
+def _algorithm_args(overrides):
+    unknown = set(overrides) - set(DEFAULT_ALGO_PARAMS)
+    if unknown:
+        raise TypeError(f'Unknown algorithm parameters: {sorted(unknown)}')
+    resolved = {**DEFAULT_ALGO_PARAMS, **overrides}
+    return {
+        key: type(DEFAULT_ALGO_PARAMS[key])(value) for key, value in resolved.items()
+    }
+
+
+_UNSET = object()
+
+
+class PoolEntry:
+    """A solution of the pool (or the best solution), detached from the solver.
+
+    ``linkbits``, ``groups`` and ``ring_splits`` are materialised lazily on
+    first access and cached, so reading only ``length``, ``blockage`` or
+    ``linkbits`` never decodes ``groups``.
+    """
+
+    __slots__ = (
+        '_entry',
+        '_groups',
+        '_linkbits',
+        '_ring_splits',
+        'blockage',
+        'length',
+        'n_link_bits',
+    )
+
+    def __init__(self, entry):
+        self.length = entry.length
+        self.blockage = entry.blockage
+        self.n_link_bits = entry.n_link_bits
+        self._entry = entry
+        self._linkbits = _UNSET
+        self._groups = _UNSET
+        self._ring_splits = _UNSET
+
+    @property
+    def linkbits(self) -> bytes | None:
+        """Packed big-endian linkbits (E terminal-link bits + T feeder bits), or None."""
+        if self._linkbits is _UNSET:
+            self._linkbits = self._entry.linkbits
+        return self._linkbits
+
+    @property
+    def groups(self) -> list[list[int]]:
+        """Groups as lists of terminals, each starting from a fed terminal."""
+        if self._groups is _UNSET:
+            self._groups = self._entry.groups
+        return self._groups
+
+    @property
+    def ring_splits(self) -> list[int]:
+        """Number of terminals on the first arm of each capacity-checked ring."""
+        if self._ring_splits is _UNSET:
+            self._ring_splits = self._entry.ring_splits
+        return self._ring_splits
+
+    def __repr__(self):
+        return f'PoolEntry(length={self.length}, blockage={self.blockage})'
+
+
+class _Pool(Sequence[PoolEntry]):
+    """Lazy view of the pool, shortest first; indexing materialises one entry."""
+
+    __slots__ = ('_cache', '_get', '_n')
+
+    def __init__(self, n, get):
+        self._n = n
+        self._get = get
+        self._cache = {}
+
+    def __len__(self):
+        return self._n
+
+    @overload
+    def __getitem__(self, index: int) -> PoolEntry: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> list[PoolEntry]: ...
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(self._n))]
+        if index < 0:
+            index += self._n
+        if not 0 <= index < self._n:
+            raise IndexError(index)
+        entry = self._cache.get(index)
+        if entry is None:
+            # setdefault is atomic: threads racing on a miss all get the same object
+            entry = self._cache.setdefault(index, PoolEntry(self._get(index)))
+        return entry
+
+    def __repr__(self):
+        return f'<pool of {self._n}>'
+
+
+class Solution:
+    """Outcome of :func:`solve`.
+
+    Attributes:
+        linkbits: packed big-endian ``linkbits`` bytes (``E`` terminal-link bits
+            + ``T`` feeder bits) of the best candidate, or ``None`` when the
+            candidate is not search-feasible.
+        n_link_bits: number of valid bits in ``linkbits`` (0 when ``None``).
+        groups: groups of the best feasible solution (see :class:`PoolEntry`),
+            or of the candidate with fewest crossings among those satisfying all
+            other bounds, then of the best remaining infeasible candidate.
+            Decoded lazily from ``linkbits`` when available.
+        length: total length of the links and feeders of ``groups``.
+        blockage: sum of the blockage of the links of ``groups``.
+        feasible: whether ``groups`` is feasible; if not, ``n_crossings``,
+            ``n_unavailable``, ``load_violation`` and ``groups_shortfall``
+            count its violations.
+        pool: feasible solutions that few others dominate in length and blockage,
+            shortest first (the first one being ``groups``), up to ``pool_size``.
+        time: [s] run time (CPU time of the calling thread if ``num_threads``
+            is 1, wall-clock time otherwise).
+        ring_splits: prefix size on the first arm of each capacity-checked ring,
+            matching the canonical orientation of ``groups``.
+        discovery_time: seconds elapsed when the returned candidate was recorded.
+        termination: singleton, iteration_limit or time_limit.
+        log: solver log.
+    """
+
+    def __init__(self, result):
+        best = PoolEntry(result.best)
+        self._best = best
+        self.length = best.length
+        self.blockage = best.blockage
+        self.n_link_bits = best.n_link_bits
+        self.feasible = result.feasible
+        self.n_crossings = result.n_crossings
+        self.n_unavailable = result.n_unavailable
+        self.load_violation = result.load_violation
+        self.groups_shortfall = result.groups_shortfall
+        self.discovery_time = result.discovery_time
+        self.termination = result.termination
+        self.time = result.time
+        self.log = result.log
+        self.pool = _Pool(result.n_pool, result.pool_member)
+
+    @property
+    def linkbits(self) -> bytes | None:
+        """Packed big-endian linkbits of the best candidate, or None."""
+        return self._best.linkbits
+
+    @property
+    def groups(self) -> list[list[int]]:
+        """Groups of the best candidate, decoded lazily from linkbits when available."""
+        return self._best.groups
+
+    @property
+    def ring_splits(self) -> list[int]:
+        """Arm-capacity ring splits of the best candidate."""
+        return self._best.ring_splits
+
+    def __repr__(self):
+        return (
+            f'Solution(length={self.length}, feasible={self.feasible}, '
+            f'pool={len(self.pool)})'
+        )
+
+
+def solve(
+    VertexC,
+    d2root,
+    links,
+    link_length,
+    *,
+    group_load_ub: int,
+    topology: str = 'radial',
+    inflow=None,
+    link_blockage=None,
+    conflict_pairs=None,
+    arm_capacity: int | None = None,
+    group_load_lb: int = 0,
+    groups_lb: int = 0,
+    groups_ub: int | None = None,
+    initial_solutions=None,
+    initial_linkbits=None,
+    allow_infeasible_initial: bool = False,
+    verbose: bool = False,
+    log_callback=None,
+    **algorithm_parameters,
+) -> Solution:
+    """Find a short network of groups connecting the terminals to the root.
+
+    Only the given links and the finite feeders may be used, no two links of a
+    conflict pair may both be used, and the group count and loads must be
+    within the bounds: the search penalizes solutions that break these rules
+    and never returns one as feasible.
+
+    Args:
+        VertexC: (T + 1, 2) coordinates of the terminals followed by the root.
+        d2root: (T,) feeder length of each terminal; ``inf`` if the terminal
+            cannot have a feeder.
+        links: (E, 2) available links, as pairs of terminals.
+        link_length: (E,) length of each link.
+        group_load_ub: maximum load of a group (subtree or ring).
+        topology: ``'radial'`` (subtrees) or ``'ringed'`` (rings).
+        inflow: (T,) integer inflow of each terminal (one each if ``None``).
+        link_blockage: (E,) blockage of each link (zero if ``None``), the
+            second criterion of the pool.
+        conflict_pairs: (N, 2) array of mutually exclusive link indices.
+        arm_capacity: maximum inflow on either side of the open point of a ring.
+        group_load_lb: minimum load of a group.
+        groups_lb: minimum number of groups.
+        groups_ub: maximum number of groups (unlimited if ``None``).
+        initial_solutions: solutions to seed the search with, each a list of
+            groups as lists of terminals.
+        initial_linkbits: solutions to seed the search with, each packed
+            big-endian ``linkbits`` bytes of length ``ceil((E + T) / 8)``.
+        allow_infeasible_initial: accept infeasible initial solutions (rejected
+            with ``ValueError`` otherwise).
+        verbose: write the search progress to the log.
+        log_callback: callable receiving each log line.
+        **algorithm_parameters: search parameters (see
+            :data:`DEFAULT_ALGO_PARAMS`), e.g. ``seed``, ``time_limit``,
+            ``nb_iter``, ``num_threads`` and ``pool_size``.
+
+    Returns:
+        The best solution found and the pool.
+
+    Raises:
+        ValueError: the problem is malformed or its bounds cannot be met, or an
+            initial solution is malformed or infeasible.
+    """
+    problem = prepare_problem(
+        VertexC,
+        d2root,
+        links,
+        link_length,
+        group_load_ub=group_load_ub,
+        topology=topology,
+        inflow=inflow,
+        link_blockage=link_blockage,
+        conflict_pairs=conflict_pairs,
+        arm_capacity=arm_capacity,
+        group_load_lb=group_load_lb,
+        groups_lb=groups_lb,
+        groups_ub=groups_ub,
+        nb_granular=algorithm_parameters.get('nb_granular'),
+    )
+    return solve_prepared(
+        problem,
+        initial_solutions=initial_solutions,
+        initial_linkbits=initial_linkbits,
+        allow_infeasible_initial=allow_infeasible_initial,
+        verbose=verbose,
+        log_callback=log_callback,
+        **algorithm_parameters,
+    )
+
+
+def prepare_problem(
+    VertexC,
+    d2root,
+    links,
+    link_length,
+    *,
+    group_load_ub,
+    topology='radial',
+    inflow=None,
+    link_blockage=None,
+    conflict_pairs=None,
+    arm_capacity=None,
+    group_load_lb=0,
+    groups_lb=0,
+    groups_ub=None,
+    nb_granular=None,
+):
+    """Prepare immutable native problem data for repeated or concurrent solves."""
+    if topology not in ('radial', 'ringed'):
+        raise ValueError(f"topology must be 'radial' or 'ringed', got {topology!r}")
+    VertexC = np.ascontiguousarray(VertexC, dtype=np.float64)
+    d2root = np.ascontiguousarray(d2root, dtype=np.float64)
+    links = np.ascontiguousarray(links, dtype=np.int64).reshape(-1, 2)
+    link_length = np.ascontiguousarray(link_length, dtype=np.float64)
+    link_blockage = (
+        np.zeros(0)
+        if link_blockage is None
+        else np.ascontiguousarray(link_blockage, dtype=np.float64)
+    )
+    inflow = (
+        np.zeros(0, dtype=np.int64)
+        if inflow is None
+        else np.ascontiguousarray(inflow, dtype=np.int64)
+    )
+    pairs = (
+        np.zeros((0, 2), dtype=np.int64)
+        if conflict_pairs is None
+        else np.ascontiguousarray(conflict_pairs, dtype=np.int64).reshape(-1, 2)
+    )
+    return _core.prepare(
+        VertexC,
+        d2root,
+        links,
+        link_length,
+        link_blockage,
+        pairs,
+        inflow,
+        topology == 'ringed',
+        group_load_lb,
+        group_load_ub,
+        groups_lb,
+        -1 if groups_ub is None else groups_ub,
+        0 if arm_capacity is None else arm_capacity,
+        DEFAULT_ALGO_PARAMS['nb_granular'] if nb_granular is None else nb_granular,
+    )
+
+
+def solve_prepared(
+    problem,
+    *,
+    initial_solutions=None,
+    initial_linkbits=None,
+    allow_infeasible_initial=False,
+    verbose=False,
+    log_callback=None,
+    **algorithm_parameters,
+):
+    """Start an independent search over data returned by prepare_problem()."""
+    algorithm_parameters.setdefault('nb_granular', problem.nb_granular)
+    initial_solutions = (
+        []
+        if initial_solutions is None
+        else [
+            [[int(t) for t in group] for group in solution]
+            for solution in initial_solutions
+        ]
+    )
+    initial_linkbits = (
+        []
+        if initial_linkbits is None
+        else [bytes(bits) for bits in initial_linkbits]
+    )
+    result = _core.solve(
+        problem,
+        **_algorithm_args(algorithm_parameters),
+        verbose=verbose,
+        log_callback=log_callback,
+        initial_solutions=initial_solutions,
+        initial_linkbits=initial_linkbits,
+        allow_infeasible_initial=allow_infeasible_initial,
+    )
+    return Solution(result)

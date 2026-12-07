@@ -1,0 +1,214 @@
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
+
+#include <cstdint>
+#include <streambuf>
+#include <string>
+#include <vector>
+
+#include "AlgorithmParameters.h"
+#include "Solve.h"
+
+namespace nb = nanobind;
+
+// Custom streambuf that captures log output and optionally invokes a Python callback per line.
+class CallbackStreamBuf : public std::streambuf {
+    std::string line_buf_;
+    std::string full_log_;
+    nb::object callback_;
+    bool has_callback_;
+protected:
+    int overflow(int c) override {
+        if (c != EOF) {
+            line_buf_.push_back(static_cast<char>(c));
+            if (c == '\n') flush_line();
+        }
+        return c;
+    }
+    int sync() override { flush_line(); return 0; }
+private:
+    void flush_line() {
+        if (line_buf_.empty()) return;
+        full_log_ += line_buf_;
+        if (has_callback_) {
+            nb::gil_scoped_acquire gil;
+            callback_(nb::str(line_buf_.c_str(), line_buf_.size()));
+        }
+        line_buf_.clear();
+    }
+public:
+    CallbackStreamBuf(nb::handle cb)
+        : callback_(nb::borrow(cb)), has_callback_(!callback_.is_none()) {}
+    const std::string& get_log() const { return full_log_; }
+};
+
+struct Prepared { std::shared_ptr<const ProblemData> data; };
+
+struct PyResult : SolveResult {
+    std::string log;
+    const SolutionEntry& pool_member(size_t i) const {
+        if (i >= pool.size()) throw nb::index_error();
+        return pool[i];
+    }
+};
+
+using DoubleArray = nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+using IntArray = nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+using CoordArray = nb::ndarray<const double, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
+using LinkArray = nb::ndarray<const int64_t, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
+
+NB_MODULE(_core, m) {
+    // groups, ring_splits and linkbits are properties: groups/ring_splits decode from linkBits on demand.
+    nb::class_<SolutionEntry>(m, "_Entry")
+        .def_ro("length", &SolutionEntry::length)
+        .def_ro("blockage", &SolutionEntry::blockage)
+        .def_ro("n_link_bits", &SolutionEntry::nbLinkBits)
+        .def_prop_ro("linkbits", [](const SolutionEntry& self) -> nb::object {
+            if (self.linkBits.empty()) return nb::none();
+            return nb::bytes(reinterpret_cast<const char*>(self.linkBits.data()), self.linkBits.size());
+        })
+        .def_prop_ro("groups", [](const SolutionEntry& self) { return self.groups(); })
+        .def_prop_ro("ring_splits", [](const SolutionEntry& self) { return self.ringSplits(); });
+
+    // Read-only: without the GIL, a write racing a read would be a data race on the members.
+    nb::class_<PyResult>(m, "_Result")
+        .def_ro("best", &PyResult::best, nb::rv_policy::reference_internal)
+        .def_ro("feasible", &PyResult::feasible)
+        .def_ro("load_violation", &PyResult::loadViolation)
+        .def_ro("groups_shortfall", &PyResult::groupsShortfall)
+        .def_ro("n_unavailable", &PyResult::unavailable)
+        .def_ro("n_crossings", &PyResult::crossings)
+        .def_ro("time", &PyResult::elapsed)
+        .def_ro("termination", &PyResult::termination)
+        .def_ro("discovery_time", &PyResult::discoveryTime)
+        .def_ro("log", &PyResult::log)
+        .def_prop_ro("n_pool", [](const PyResult& self) { return self.pool.size(); })
+        // reference_internal wraps the member in place and keeps the parent alive
+        .def("pool_member", &PyResult::pool_member, nb::arg("index"), nb::rv_policy::reference_internal);
+
+    m.def("default_algorithm_parameters", []() {
+        AlgorithmParameters ap = default_algorithm_parameters();
+        nb::dict d;
+        d["nb_granular"] = ap.nbGranular;
+        d["mu"] = ap.mu;
+        d["lambda_"] = ap.lambda;
+        d["nb_elite"] = ap.nbElite;
+        d["nb_close"] = ap.nbClose;
+        d["nb_iter_penalty_management"] = ap.nbIterPenaltyManagement;
+        d["target_feasible"] = ap.targetFeasible;
+        d["penalty_decrease"] = ap.penaltyDecrease;
+        d["penalty_increase"] = ap.penaltyIncrease;
+        d["seed"] = ap.seed;
+        d["nb_iter"] = ap.nbIter;
+        d["nb_iter_traces"] = ap.nbIterTraces;
+        d["time_limit"] = ap.timeLimit;
+        d["use_swap_star"] = (bool)ap.useSwapStar;
+        d["num_threads"] = ap.numThreads;
+        d["window"] = ap.window;
+        d["pool_size"] = ap.poolSize;
+        d["pool_depth"] = ap.poolDepth;
+        return d;
+    });
+
+    nb::class_<Prepared>(m, "PreparedProblem")
+        .def_prop_ro("nb_granular", [](const Prepared& p) { return p.data->nbGranular; })
+        .def_prop_ro("n_link_bits", [](const Prepared& p) { return p.data->nbLinkBits; });
+    m.def("prepare", [](CoordArray VertexC, DoubleArray d2root, LinkArray links, DoubleArray link_length,
+                      DoubleArray link_blockage, LinkArray conflicts, IntArray inflow,
+                      bool ringed, int group_load_lb, int group_load_ub, int groups_lb, int groups_ub,
+                      int arm_capacity, int nbGranular) {
+        auto checked = [](int64_t value) {
+            if (value < INT_MIN || value > INT_MAX) throw std::invalid_argument("Index or inflow exceeds int range.");
+            return static_cast<int>(value);
+        };
+        Problem problem;
+        problem.topology = ringed ? Topology::Ringed : Topology::Radial;
+        const size_t T = d2root.shape(0);
+        problem.VertexC.resize(VertexC.shape(0));
+        for (size_t i = 0; i < VertexC.shape(0); i++) problem.VertexC[i] = {VertexC(i, 0), VertexC(i, 1)};
+        problem.d2root.assign(d2root.data(), d2root.data() + T);
+        problem.links.resize(links.shape(0));
+        for (size_t e = 0; e < links.shape(0); e++) problem.links[e] = {checked(links(e, 0)), checked(links(e, 1))};
+        problem.linkLength.assign(link_length.data(), link_length.data() + link_length.shape(0));
+        problem.linkBlockage.assign(link_blockage.data(), link_blockage.data() + link_blockage.shape(0));
+        for (size_t e = 0; e < conflicts.shape(0); ++e)
+            problem.conflictPairs.push_back({checked(conflicts(e, 0)), checked(conflicts(e, 1))});
+        problem.armCapacity = arm_capacity;
+        for (size_t i = 0; i < inflow.shape(0); ++i) problem.inflow.push_back(checked(inflow(i)));
+        problem.groupLoadMin = group_load_lb;
+        problem.groupLoadMax = group_load_ub;
+        problem.groupsMin = groups_lb;
+        problem.groupsMax = groups_ub;
+
+        AlgorithmParameters options = default_algorithm_parameters();
+        options.nbGranular = nbGranular;
+        nb::gil_scoped_release release;
+        return Prepared{prepareProblem(problem, options)};
+    },
+    nb::arg("VertexC"), nb::arg("d2root"), nb::arg("links"), nb::arg("link_length"),
+    nb::arg("link_blockage"), nb::arg("conflicts"), nb::arg("inflow"),
+    nb::arg("ringed"), nb::arg("group_load_lb"), nb::arg("group_load_ub"),
+    nb::arg("groups_lb"), nb::arg("groups_ub"),
+    nb::arg("arm_capacity"), nb::arg("nb_granular"));
+
+    m.def("solve", [](const Prepared& prepared,
+                      int nb_granular, int mu, int lambda_, int nb_elite, int nb_close,
+                      int nb_iter_penalty_management, double target_feasible, double penalty_decrease,
+                      double penalty_increase, int seed, int nb_iter, int nb_iter_traces, double time_limit,
+                      bool use_swap_star, int num_threads, int window, int pool_size, int pool_depth,
+                      bool verbose, nb::handle log_callback,
+                      std::vector<std::vector<std::vector<int>>> initial_solutions,
+                      std::vector<nb::bytes> initial_linkbits,
+                      bool allow_infeasible_initial) {
+        AlgorithmParameters ap{};
+        ap.nbGranular = nb_granular;
+        ap.mu = mu;
+        ap.lambda = lambda_;
+        ap.nbElite = nb_elite;
+        ap.nbClose = nb_close;
+        ap.nbIterPenaltyManagement = nb_iter_penalty_management;
+        ap.targetFeasible = target_feasible;
+        ap.penaltyDecrease = penalty_decrease;
+        ap.penaltyIncrease = penalty_increase;
+        ap.seed = seed;
+        ap.nbIter = nb_iter;
+        ap.nbIterTraces = nb_iter_traces;
+        ap.timeLimit = time_limit;
+        ap.useSwapStar = use_swap_star;
+        ap.numThreads = num_threads;
+        ap.window = window;
+        ap.poolSize = pool_size;
+        ap.poolDepth = pool_depth;
+
+        std::vector<std::vector<uint8_t>> seed_link_bits;
+        seed_link_bits.reserve(initial_linkbits.size());
+        for (const nb::bytes& raw : initial_linkbits) {
+            const auto* ptr = reinterpret_cast<const uint8_t*>(raw.c_str());
+            seed_link_bits.emplace_back(ptr, ptr + raw.size());
+        }
+
+        CallbackStreamBuf buf(log_callback);
+        std::ostream log_stream(&buf);
+
+        PyResult result{};
+        {
+            nb::gil_scoped_release release;
+            static_cast<SolveResult&>(result) = solveProblem(prepared.data, ap, initial_solutions,
+                seed_link_bits, allow_infeasible_initial, verbose, log_stream);
+        }
+        result.log = buf.get_log();
+        return result;
+    },
+    nb::arg("problem"),
+    nb::arg("nb_granular"), nb::arg("mu"), nb::arg("lambda_"), nb::arg("nb_elite"), nb::arg("nb_close"),
+    nb::arg("nb_iter_penalty_management"), nb::arg("target_feasible"),
+    nb::arg("penalty_decrease"), nb::arg("penalty_increase"), nb::arg("seed"),
+    nb::arg("nb_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
+    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("window"), nb::arg("pool_size"), nb::arg("pool_depth"),
+    nb::arg("verbose"), nb::arg("log_callback").none() = nb::none(),
+    nb::arg("initial_solutions") = std::vector<std::vector<std::vector<int>>>(),
+    nb::arg("initial_linkbits") = std::vector<nb::bytes>(),
+    nb::arg("allow_infeasible_initial") = false);
+}

@@ -1,0 +1,243 @@
+import itertools
+
+import numpy as np
+import pytest
+
+import hgszerox
+
+from .grid import check, grid
+
+ROOT = (-1.5, 2.5)
+
+
+@pytest.mark.parametrize('topology', ['radial', 'ringed'])
+def test_solution_uses_available_links_without_crossings(topology):
+    VertexC, d2root, links, link_length, crossings = grid(6, 7, ROOT, 0.2)
+    capacity = 5 if topology == 'radial' else 10
+    solution = hgszerox.solve(
+        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        group_load_ub=capacity, topology=topology, seed=1, nb_iter=1000,
+    )
+    assert solution.feasible
+    length = check(solution.groups, d2root, links, link_length, crossings,
+                   topology=topology, group_load_ub=capacity)
+    assert length == pytest.approx(solution.length)
+
+
+def test_radial_subtrees_start_from_the_shorter_feeder():
+    VertexC, d2root, links, link_length, crossings = grid(4, 5, ROOT)
+    solution = hgszerox.solve(VertexC, d2root, links, link_length,
+                               conflict_pairs=crossings, group_load_ub=4, seed=1, nb_iter=500)
+    for group in solution.groups:
+        assert d2root[group[0]] <= d2root[group[-1]]
+
+
+@pytest.mark.parametrize('depth', [1, 3])
+def test_pool_keeps_the_solutions_few_others_dominate(depth):
+    VertexC, d2root, links, link_length, crossings = grid(6, 6, ROOT, 0.1)
+    blockage = np.random.default_rng(1).integers(0, 20, len(links))
+    solution = hgszerox.solve(
+        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        link_blockage=blockage, group_load_ub=5, seed=1, nb_iter=1000, pool_size=10,
+        pool_depth=depth,
+    )
+    pool = solution.pool
+    assert 1 <= len(pool) <= 10
+    assert pool[0].length == pytest.approx(solution.length)
+    lengths = [entry.length for entry in pool]
+    assert lengths == sorted(lengths)
+    for i, a in enumerate(pool):
+        check(a.groups, d2root, links, link_length, crossings, group_load_ub=5)
+        assert a.blockage == sum(
+            blockage[e] for e, (u, v) in enumerate(links.tolist())
+            for g in a.groups for x, y in itertools.pairwise(g) if {x, y} == {u, v}
+        )
+        dominating = sum(
+            b.length <= a.length + 1e-5 and b.blockage <= a.blockage
+            for j, b in enumerate(pool) if i != j
+        )
+        assert dominating < depth
+
+
+def test_bounds_on_groups_and_loads():
+    VertexC, d2root, links, link_length, crossings = grid(5, 5, ROOT, 0.3, seed=7)
+    solution = hgszerox.solve(
+        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        group_load_lb=5, group_load_ub=5, groups_lb=5, groups_ub=5, seed=1, nb_iter=1000,
+    )
+    assert len(solution.groups) == 5
+    check(solution.groups, d2root, links, link_length, crossings,
+          group_load_ub=5, group_load_lb=5)
+
+
+def test_unequal_inflow():
+    VertexC, d2root, links, link_length, crossings = grid(4, 5, ROOT)
+    inflow = [1 + t % 3 for t in range(20)]
+    solution = hgszerox.solve(VertexC, d2root, links, link_length, conflict_pairs=crossings,
+                               inflow=inflow, group_load_ub=7, seed=1, nb_iter=500)
+    check(solution.groups, d2root, links, link_length, crossings,
+          group_load_ub=7, inflow=inflow)
+
+
+def test_terminal_without_feeder_is_inside_its_subtree():
+    VertexC, d2root, links, link_length, crossings = grid(4, 4, ROOT)
+    d2root = d2root.copy()
+    d2root[[0, 4, 8, 12]] = np.inf
+    solution = hgszerox.solve(VertexC, d2root, links, link_length,
+                               conflict_pairs=crossings, group_load_ub=6, seed=1, nb_iter=500)
+    assert solution.feasible
+    assert np.isfinite(check(solution.groups, d2root, links, link_length, crossings,
+                             group_load_ub=6))
+
+
+def test_initial_solutions_are_validated():
+    VertexC, d2root, links, link_length, crossings = grid(2, 3, (1.0, -1.0))
+    kwargs = {'conflict_pairs': crossings, 'group_load_ub': 3, 'seed': 1, 'nb_iter': 100}
+    solution = hgszerox.solve(VertexC, d2root, links, link_length,
+                               initial_solutions=[[[0, 1, 2], [3, 4, 5]]], **kwargs)
+    assert solution.feasible
+    with pytest.raises(ValueError, match='crossing'):
+        hgszerox.solve(VertexC, d2root, links, link_length,
+                        initial_solutions=[[[0, 4], [1, 3], [2, 5]]], **kwargs)
+    with pytest.raises(ValueError, match='not available'):
+        hgszerox.solve(VertexC, d2root, links, link_length,
+                        initial_solutions=[[[0, 2, 1], [3, 4, 5]]], **kwargs)
+    solution = hgszerox.solve(VertexC, d2root, links, link_length,
+                               initial_solutions=[[[0, 4], [1, 3], [2, 5]]],
+                               allow_infeasible_initial=True, **kwargs)
+    assert solution.feasible
+
+
+def test_malformed_problems_are_rejected():
+    VertexC, d2root, links, link_length, _crossings = grid(2, 2, (0.5, -1.0))
+    with pytest.raises(ValueError, match='groupsMax'):
+        hgszerox.solve(
+            VertexC, d2root, links, link_length, group_load_ub=2, groups_ub=1
+        )
+    with pytest.raises(ValueError, match='crossing'):
+        hgszerox.solve(VertexC, d2root, links, link_length, group_load_ub=2,
+                        conflict_pairs=[[0, 99]])
+    with pytest.raises(ValueError, match='topology'):
+        hgszerox.solve(VertexC, d2root, links, link_length, group_load_ub=2,
+                        topology='branched')
+    with pytest.raises(TypeError, match='Unknown algorithm parameters'):
+        hgszerox.solve(VertexC, d2root, links, link_length, group_load_ub=2, nb_iters=1)
+
+
+def test_infeasible_outcome_is_reported():
+    # Two terminals with links only to each other, neither with a feeder
+    VertexC = np.array([(0.0, 0.0), (1.0, 0.0), (0.5, -1.0)])
+    solution = hgszerox.solve(VertexC, [np.inf, np.inf], [(0, 1)], [1.0],
+                               group_load_ub=2, seed=1, nb_iter=50)
+    assert not solution.feasible
+    assert solution.n_unavailable >= 1
+    assert len(solution.pool) == 0
+
+
+def test_repeated_prepared_solves_and_unlimited_singletons():
+    xy = np.array([(i, 1.0) for i in range(7)] + [(0.0, 0.0)])
+    lengths = np.ones(7)
+    p = hgszerox.prepare_problem(xy, lengths, [], [], group_load_ub=7, nb_granular=3)
+    lengths[:] = np.inf
+    for threads in (1, 2):
+        result = hgszerox.solve_prepared(p, seed=2, num_threads=threads, nb_iter=10)
+        assert result.feasible and sorted(result.groups) == [[i] for i in range(7)]
+        assert result.discovery_time <= result.time
+        assert result.termination == 'iteration_limit'
+
+
+@pytest.mark.parametrize('threads', [1, 2])
+def test_one_terminal_is_solved_directly(threads):
+    result = hgszerox.solve(
+        [[0.0, 1.0], [0.0, 0.0]],
+        [3.0],
+        [],
+        [],
+        topology='ringed',
+        group_load_ub=1,
+        num_threads=threads,
+    )
+    assert result.feasible and result.length == 6 and result.termination == 'singleton'
+
+
+def test_weighted_ring_requires_a_feasible_open_point():
+    args = (
+        [[0.0, 1.0], [1.0, 1.0], [2.0, 1.0], [0.0, 0.0]],
+        [1.0, 1.0, 1.0],
+        [[0, 1], [1, 2]],
+        [1.0, 1.0],
+    )
+    opts = {
+        'topology': 'ringed', 'groups_ub': 1, 'group_load_ub': 6, 'arm_capacity': 3, 'nb_iter': 5
+    }
+    assert not hgszerox.solve(*args, inflow=[2, 2, 2], **opts).feasible
+    result = hgszerox.solve(*args, inflow=[3, 1, 2], **opts)
+    assert result.feasible
+    (group,) = result.groups
+    (split,) = result.ring_splits
+    assert sum([3, 1, 2][t] for t in group[:split]) == 3
+
+
+def test_seed_with_only_crossings_survives_as_fallback():
+    result = hgszerox.solve(
+        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [-1.0, 0.0]],
+        [1.0] * 4,
+        [[0, 2], [1, 3]],
+        [1.0, 1.0],
+        group_load_ub=2,
+        groups_ub=2,
+        conflict_pairs=[[0, 1]],
+        initial_solutions=[[[0, 2], [1, 3]]],
+        allow_infeasible_initial=True,
+        time_limit=1e-12,
+    )
+    assert not result.feasible and result.n_crossings == 1
+    assert result.n_unavailable == result.load_violation == 0
+
+
+@pytest.mark.parametrize(
+    'key', ['nb_granular', 'nb_iter_penalty_management', 'nb_iter_traces', 'mu']
+)
+def test_invalid_options_raise(key):
+    with pytest.raises(ValueError):
+        hgszerox.solve(
+            [[0.0, 1.0], [0.0, 0.0]], [1.0], [], [], group_load_ub=1, **{key: 0}
+        )
+
+
+def test_reverse_of_tied_radial_path_keeps_both_feeders():
+    result = hgszerox.solve(
+        [[0.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+        [1.0, 1.0],
+        [[0, 1]],
+        [1.0],
+        group_load_ub=2,
+        groups_ub=1,
+        initial_solutions=[[[0, 1]], [[1, 0]]],
+        time_limit=1e-12,
+    )
+    assert {entry.groups[0][0] for entry in result.pool} == {0, 1}
+
+
+@pytest.mark.parametrize('topology', ['radial', 'ringed'])
+def test_linkbits_export_and_warmstart_roundtrip(topology):
+    VertexC, d2root, links, link_length, crossings = grid(4, 5, ROOT, 0.1)
+    cap = 5 if topology == 'radial' else 10
+    p = hgszerox.prepare_problem(
+        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        group_load_ub=cap, topology=topology,
+    )
+    assert p.n_link_bits == len(links) + len(d2root)
+    sol = hgszerox.solve_prepared(p, seed=1, nb_iter=300)
+    assert sol.feasible and sol.linkbits is not None
+    assert sol.n_link_bits == p.n_link_bits
+    assert len(sol.linkbits) == (p.n_link_bits + 7) // 8
+    assert sol.pool[0].linkbits == sol.linkbits
+
+    seeded = hgszerox.solve_prepared(
+        p, initial_linkbits=[sol.linkbits], seed=2, nb_iter=300,
+    )
+    assert seeded.feasible and seeded.length <= sol.length + 1e-6
+
+    with pytest.raises(ValueError, match='Input linkbits'):
+        hgszerox.solve_prepared(p, initial_linkbits=[b'\xff'], seed=1, nb_iter=10)

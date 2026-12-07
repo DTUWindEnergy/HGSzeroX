@@ -1,0 +1,61 @@
+"""Grid problems: terminals linked to their horizontal, vertical and diagonal
+neighbors, the two diagonals of each cell crossing."""
+
+from itertools import pairwise
+
+import numpy as np
+
+
+def grid(rows, cols, root, drop_rate=0.0, seed=0):
+    """Return (VertexC, d2root, links, link_length, conflict_pairs) of a grid."""
+    rng = np.random.default_rng(seed)
+    terminals = [(c, r) for r in range(rows) for c in range(cols)]
+    VertexC = np.array(terminals + [root], dtype=float)
+    d2root = np.hypot(*(VertexC[:-1] - VertexC[-1]).T)
+    links, conflict_pairs = [], []
+
+    def id_(r, c):
+        return r * cols + c
+
+    for r in range(rows):
+        for c in range(cols):
+            if c + 1 < cols:
+                links.append((id_(r, c), id_(r, c + 1)))
+            if r + 1 < rows:
+                links.append((id_(r, c), id_(r + 1, c)))
+            if r + 1 < rows and c + 1 < cols:
+                diagonals = []
+                pairs = ((id_(r, c), id_(r + 1, c + 1)), (id_(r, c + 1), id_(r + 1, c)))
+                for pair in pairs:
+                    if rng.uniform() >= drop_rate:
+                        links.append(pair)
+                        diagonals.append(len(links) - 1)
+                if len(diagonals) == 2:
+                    conflict_pairs.append(diagonals)
+    links = np.array(links)
+    link_length = np.hypot(*(VertexC[links[:, 0]] - VertexC[links[:, 1]]).T)
+    return VertexC, d2root, links, link_length, conflict_pairs
+
+
+def check(solution, d2root, links, link_length, conflict_pairs, *, topology='radial',
+          group_load_ub, inflow=None, group_load_lb=0):
+    """Check a solution's groups from scratch and return their length."""
+    link_of = {}
+    for e, (u, v) in enumerate(links.tolist()):
+        link_of[u, v] = link_of[v, u] = e
+    seen, used, length = [], set(), 0.0
+    for group in solution:
+        load = len(group) if inflow is None else sum(inflow[t] for t in group)
+        assert group_load_lb <= load <= group_load_ub
+        seen.extend(group)
+        for a, b in pairwise(group):
+            e = link_of[a, b]  # only available links
+            used.add(e)
+            length += link_length[e]
+        length += d2root[group[0]]
+        if topology == 'ringed':
+            length += d2root[group[-1]]
+    assert sorted(seen) == list(range(len(d2root)))
+    for e, f in conflict_pairs:
+        assert not (e in used and f in used)
+    return length
