@@ -133,6 +133,22 @@ struct SwapStarElement
 // root carries no cost in the link sums (see Params::pairCost), so the classical move evaluations of
 // HGS price the links of a move, and the feeders are priced separately from the ends of the routes
 // that the move produces.
+//
+// Each move is evaluated in the same order:
+// - the change of the link costs, with the classical HGS formulas;
+// - the change of the feeder costs and of the penalty of the missing groups, from the ends and sizes
+//   of the routes after the move (afterRemoval, afterInsertion, or the explicit ends of the 2-opt*
+//   moves). Feeder costs depend only on the first and last terminals of a route and on whether it is
+//   empty (or, for a ring, its count), so moves 1 to 6 skip this step unless a node they move or
+//   relink is next to a sentinel of the root;
+// - early pruning against the load penalties of the routes, allowing for the largest gain the
+//   crossings could bring (maxCrossingGain);
+// - the change of the load penalties, then that of the crossings (finishEvaluation).
+//
+// Crossings are priced only in the runs whose crossing penalty is positive. The genetic search runs
+// with no crossing penalty (see Population::repairCrossings); repairCrossings raises it to remove the
+// crossings of an individual. The crossing state (isLinkActive, crossCount, nbCrossings) and the link
+// changes of the moves are kept only in the runs that price crossings (hasCrossings).
 class LocalSearch
 {
 
@@ -158,7 +174,7 @@ private:
 	std::vector < char > isLinkActive;			// [e] Whether link e is in the solution
 	std::vector < int > crossCount;				// [e] Number of links in the solution that cross link e
 	int nbCrossings;							// Number of pairs of crossing links in the solution
-	bool hasCrossings;							// Whether any two links of the problem cross (otherwise the crossing state is not kept)
+	bool hasCrossings;							// Whether the current run penalizes crossings and any two links of the problem cross (otherwise the crossing state is not kept)
 
 	/* TEMPORARY VARIABLES USED IN THE LOCAL SEARCH LOOPS */
 	// nodeUPrev -> nodeU -> nodeX -> nodeXNext
@@ -178,14 +194,18 @@ private:
 	void setLocalVariablesRouteV(); // Initializes some local variables and distances associated to routeV to avoid always querying the same values in the distance matrix
 
 	/* COST COMPONENTS */
-	std::vector < double > costMatrix;			// [i * (T + 1) + j] Params::pairCost under the link penalty costMatrixLinkPenalty
-	double costMatrixLinkPenalty = -1.;
+	// [i * (T + 1) + j] Params::pairCost under a link penalty, for the last few penalties used (the
+	// search alternates between the current penalties and those of repairs)
+	struct CostMatrix { double linkPenalty = -1.; int lastUse = -1; std::vector < double > cost, feeder; };
+	std::vector < CostMatrix > costMatrices;
+	const double * costMatrix = NULL;			// The matrix of the current penalties
+	int nbRuns = 0;
 	int stride;
 	inline double cost(int i, int j) const { return costMatrix[i * stride + j]; }
 	const ProblemData * data;					// Problem data (shorthand for params.d())
 	double groupLoadMax, groupLoadMin;
 	bool isRinged;
-	std::vector < double > feederPenalized;		// [i] Feeder length of terminal i, plus the link penalty if it is not available
+	const double * feederPenalized = NULL;		// [i] Feeder length of terminal i, plus the link penalty if it is not available
 	inline double penaltyLoad(double load) const
 	{
 		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * penalties.load;
@@ -246,7 +266,7 @@ private:
 
 	/* CROSSINGS */
 	inline int linkOf(int a, int b) const { return params.pairLink(a, b); }
-	int crossingDelta(const LinkChange & change) const;	// Change of nbCrossings if the move is applied
+	int crossingDelta(const LinkChange & change) const;	// Change of nbCrossings if the move is applied (see LocalSearch.cpp)
 	void applyLinkChange(const LinkChange & change);	// Updates the crossing state for an applied move
 	void activateLink(int e, int sign);					// Adds (sign = 1) or removes (sign = -1) link e from the solution
 	// Largest decrease of the crossing penalty that the change can bring (that of all crossings of the removed links)
@@ -311,6 +331,12 @@ private:
 
 	// Run the local search with the specified penalty values
 	void run(Individual & indiv, const Penalties & penalties);
+
+	// Removes the crossings of an individual with local searches whose crossing penalty starts at a tenth
+	// of the longest connection and triples while crossings remain, so that the crossings go with the
+	// moves that lengthen the solution least; the other penalties are ten times those of params.
+	// Returns whether the result is feasible.
+	bool repairCrossings(Individual & indiv);
 
 	// Restores the identity order of nodes and routes that run() shuffles in place, so that the next
 	// run() depends only on the random generator and not on the previous runs

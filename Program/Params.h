@@ -79,7 +79,7 @@ struct Penalties
 	double load = 1.;		// Per unit of group load outside [groupLoadMin, groupLoadMax]
 	double groups = 1.;		// Per group missing below groupsMin
 	double link = 1.;		// Per connection that is not available
-	double crossing = 1.;	// Per pair of crossing links
+	double crossing = 0.;	// Per pair of crossing links (zero in the genetic search, which leaves crossings to the repair of its outputs)
 
 	Penalties scaled(double factor) const { return {load * factor, groups * factor, link * factor, crossing * factor}; }
 };
@@ -134,6 +134,8 @@ public:
 
 	/* ADAPTIVE PENALTY COEFFICIENTS */
 	Penalties penalties;
+	Penalties penaltiesMin;				// Bounds of the adaptation: 1e-4 and 1e4 times the initial values, which scale with the lengths
+	Penalties penaltiesMax;
 
 	/* START TIME OF THE ALGORITHM */
 	ThreadCpuTimer::TimePoint startTime; // Start CPU time of the optimization (current thread)
@@ -166,6 +168,16 @@ public:
 	// bounds cannot accommodate the inflow), if the lengths are on a scale that risks numerical
 	// instability, or if ap.numThreads or ap.window is below 1.
 	Params(const Problem & problem, const AlgorithmParameters & ap, bool verbose = false, std::ostream & logStream = std::cout);
+
+	// Penalty weights of a step of the repair of the crossings of an individual (see
+	// LocalSearch::repairCrossings): ten times the current ones, with a crossing penalty of crossingFactor
+	// times the longest connection
+	Penalties crossingRepairPenalties(double crossingFactor) const
+	{
+		Penalties repair = penalties.scaled(10.);
+		repair.crossing = crossingFactor * data->maxLength;
+		return repair;
+	}
 
 	// Time elapsed since construction: the calling thread's CPU time when ap.numThreads == 1, so that
 	// solves running concurrently in one process each get their own budget, and wall-clock time

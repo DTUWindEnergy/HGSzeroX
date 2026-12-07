@@ -62,7 +62,8 @@ void Individual::evaluateCompleteCost(const Params & params)
 	eval.nbCrossings = crossingEnds / 2;
 
 	eval.penalizedCost = eval.penalized(params.penalties);
-	eval.isFeasible = (eval.loadViolation < MY_EPSILON && eval.groupsShortfall == 0 && eval.nbUnavailable == 0 && eval.nbCrossings == 0);
+	eval.isSearchFeasible = (eval.loadViolation < MY_EPSILON && eval.groupsShortfall == 0 && eval.nbUnavailable == 0);
+	eval.isFeasible = eval.isSearchFeasible && eval.nbCrossings == 0;
 }
 
 std::vector < std::vector < int > > Individual::groups(const Params & params) const

@@ -179,12 +179,18 @@ Params::Params(const Problem & problem, const AlgorithmParameters & ap, bool ver
 	correlatedVertices = data->neighbors;
 	ran.seed(ap.seed);
 
-	// A reasonable scale for the initial values of the penalties
+	// A reasonable scale for the initial values of the penalties: the longest connection, per unit of
+	// load for the load penalty. The adaptation keeps them within four orders of magnitude of these
+	// values, whatever the scale of the lengths (HGS-CVRP's absolute bounds of 0.1 and 100000 suit
+	// lengths in the thousands, and bind early on normalized ones). The genetic search does not penalize
+	// crossings: see Population::repairCrossings
 	const double length = data->maxLength;
-	penalties.load = std::max<double>(0.1, std::min<double>(1000., length / data->maxInflow));
+	penalties.load = length / data->maxInflow;
 	penalties.groups = length;
 	penalties.link = length;
-	penalties.crossing = length;
+	penalties.crossing = 0.;
+	penaltiesMin = penalties.scaled(1.e-4);
+	penaltiesMax = penalties.scaled(1.e4);
 
 	if (verbose)
 		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nbTerminals << " TERMINALS, " << data->linkU.size() << " LINKS, "

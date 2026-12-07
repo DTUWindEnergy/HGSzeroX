@@ -5,12 +5,23 @@
 void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 {
 	this->penalties = penalties;
-	if (penalties.link != costMatrixLinkPenalty)
+	hasCrossings = params.d().hasCrossings && penalties.crossing > 0.;
+	nbRuns++;
+	CostMatrix * matrix = NULL;
+	for (CostMatrix & candidate : costMatrices)
+		if (candidate.linkPenalty == penalties.link) matrix = &candidate;
+	if (matrix == NULL)
 	{
-		for (int k = 0; k < (int)costMatrix.size(); k++) costMatrix[k] = data->pairLength[k] + data->pairUnavailable[k] * penalties.link;
-		for (int i = 1; i <= params.nbTerminals; i++) feederPenalized[i] = data->feederLength[i] + (data->isFeederAvailable[i] ? 0. : penalties.link);
-		costMatrixLinkPenalty = penalties.link;
+		matrix = &*std::min_element(costMatrices.begin(), costMatrices.end(), [](const CostMatrix & a, const CostMatrix & b) { return a.lastUse < b.lastUse; });
+		matrix->cost.resize(stride * stride);
+		matrix->feeder.resize(stride);
+		for (int k = 0; k < stride * stride; k++) matrix->cost[k] = data->pairLength[k] + data->pairUnavailable[k] * penalties.link;
+		for (int i = 0; i < stride; i++) matrix->feeder[i] = data->feederLength[i] + (data->isFeederAvailable[i] ? 0. : penalties.link);
+		matrix->linkPenalty = penalties.link;
 	}
+	matrix->lastUse = nbRuns;
+	costMatrix = matrix->cost.data();
+	feederPenalized = matrix->feeder.data();
 	loadIndividual(indiv);
 
 	// Shuffling the order of the nodes explored by the LS to allow for more diversity in the search
@@ -102,6 +113,13 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	exportIndividual(indiv);
 }
 
+bool LocalSearch::repairCrossings(Individual & indiv)
+{
+	for (double factor = 0.1; indiv.eval.nbCrossings > 0 && factor < 30.; factor *= 3.)
+		run(indiv, params.crossingRepairPenalties(factor));
+	return indiv.eval.isFeasible;
+}
+
 void LocalSearch::setLocalVariablesRouteU()
 {
 	routeU = nodeU->route;
@@ -159,6 +177,14 @@ void resolveLinks(const LinkChange & change, LinkOf linkOf, int (&removed)[8], i
 
 } // namespace
 
+// With Rm the links removed and Ad those added (links both removed and added cancel out), and
+// crossCount[e] the number of links of the current solution that cross e:
+// - removing Rm loses the crossings of its links, sum over r in Rm of crossCount[r], except that a pair
+//   of crossing links both in Rm is counted by each of them but is only one crossing: add one per such pair;
+// - adding Ad gains, for each a in Ad, the links of the solution that cross a, crossCount[a], except
+//   those that the move removes (subtract one per crossing pair of a in Ad and r in Rm), plus the
+//   crossings between the added links themselves (one per crossing pair within Ad).
+// A move changes at most 8 links, so the pairwise tests stay cheap.
 int LocalSearch::crossingDelta(const LinkChange & change) const
 {
 	const ProblemData & data = params.d();
@@ -196,7 +222,7 @@ void LocalSearch::activateLink(int e, int sign)
 
 void LocalSearch::applyLinkChange(const LinkChange & change)
 {
-	if (!params.d().hasCrossings) return;
+	if (!hasCrossings) return;
 	int removed[8], added[8], nbRemoved, nbAdded;
 	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nbRemoved, added, nbAdded);
 	for (int r = 0; r < nbRemoved; r++) activateLink(removed[r], -1);
@@ -231,6 +257,8 @@ bool LocalSearch::move1()
 
 	double delta = cost(nodeUPrevIndex, nodeXIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeUIndex, nodeXIndex)
 		+ cost(nodeVIndex, nodeUIndex) + cost(nodeUIndex, nodeYIndex) - cost(nodeVIndex, nodeYIndex);
+	// The ends of the routes change only if U is an end of its route or V is the start or the end of its
+	// route (see the class comment); the conditions of moves 2 to 6 follow the same reasoning
 	if (nodeU->prev->isRoot || nodeX->isRoot || nodeV->isRoot || nodeY->isRoot)
 	{
 		RouteEnds endsU = afterRemoval(endsOf(routeU), nodeU, nodeU, 1);
@@ -849,7 +877,7 @@ double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange &
 	}
 
 	// Links removed and added, as the differences between the pairs of consecutive terminals
-	if (params.d().hasCrossings)
+	if (hasCrossings)
 	{
 		auto pairs = [](const std::vector < int > & a, const std::vector < int > & b) {
 			std::vector < std::pair < int, int > > result;
@@ -997,6 +1025,7 @@ double LocalSearch::penalizedCostFromScratch() const
 		total += sequenceCost(sequence);
 	}
 	total += penaltyGroups(nbNonEmpty);
+	if (!hasCrossings) return total;
 	int crossingEnds = 0;
 	for (int i = 1; i <= params.nbTerminals; i++)
 	{
@@ -1060,7 +1089,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		terminals[i].whenLastTestedRI = -1;
 
 	// Crossing state of the links of the solution
-	if (params.d().hasCrossings)
+	if (hasCrossings)
 	{
 		std::fill(isLinkActive.begin(), isLinkActive.end(), 0);
 		std::fill(crossCount.begin(), crossCount.end(), 0);
@@ -1116,9 +1145,8 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 	groupLoadMax = data->groupLoadMax;
 	groupLoadMin = data->groupLoadMin;
 	isRinged = (data->topology == Topology::Ringed);
-	feederPenalized = std::vector < double >(params.nbTerminals + 1, 0.);
 	stride = params.nbTerminals + 1;
-	costMatrix = std::vector < double >(stride * stride, 0.);
+	costMatrices = std::vector < CostMatrix >(3);
 
 	for (int i = 0; i <= params.nbTerminals; i++)
 	{

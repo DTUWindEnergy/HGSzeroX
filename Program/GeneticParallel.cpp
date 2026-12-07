@@ -121,16 +121,21 @@ struct Job
 	std::vector < const Individual * > feasibleMembers;		// Population at dispatch
 	std::vector < const Individual * > infeasibleMembers;
 
+	double outputThreshold = 1.e30;					// Population::outputThreshold at dispatch
+
 	// Written by the worker
 	Individual child;
 	Individual repaired;							// Valid when hasRepaired
 	bool hasRepaired = false;
+	Individual crossingFree;						// Repair of the crossings of the child or of its repair, valid when hasCrossingFree (feasible)
+	bool hasCrossingFree = false;
 	DistanceList childDistances;					// To the members of the child's subpopulation, sorted by address
 	DistanceList repairedDistances;					// To the feasible members, sorted by address
+	DistanceList crossingFreeDistances;				// To the feasible members, sorted by address
 	std::exception_ptr error;
 	std::atomic < long long > finishedIndex{-1};	// Index of the last job finished in this slot
 
-	explicit Job(const Individual & prototype) : child(prototype), repaired(prototype) {}
+	explicit Job(const Individual & prototype) : child(prototype), repaired(prototype), crossingFree(prototype) {}
 };
 
 class WorkerPool
@@ -260,18 +265,28 @@ private:
 			Genetic::crossoverOX(job.child, *job.parent1, *job.parent2, params, worker.split);
 
 		worker.localSearch.run(job.child, job.penalties);
-		computeDistances(job.child, job.child.eval.isFeasible ? job.feasibleMembers : job.infeasibleMembers, job.childDistances);
+		computeDistances(job.child, job.child.eval.isSearchFeasible ? job.feasibleMembers : job.infeasibleMembers, job.childDistances);
 
 		job.hasRepaired = false;
-		if (!job.child.eval.isFeasible && params.ran() % 2 == 0) // Repair half of the solutions in case of infeasibility
+		if (!job.child.eval.isSearchFeasible && params.ran() % 2 == 0) // Repair half of the solutions in case of infeasibility
 		{
 			job.repaired = job.child;
 			worker.localSearch.run(job.repaired, job.penalties.scaled(10.));
-			if (job.repaired.eval.isFeasible)
+			if (job.repaired.eval.isSearchFeasible)
 			{
 				job.hasRepaired = true;
 				computeDistances(job.repaired, job.feasibleMembers, job.repairedDistances);
 			}
+		}
+
+		// Repair of the crossings, as in Population::repairCrossings (with the threshold at dispatch)
+		job.hasCrossingFree = false;
+		const Individual & candidate = job.hasRepaired ? job.repaired : job.child;
+		if (candidate.eval.isSearchFeasible && candidate.eval.nbCrossings > 0 && candidate.eval.length < job.outputThreshold)
+		{
+			job.crossingFree = candidate;
+			job.hasCrossingFree = worker.localSearch.repairCrossings(job.crossingFree);
+			if (job.hasCrossingFree) computeDistances(job.crossingFree, job.feasibleMembers, job.crossingFreeDistances);
 		}
 	}
 };
@@ -372,6 +387,7 @@ void Genetic::runParallel()
 			job.kind = isRandom ? JobKind::Random : JobKind::Offspring;
 			job.epoch = epoch;
 			job.penalties = params.penalties;
+			job.outputThreshold = population.outputThreshold();
 			job.feasibleMembers = population.getFeasibleSubpop();
 			job.infeasibleMembers = population.getInfeasibleSubpop();
 			if (isRandom)
@@ -407,6 +423,11 @@ void Genetic::runParallel()
 				indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
 			bool isNewBest = population.addIndividual(job.child, true, job.childDistances);
 			if (job.hasRepaired) isNewBest = (population.addIndividual(job.repaired, false, job.repairedDistances) || isNewBest);
+			if (job.hasCrossingFree)
+			{
+				job.crossingFree.eval.penalizedCost = job.crossingFree.eval.penalized(params.penalties);
+				isNewBest = (population.addIndividual(job.crossingFree, false, job.crossingFreeDistances) || isNewBest);
+			}
 			isFitnessStale = true;
 
 			if (job.kind == JobKind::Random)

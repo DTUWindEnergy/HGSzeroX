@@ -22,10 +22,15 @@ void Genetic::run()
 		/* LOCAL SEARCH */
 		localSearch.run(offspring, params.penalties);
 		bool isNewBest = population.addIndividual(offspring,true);
-		if (!offspring.eval.isFeasible && params.ran()%2 == 0) // Repair half of the solutions in case of infeasibility
+		isNewBest = (population.repairCrossings(offspring) || isNewBest);
+		if (!offspring.eval.isSearchFeasible && params.ran()%2 == 0) // Repair half of the solutions in case of infeasibility
 		{
 			localSearch.run(offspring, params.penalties.scaled(10.));
-			if (offspring.eval.isFeasible) isNewBest = (population.addIndividual(offspring,false) || isNewBest);
+			if (offspring.eval.isSearchFeasible)
+			{
+				isNewBest = (population.addIndividual(offspring,false) || isNewBest);
+				isNewBest = (population.repairCrossings(offspring) || isNewBest);
+			}
 		}
 
 		/* TRACKING THE NUMBER OF ITERATIONS SINCE LAST SOLUTION IMPROVEMENT */

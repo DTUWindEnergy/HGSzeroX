@@ -36,6 +36,7 @@ struct EvalIndiv
 	int nbCrossings = 0;			// Number of pairs of crossing links
 	double blockage = 0.;			// Sum of the blockage of the links
 	bool isFeasible = false;		// Whether there is no violation
+	bool isSearchFeasible = false;	// Whether there is no violation but crossings: the feasibility that the genetic search works with
 
 	// Penalized cost under the given penalty weights
 	double penalized(const Penalties & penalties) const
