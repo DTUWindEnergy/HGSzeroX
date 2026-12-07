@@ -6,8 +6,9 @@
 #include "Genetic.h"
 #include <cassert>
 #include <cmath>
-#include <ctime>
 #include <iostream>
+#include <sstream>
+#include <stdexcept>
 #include <vector>
 
 struct TestSolution {
@@ -28,11 +29,12 @@ static TestSolution solve(
     int nbVeh,
     bool isDurationConstraint,
     bool verbose,
-    const AlgorithmParameters& ap)
+    const AlgorithmParameters& ap,
+    std::ostream& logStream = std::cout)
 {
     Params params(x_coords, y_coords, dist_mtx, service_time, demands,
                   vehicleCapacity, durationLimit, nbVeh,
-                  isDurationConstraint, verbose, ap);
+                  isDurationConstraint, verbose, ap, logStream);
     Genetic solver(params);
     solver.run();
 
@@ -40,7 +42,7 @@ static TestSolution solve(
     const Individual* best = solver.population.getBestFound();
     assert(best != nullptr);
     result.cost = best->eval.penalizedCost;
-    result.time = static_cast<double>(clock() - params.startTime) / static_cast<double>(CLOCKS_PER_SEC);
+    result.time = params.elapsedSeconds();
     for (const auto& route : best->chromR) {
         if (!route.empty()) {
             result.routes.push_back(route);
@@ -184,6 +186,18 @@ int main()
         assert(duration <= duration_limit);
     }
     assert(sol7.cost == 42);
+
+    std::cout << "-------- test.cpp #8 (log capture) -----" << std::endl;
+    std::ostringstream log_capture;
+    ap = default_algorithm_parameters();
+    ap.timeLimit = 0.5;
+    auto dist8 = euclidean_dist_mtx(x, y, true);
+    auto sol8 = solve(x, y, dist8, s, d, v_cap, 100000000, 2,
+                      false, true, ap, log_capture);
+    std::string log = log_capture.str();
+    assert(!log.empty());
+    assert(log.find("GENETIC ALGORITHM") != std::string::npos);
+    assert(sol8.cost == 29);
 
     std::cout << "======== ALL TESTS PASSED ========" << std::endl;
     return 0;

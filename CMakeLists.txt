@@ -21,7 +21,8 @@ set(
         Program/LocalSearch.h
         Program/Params.h
         Program/Population.h
-        Program/Split.h)
+        Program/Split.h
+        Program/ThreadCpuTimer.h)
 
 if (MSVC)
 	set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
