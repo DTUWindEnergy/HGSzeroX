@@ -92,6 +92,8 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 		while ((int)subpop.size() > params.ap.mu)
 			removeWorstBiasedFitness(subpop);
 
+	offerToPool(indiv);
+
 	// Track best solution
 	if (indiv.eval.isFeasible && indiv.eval.penalizedCost < bestSolutionRestart.eval.penalizedCost - MY_EPSILON)
 	{
@@ -282,6 +284,37 @@ std::vector < const Individual * > Population::getInfeasibleSubpop() const
 	return std::vector < const Individual * >(infeasibleSubpop.begin(), infeasibleSubpop.end());
 }
 
+std::vector < const Individual * > Population::getFeasiblePool() const
+{
+	return std::vector < const Individual * >(feasiblePool.begin(), feasiblePool.end());
+}
+
+void Population::offerToPool(const Individual & indiv)
+{
+	if (!indiv.eval.isFeasible) return;
+	const double cost = indiv.eval.penalizedCost;
+	const int poolSize = params.ap.mu + params.ap.lambda;
+	if ((int)feasiblePool.size() >= poolSize && cost > feasiblePool.back()->eval.penalizedCost - MY_EPSILON) return;
+
+	// A copy of a member has the same cost up to rounding, so only the members of nearly equal cost are compared
+	auto byCost = [](const Individual * member, double value) { return member->eval.penalizedCost < value; };
+	for (auto it = std::lower_bound(feasiblePool.begin(), feasiblePool.end(), cost - MY_EPSILON, byCost);
+		it != feasiblePool.end() && (*it)->eval.penalizedCost < cost + MY_EPSILON; ++it)
+		if (brokenPairsDistance(indiv, **it) < MY_EPSILON) return;
+
+	// Inserted after the members of equal cost, so that the earlier one comes first
+	Individual * copy = new Individual(indiv);
+	copy->indivsPerProximity.clear();
+	auto place = std::upper_bound(feasiblePool.begin(), feasiblePool.end(), cost,
+		[](double value, const Individual * member) { return value < member->eval.penalizedCost; });
+	feasiblePool.insert(place, copy);
+	if ((int)feasiblePool.size() > poolSize)
+	{
+		delete feasiblePool.back();
+		feasiblePool.pop_back();
+	}
+}
+
 void Population::printState(int nbIter, int nbIterNoImprovement)
 {
 	if (params.verbose)
@@ -357,4 +390,5 @@ Population::~Population()
 {
 	for (int i = 0; i < (int)feasibleSubpop.size(); i++) delete feasibleSubpop[i];
 	for (int i = 0; i < (int)infeasibleSubpop.size(); i++) delete infeasibleSubpop[i];
+	for (Individual * indiv : feasiblePool) delete indiv;
 }
