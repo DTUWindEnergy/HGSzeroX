@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <tuple>
 
-std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, const AlgorithmParameters & ap)
+std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 {
 	auto data = std::make_shared < ProblemData >();
 	ProblemData & D = *data;
@@ -21,12 +21,8 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 	if (!problem.linkBlockage.empty() && problem.linkBlockage.size() != problem.links.size())
 		throw std::invalid_argument("linkBlockage must be empty or have one entry per link.");
 
-	if (ap.nbGranular < 1) throw std::invalid_argument("nbGranular must be positive.");
-	D.nbGranular = ap.nbGranular;
 	D.topology = problem.topology;
-	D.armCapacity = problem.armCapacity;
-	if (D.armCapacity < 0 || (D.armCapacity && D.topology != Topology::Ringed))
-		throw std::invalid_argument("armCapacity must be positive for rings or zero when unused.");
+	if (problem.capacity < 1) throw std::invalid_argument("capacity must be at least 1.");
 	D.nbTerminals = T;
 	const int N = T + 1;
 
@@ -41,12 +37,14 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 	D.coordY[0] = problem.VertexC[T][1];
 	D.totalInflow = 0.;
 	D.maxInflow = 0.;
+	bool hasNonUnitInflow = false;
 	for (int t = 0; t < T; t++)
 	{
 		const int i = t + 1;
 		const int inflow = problem.inflow.empty() ? 1 : problem.inflow[t];
-		if (D.armCapacity && inflow > D.armCapacity) throw std::invalid_argument("A terminal exceeds the ring arm capacity.");
 		if (inflow < 1) throw std::invalid_argument("The inflow of terminal " + std::to_string(t) + " must be at least 1.");
+		if (inflow > problem.capacity) throw std::invalid_argument("capacity is below the inflow of some terminal.");
+		if (inflow != 1) hasNonUnitInflow = true;
 		D.inflow[i] = inflow;
 		D.totalInflow += inflow;
 		D.maxInflow = std::max<double>(D.maxInflow, inflow);
@@ -166,41 +164,47 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 		}
 	}
 
-	// Neighborhood restriction of the local search: the links of each terminal, shortest first. If i is
-	// among the closest of j, then j is made a neighbor of i too, so that the relation is symmetric
+	// Neighborhood restriction of the local search: the terminals linked to each terminal
 	std::vector < std::set < int > > neighborSets(N);
-	std::vector < std::vector < std::pair < double, int > > > linked(N);
 	for (int e = 0; e < E; e++)
 	{
-		linked[D.linkU[e]].emplace_back(problem.linkLength[e], D.linkV[e]);
-		linked[D.linkV[e]].emplace_back(problem.linkLength[e], D.linkU[e]);
-	}
-	for (int i = 1; i < N; i++)
-	{
-		std::sort(linked[i].begin(), linked[i].end());
-		for (int k = 0; k < std::min<int>(ap.nbGranular, (int)linked[i].size()); k++)
-		{
-			neighborSets[i].insert(linked[i][k].second);
-			neighborSets[linked[i][k].second].insert(i);
-		}
+		neighborSets[D.linkU[e]].insert(D.linkV[e]);
+		neighborSets[D.linkV[e]].insert(D.linkU[e]);
 	}
 	D.neighbors.assign(N, {});
 	for (int i = 1; i < N; i++) D.neighbors[i].assign(neighborSets[i].begin(), neighborSets[i].end());
 
-	// Group bounds
-	if (problem.groupLoadMax < 1) throw std::invalid_argument("groupLoadMax must be at least 1.");
-	if (problem.groupLoadMax < D.maxInflow) throw std::invalid_argument("groupLoadMax is below the inflow of some terminal.");
-	if (problem.groupLoadMin < 0 || problem.groupLoadMin > problem.groupLoadMax) throw std::invalid_argument("groupLoadMin must be in [0, groupLoadMax].");
-	if (problem.groupsMin < 0) throw std::invalid_argument("groupsMin must be non-negative.");
-	if (problem.groupsMax >= 0 && problem.groupsMax < problem.groupsMin) throw std::invalid_argument("groupsMax is below groupsMin.");
-	D.groupLoadMax = problem.groupLoadMax;
-	D.groupLoadMin = problem.groupLoadMin;
-	D.groupsMin = problem.groupsMin;
-	if (problem.groupsMax < -1) throw std::invalid_argument("groupsMax must be non-negative or -1.");
-	D.maxGroups = problem.groupsMax == -1 ? T : std::min(problem.groupsMax, T);
-	if (D.groupsMin > T) throw std::invalid_argument("groupsMin exceeds the number of terminals.");
-	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within groupsMax and groupLoadMax.");
-	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill groupsMin groups to groupLoadMin.");
+	// Group bounds, from the feeder count bounds: a radial subtree has one feeder, a ring two
+	const int feedersPerGroup = D.feedersPerGroup();
+	const int groupCap = feedersPerGroup * problem.capacity;
+	D.armCapacity = (D.topology == Topology::Ringed && hasNonUnitInflow) ? problem.capacity : 0;
+	if (problem.feedersMin < 0) throw std::invalid_argument("feedersMin must be non-negative.");
+	if (problem.feedersMax < -1) throw std::invalid_argument("feedersMax must be non-negative or -1.");
+	if (problem.feedersMax >= 0 && problem.feedersMax < problem.feedersMin) throw std::invalid_argument("feedersMax is below feedersMin.");
+	// The feeders of rings are even in number, so an odd minimum rounds up and an odd maximum down
+	D.groupsMin = (problem.feedersMin + feedersPerGroup - 1) / feedersPerGroup;
+	D.maxGroups = problem.feedersMax == -1 ? T : std::min(problem.feedersMax / feedersPerGroup, T);
+	if (problem.feedersMax >= 0 && D.groupsMin > problem.feedersMax / feedersPerGroup)
+		throw std::invalid_argument("No even number of feeders lies within feedersMin and feedersMax for the rings.");
+	if (D.groupsMin > T) throw std::invalid_argument("feedersMin exceeds the feeders of a group per terminal.");
+	if (problem.balanced)
+	{
+		if (hasNonUnitInflow) throw std::invalid_argument("balanced requires unit inflows.");
+		const int minGroups = (T + groupCap - 1) / groupCap;
+		const int g = std::max(minGroups, D.groupsMin);
+		if (g > D.maxGroups) throw std::invalid_argument("The groups cannot accommodate the total inflow within feedersMax and capacity.");
+		D.groupsMin = g;
+		D.maxGroups = g;
+		D.groupLoadMin = T / g;
+		D.groupLoadMax = (T + g - 1) / g;
+	}
+	else
+	{
+		D.groupLoadMin = 0;
+		D.groupLoadMax = groupCap;
+	}
+	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within feedersMax and capacity.");
+	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill the groups of feedersMin to their minimum load.");
 
 	// Safeguard against numerical instability: the penalties are bounded in absolute terms
 	if (D.maxLength < 0.1 || D.maxLength > 100000)
@@ -209,7 +213,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 }
 
 Params::Params(const Problem & problem, const AlgorithmParameters & ap, bool verbose, std::ostream & logStream)
-	: Params(prepareProblem(problem, ap), ap, verbose, logStream) {}
+	: Params(prepareProblem(problem), ap, verbose, logStream) {}
 
 Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParameters & ap, bool verbose, std::ostream & logStream)
 	: verbose(verbose), ap(ap), logStream(&logStream), data(std::move(prepared))
@@ -223,8 +227,7 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
 	if (ap.poolDepth < 1) throw std::invalid_argument("The pool depth must be at least 1.");
 
-	if (!data || ap.nbGranular != data->nbGranular)
-		throw std::invalid_argument("The neighborhood size must match the prepared problem.");
+	if (!data) throw std::invalid_argument("Prepared problem must not be null.");
 	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nbClose < 1 || ap.nbElite < 0 ||
 		ap.nbIter < 0 || ap.nbIterPenaltyManagement < 1 || ap.nbIterTraces < 1 ||
 		!std::isfinite(ap.timeLimit) || ap.timeLimit < 0.)

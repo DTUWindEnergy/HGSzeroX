@@ -62,7 +62,7 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.best = makeEntryFromIndiv(*best);
 	result.feasible = eval.isFeasible;
 	result.loadViolation = eval.loadViolation;
-	result.groupsShortfall = eval.groupsShortfall;
+	result.feedersShortfall = problem->feedersPerGroup() * eval.groupsShortfall;
 	result.unavailable = eval.nbUnavailable;
 	result.crossings = eval.nbCrossings;
 	result.elapsed = params.elapsedSeconds();

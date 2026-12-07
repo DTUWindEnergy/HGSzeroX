@@ -53,21 +53,21 @@ conflict_pairs = np.array([[7, 8]])  # links 0-4 and 1-3 cross
 
 solution = hgszerox.solve(
     VertexC, d2root, links, link_length,
-    conflict_pairs=conflict_pairs, group_load_ub=3, time_limit=1.0, seed=1,
+    conflict_pairs=conflict_pairs, capacity=3, time_limit=1.0, seed=1,
 )
 print(solution.length, solution.groups)
 for entry in solution.pool:
     print(entry.length, entry.blockage, entry.linkbits, entry.groups)
 ```
 
-See `help(hgszerox.solve)` for all arguments: `topology` (`'radial'` or `'ringed'`), integer terminal `inflow`, `link_blockage`, bounds `group_load_lb`, `groups_lb`, `groups_ub`, `arm_capacity`, initial seeds (`initial_solutions` or packed big-endian `initial_linkbits`), logging (`verbose`, `log_callback`), and search parameters (`hgszerox.DEFAULT_ALGO_PARAMS`).
+See `help(hgszerox.solve)` for all arguments: `topology` (`'radial'` or `'ringed'`), integer terminal `inflow`, `link_blockage`, `balanced`, feeder count bounds `feeders_lb`, `feeders_ub` (with rings, odd bounds round to the even counts within them), initial seeds (`initial_solutions` or packed big-endian `initial_linkbits`), logging (`verbose`, `log_callback`), and search parameters (`hgszerox.DEFAULT_ALGO_PARAMS`).
 
 For several seeds or time budgets on the same instance, prepare the problem once. Each call to `solve_prepared()` creates an independent search and can share the prepared problem across concurrent threads (the GIL is released during solving):
 
 ```python
 problem = hgszerox.prepare_problem(
     VertexC, d2root, links, link_length,
-    conflict_pairs=conflict_pairs, group_load_ub=3,
+    conflict_pairs=conflict_pairs, capacity=3,
 )
 solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for seed in (1, 2)]
 ```
@@ -76,7 +76,7 @@ solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for see
 
 - **`conflict_pairs`**: `(N, 2)` array of mutually exclusive indices into `links`.
 - **`linkbits`**: packed big-endian `bytes` (`E` terminal-link bits followed by `T` feeder bits, with valid bit count `n_link_bits`) exposed on feasible `Solution` and `PoolEntry` objects. `groups` and `ring_splits` are decoded lazily on first access.
-- **Rings (`topology='ringed'`)**: for rings with unequal terminal inflows, `arm_capacity` bounds the load on each side of the open point, and `ring_splits` gives the prefix lengths for the corresponding `groups`.
+- **Rings (`topology='ringed'`)**: each arm of a ring has capacity `capacity` (total load up to `2 * capacity`). For rings with unequal terminal inflows, `capacity` bounds the load on each side of the open point, and `ring_splits` gives the prefix lengths for the corresponding `groups`.
 
 ### Multi-threaded solves
 
@@ -88,7 +88,6 @@ Threads beyond the number of physical cores bring no gain, and the calling threa
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
-| `nb_granular` | `20` | Granular search neighborhood size in local search |
 | `mu` | `25` | Minimum population size |
 | `lambda_` | `40` | Generation size (offspring created before survivor selection) |
 | `nb_elite` | `4` | Number of elite individuals preserved for diversity |
@@ -132,9 +131,9 @@ Pass `-DHGS_CHECK_MOVES=ON` at configure time to verify local-search move pricin
 #include <hgszerox/Solve.h>
 
 Problem problem;
-// populate problem.VertexC, d2root, links, linkLength, conflictPairs, groupLoadMax, ...
+// populate problem.VertexC, d2root, links, linkLength, conflictPairs, capacity, ...
 AlgorithmParameters params = default_algorithm_parameters();
-auto prepared = prepareProblem(problem, params);
+auto prepared = prepareProblem(problem);
 SolveResult result = solveProblem(prepared, params);
 ```
 

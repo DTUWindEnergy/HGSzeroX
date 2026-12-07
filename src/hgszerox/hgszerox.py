@@ -147,7 +147,7 @@ class Solution:
         length: total length of the links and feeders of ``groups``.
         blockage: sum of the blockage of the links of ``groups``.
         feasible: whether ``groups`` is feasible; if not, ``n_crossings``,
-            ``n_unavailable``, ``load_violation`` and ``groups_shortfall``
+            ``n_unavailable``, ``load_violation`` and ``feeders_shortfall``
             count its violations.
         pool: feasible solutions that few others dominate in length and blockage,
             shortest first (the first one being ``groups``), up to ``pool_size``.
@@ -170,7 +170,7 @@ class Solution:
         self.n_crossings = result.n_crossings
         self.n_unavailable = result.n_unavailable
         self.load_violation = result.load_violation
-        self.groups_shortfall = result.groups_shortfall
+        self.feeders_shortfall = result.feeders_shortfall
         self.discovery_time = result.discovery_time
         self.termination = result.termination
         self.time = result.time
@@ -205,15 +205,14 @@ def solve(
     links,
     link_length,
     *,
-    group_load_ub: int,
+    capacity: int,
     topology: str = 'radial',
     inflow=None,
     link_blockage=None,
     conflict_pairs=None,
-    arm_capacity: int | None = None,
-    group_load_lb: int = 0,
-    groups_lb: int = 0,
-    groups_ub: int | None = None,
+    balanced: bool = False,
+    feeders_lb: int = 0,
+    feeders_ub: int | None = None,
     initial_solutions=None,
     initial_linkbits=None,
     allow_infeasible_initial: bool = False,
@@ -234,16 +233,19 @@ def solve(
             cannot have a feeder.
         links: (E, 2) available links, as pairs of terminals.
         link_length: (E,) length of each link.
-        group_load_ub: maximum load of a group (subtree or ring).
+        capacity: maximum load of a radial subtree, or of each arm of a ring
+            (a ring holds up to ``2 * capacity`` total load).
         topology: ``'radial'`` (subtrees) or ``'ringed'`` (rings).
         inflow: (T,) integer inflow of each terminal (one each if ``None``).
         link_blockage: (E,) blockage of each link (zero if ``None``), the
             second criterion of the pool.
         conflict_pairs: (N, 2) array of mutually exclusive link indices.
-        arm_capacity: maximum inflow on either side of the open point of a ring.
-        group_load_lb: minimum load of a group.
-        groups_lb: minimum number of groups.
-        groups_ub: maximum number of groups (unlimited if ``None``).
+        balanced: keep group loads within ``[floor(T / g), ceil(T / g)]``
+            (unit inflows only).
+        feeders_lb: minimum number of feeders. A subtree has one feeder and a
+            ring two, so with rings an odd ``feeders_lb`` is rounded up.
+        feeders_ub: maximum number of feeders (unlimited if ``None``); with
+            rings, an odd one is rounded down.
         initial_solutions: solutions to seed the search with, each a list of
             groups as lists of terminals.
         initial_linkbits: solutions to seed the search with, each packed
@@ -268,16 +270,14 @@ def solve(
         d2root,
         links,
         link_length,
-        group_load_ub=group_load_ub,
+        capacity=capacity,
         topology=topology,
         inflow=inflow,
         link_blockage=link_blockage,
         conflict_pairs=conflict_pairs,
-        arm_capacity=arm_capacity,
-        group_load_lb=group_load_lb,
-        groups_lb=groups_lb,
-        groups_ub=groups_ub,
-        nb_granular=algorithm_parameters.get('nb_granular'),
+        balanced=balanced,
+        feeders_lb=feeders_lb,
+        feeders_ub=feeders_ub,
     )
     return solve_prepared(
         problem,
@@ -296,16 +296,14 @@ def prepare_problem(
     links,
     link_length,
     *,
-    group_load_ub,
+    capacity,
     topology='radial',
     inflow=None,
     link_blockage=None,
     conflict_pairs=None,
-    arm_capacity=None,
-    group_load_lb=0,
-    groups_lb=0,
-    groups_ub=None,
-    nb_granular=None,
+    balanced=False,
+    feeders_lb=0,
+    feeders_ub=None,
 ):
     """Prepare immutable native problem data for repeated or concurrent solves."""
     if topology not in ('radial', 'ringed'):
@@ -338,12 +336,10 @@ def prepare_problem(
         pairs,
         inflow,
         topology == 'ringed',
-        group_load_lb,
-        group_load_ub,
-        groups_lb,
-        -1 if groups_ub is None else groups_ub,
-        0 if arm_capacity is None else arm_capacity,
-        DEFAULT_ALGO_PARAMS['nb_granular'] if nb_granular is None else nb_granular,
+        capacity,
+        bool(balanced),
+        feeders_lb,
+        -1 if feeders_ub is None else feeders_ub,
     )
 
 
@@ -358,7 +354,6 @@ def solve_prepared(
     **algorithm_parameters,
 ):
     """Start an independent search over data returned by prepare_problem()."""
-    algorithm_parameters.setdefault('nb_granular', problem.nb_granular)
     initial_solutions = (
         []
         if initial_solutions is None

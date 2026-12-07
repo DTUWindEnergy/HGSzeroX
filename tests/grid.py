@@ -38,15 +38,18 @@ def grid(rows, cols, root, drop_rate=0.0, seed=0):
 
 
 def check(solution, d2root, links, link_length, conflict_pairs, *, topology='radial',
-          group_load_ub, inflow=None, group_load_lb=0):
+          capacity, inflow=None, balanced=False):
     """Check a solution's groups from scratch and return their length."""
     link_of = {}
     for e, (u, v) in enumerate(links.tolist()):
         link_of[u, v] = link_of[v, u] = e
+    group_cap = 2 * capacity if topology == 'ringed' else capacity
     seen, used, length = [], set(), 0.0
+    loads = []
     for group in solution:
         load = len(group) if inflow is None else sum(inflow[t] for t in group)
-        assert group_load_lb <= load <= group_load_ub
+        assert load <= group_cap
+        loads.append(load)
         seen.extend(group)
         for a, b in pairwise(group):
             e = link_of[a, b]  # only available links
@@ -55,6 +58,8 @@ def check(solution, d2root, links, link_length, conflict_pairs, *, topology='rad
         length += d2root[group[0]]
         if topology == 'ringed':
             length += d2root[group[-1]]
+    if balanced and loads:
+        assert max(loads) - min(loads) <= 1
     assert sorted(seen) == list(range(len(d2root)))
     for e, f in conflict_pairs:
         assert not (e in used and f in used)

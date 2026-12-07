@@ -40,7 +40,7 @@ static void run(const std::string & name, Test test)
 
 // Grid of rows x cols terminals at unit spacing, the root at (rootX, rootY). Each link is dropped with
 // probability dropRate (the diagonals only, so that the grid stays connected).
-static Problem grid(int rows, int cols, double rootX, double rootY, Topology topology, int groupLoadMax, double dropRate = 0., unsigned seed = 1)
+static Problem grid(int rows, int cols, double rootX, double rootY, Topology topology, int capacity, double dropRate = 0., unsigned seed = 1)
 {
 	std::mt19937 rng(seed);
 	std::uniform_real_distribution < double > uniform(0., 1.);
@@ -75,7 +75,7 @@ static Problem grid(int rows, int cols, double rootX, double rootY, Topology top
 				if (d1 >= 0 && d2 >= 0) problem.conflictPairs.push_back({d1, d2});
 			}
 		}
-	problem.groupLoadMax = groupLoadMax;
+	problem.capacity = capacity;
 	return problem;
 }
 
@@ -142,12 +142,13 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 		}
 		else if (problem.topology == Topology::Radial && group.size() > 1)
 			CHECK(!std::isfinite(problem.d2root[group.back()]) || problem.d2root[group.front()] <= problem.d2root[group.back()]); // fed at the cheaper end
-		CHECK(load <= problem.groupLoadMax);
-		CHECK(load >= problem.groupLoadMin);
+		const int groupCap = problem.topology == Topology::Ringed ? 2 * problem.capacity : problem.capacity;
+		CHECK(load <= groupCap);
 	}
 	for (int t = 0; t < T; t++) CHECK(seen[t] == 1);
-	CHECK((int)groups.size() >= problem.groupsMin);
-	CHECK(problem.groupsMax < 0 || (int)groups.size() <= problem.groupsMax);
+	const int feeders = (problem.topology == Topology::Ringed ? 2 : 1) * (int)groups.size();
+	CHECK(feeders >= problem.feedersMin);
+	CHECK(problem.feedersMax < 0 || feeders <= problem.feedersMax);
 	for (const auto & pair : problem.conflictPairs)
 		CHECK(!(used.count(pair[0]) && used.count(pair[1]))); // no crossings
 	return length;
@@ -195,7 +196,7 @@ int main()
 	});
 
 	run("rings use only available links and do not cross", [&] {
-		Problem problem = grid(5, 6, 2.5, -1.5, Topology::Ringed, 8, 0.1);
+		Problem problem = grid(5, 6, 2.5, -1.5, Topology::Ringed, 4, 0.1);
 		Result result = solve(problem, ap);
 		const double length = checkSolution(problem, result.groups);
 		CHECK(std::fabs(length - result.eval.length) < 1.e-6);
@@ -204,6 +205,7 @@ int main()
 
 	run("a ring of a single terminal pays two feeders", [&] {
 		Problem problem = grid(1, 3, 1., -10., Topology::Ringed, 1);
+		problem.feedersMin = 6;
 		Result result = solve(problem, ap);
 		CHECK(result.groups.size() == 3);
 		CHECK(std::fabs(result.eval.length - 2. * (problem.d2root[0] + problem.d2root[1] + problem.d2root[2])) < 1.e-6);
@@ -211,20 +213,33 @@ int main()
 
 	run("balanced loads with an exact group count", [&] {
 		Problem problem = grid(5, 5, 2., -2., Topology::Radial, 6, 0.3, 7);
-		problem.groupsMin = problem.groupsMax = 5;
-		problem.groupLoadMin = 5;
-		problem.groupLoadMax = 5;
+		problem.feedersMin = problem.feedersMax = 5;
+		problem.balanced = true;
 		Result result = solve(problem, ap);
 		checkSolution(problem, result.groups);
 		CHECK(result.groups.size() == 5);
+		for (const auto & g : result.groups) CHECK(g.size() == 5);
 	});
 
 	run("group count above the minimum", [&] {
 		Problem problem = grid(4, 6, -1., 1.5, Topology::Radial, 8);
-		problem.groupsMin = 6;
+		problem.feedersMin = 6;
 		Result result = solve(problem, ap);
 		checkSolution(problem, result.groups);
 		CHECK(result.groups.size() >= 6);
+	});
+
+	run("ring feeder bounds round odd values to even counts", [&] {
+		Problem problem = grid(2, 4, 1., -1., Topology::Ringed, 4);
+		problem.feedersMin = 3;
+		problem.feedersMax = 5;
+		auto result = solveProblem(prepareProblem(problem), ap);
+		CHECK(result.feasible && result.feedersShortfall == 0);
+		CHECK(result.best.groups().size() == 2);
+		problem.feedersMax = 3;
+		bool thrown = false;
+		try { prepareProblem(problem); } catch (const std::invalid_argument &) { thrown = true; }
+		CHECK(thrown);
 	});
 
 	run("unequal inflow", [&] {
@@ -291,7 +306,7 @@ int main()
 		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
 		p = base; p.links.push_back({0, 1}); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated link
 		p = base; p.conflictPairs.push_back({0, 99}); CHECK(rejects(p));
-		p = base; p.groupsMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
+		p = base; p.feedersMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
 		p = base; p.VertexC.pop_back(); CHECK(rejects(p));
 		p = base; p.inflow = {1, 1, 3, 1}; CHECK(rejects(p)); // inflow above the group load
 	});
@@ -314,7 +329,7 @@ int main()
 		problem.linkLength.clear();
 		problem.linkBlockage.clear();
 		problem.conflictPairs.clear();
-		auto prepared = prepareProblem(problem, ap);
+		auto prepared = prepareProblem(problem);
 		problem.d2root.assign(7, INFINITY);
 		for (int threads : {1, 2})
 		{
@@ -328,15 +343,14 @@ int main()
 	});
 
 	run("weighted ring open point determines feasibility", [&] {
-		Problem problem = grid(1, 3, 0., -1., Topology::Ringed, 6);
-		problem.armCapacity = 3;
-		problem.groupsMax = 1;
+		Problem problem = grid(1, 3, 0., -1., Topology::Ringed, 3);
+		problem.feedersMax = 2;
 		problem.inflow = {2, 2, 2};
 		Params params(problem, ap);
 		Individual overloaded(params, {{0, 1, 2}}, true);
 		CHECK(!overloaded.eval.isFeasible && overloaded.eval.loadViolation == 1.);
 		problem.inflow = {3, 1, 2};
-		auto result = solveProblem(prepareProblem(problem, ap), ap);
+		auto result = solveProblem(prepareProblem(problem), ap);
 		CHECK(result.feasible);
 		const auto groups = result.best.groups();
 		const auto splits = result.best.ringSplits();
@@ -350,8 +364,8 @@ int main()
 	run("linkbits round-trip, warm start and validation", [&] {
 		for (Topology topo : {Topology::Radial, Topology::Ringed})
 		{
-			Problem problem = grid(3, 4, 1.5, -1., topo, 6, 0.1);
-			auto prepared = prepareProblem(problem, ap);
+			Problem problem = grid(3, 4, 1.5, -1., topo, topo == Topology::Ringed ? 3 : 6, 0.1);
+			auto prepared = prepareProblem(problem);
 			AlgorithmParameters options = ap;
 			options.nbIter = 400;
 			auto result = solveProblem(prepared, options);
@@ -382,7 +396,7 @@ int main()
 		for (int e = 0; e < E; ++e)
 			for (int d = 3; d <= 20; ++d)
 				if (e + d < E) problem.conflictPairs.push_back({e, e + d});
-		auto prepared = prepareProblem(problem, ap);
+		auto prepared = prepareProblem(problem);
 		CHECK(prepared->conflictMaskWords > 0);
 		Params params(prepared, ap);
 		Individual indiv(params);

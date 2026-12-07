@@ -27,10 +27,11 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
 	loadIndividual(indiv);
 
-	// Shuffling the order of the nodes explored by the LS to allow for more diversity in the search
+	// Shuffling the order of the nodes explored by the LS to allow for more diversity in the search, and
+	// that of the neighbors of one terminal in 20 on average, so that these shuffles take linear time overall
 	std::shuffle(orderNodes.begin(), orderNodes.end(), params.ran);
 	for (int i = 1; i <= params.nbTerminals; i++)
-		if (params.ran() % params.ap.nbGranular == 0)  // O(n/nbGranular) calls to the inner function on average, to achieve linear-time complexity overall
+		if (params.ran() % 20 == 0)
 			std::shuffle(params.correlatedVertices[i].begin(), params.correlatedVertices[i].end(), params.ran);
 
 	if (hasCrossings)

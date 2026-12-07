@@ -77,7 +77,7 @@ NB_MODULE(_core, m) {
         .def_ro("best", &PyResult::best, nb::rv_policy::reference_internal)
         .def_ro("feasible", &PyResult::feasible)
         .def_ro("load_violation", &PyResult::loadViolation)
-        .def_ro("groups_shortfall", &PyResult::groupsShortfall)
+        .def_ro("feeders_shortfall", &PyResult::feedersShortfall)
         .def_ro("n_unavailable", &PyResult::unavailable)
         .def_ro("n_crossings", &PyResult::crossings)
         .def_ro("time", &PyResult::elapsed)
@@ -91,7 +91,6 @@ NB_MODULE(_core, m) {
     m.def("default_algorithm_parameters", []() {
         AlgorithmParameters ap = default_algorithm_parameters();
         nb::dict d;
-        d["nb_granular"] = ap.nbGranular;
         d["mu"] = ap.mu;
         d["lambda_"] = ap.lambda;
         d["nb_elite"] = ap.nbElite;
@@ -113,12 +112,10 @@ NB_MODULE(_core, m) {
     });
 
     nb::class_<Prepared>(m, "PreparedProblem")
-        .def_prop_ro("nb_granular", [](const Prepared& p) { return p.data->nbGranular; })
         .def_prop_ro("n_link_bits", [](const Prepared& p) { return p.data->nbLinkBits; });
     m.def("prepare", [](CoordArray VertexC, DoubleArray d2root, LinkArray links, DoubleArray link_length,
                       DoubleArray link_blockage, LinkArray conflicts, IntArray inflow,
-                      bool ringed, int group_load_lb, int group_load_ub, int groups_lb, int groups_ub,
-                      int arm_capacity, int nbGranular) {
+                      bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub) {
         auto checked = [](int64_t value) {
             if (value < INT_MIN || value > INT_MAX) throw std::invalid_argument("Index or inflow exceeds int range.");
             return static_cast<int>(value);
@@ -135,26 +132,22 @@ NB_MODULE(_core, m) {
         problem.linkBlockage.assign(link_blockage.data(), link_blockage.data() + link_blockage.shape(0));
         for (size_t e = 0; e < conflicts.shape(0); ++e)
             problem.conflictPairs.push_back({checked(conflicts(e, 0)), checked(conflicts(e, 1))});
-        problem.armCapacity = arm_capacity;
         for (size_t i = 0; i < inflow.shape(0); ++i) problem.inflow.push_back(checked(inflow(i)));
-        problem.groupLoadMin = group_load_lb;
-        problem.groupLoadMax = group_load_ub;
-        problem.groupsMin = groups_lb;
-        problem.groupsMax = groups_ub;
+        problem.capacity = capacity;
+        problem.balanced = balanced;
+        problem.feedersMin = feeders_lb;
+        problem.feedersMax = feeders_ub;
 
-        AlgorithmParameters options = default_algorithm_parameters();
-        options.nbGranular = nbGranular;
         nb::gil_scoped_release release;
-        return Prepared{prepareProblem(problem, options)};
+        return Prepared{prepareProblem(problem)};
     },
     nb::arg("VertexC"), nb::arg("d2root"), nb::arg("links"), nb::arg("link_length"),
     nb::arg("link_blockage"), nb::arg("conflicts"), nb::arg("inflow"),
-    nb::arg("ringed"), nb::arg("group_load_lb"), nb::arg("group_load_ub"),
-    nb::arg("groups_lb"), nb::arg("groups_ub"),
-    nb::arg("arm_capacity"), nb::arg("nb_granular"));
+    nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),
+    nb::arg("feeders_lb"), nb::arg("feeders_ub"));
 
     m.def("solve", [](const Prepared& prepared,
-                      int nb_granular, int mu, int lambda_, int nb_elite, int nb_close,
+                      int mu, int lambda_, int nb_elite, int nb_close,
                       int nb_iter_penalty_management, double target_feasible, double penalty_decrease,
                       double penalty_increase, int seed, int nb_iter, int nb_iter_traces, double time_limit,
                       bool use_swap_star, int num_threads, int window, int pool_size, int pool_depth,
@@ -163,7 +156,6 @@ NB_MODULE(_core, m) {
                       std::vector<nb::bytes> initial_linkbits,
                       bool allow_infeasible_initial) {
         AlgorithmParameters ap{};
-        ap.nbGranular = nb_granular;
         ap.mu = mu;
         ap.lambda = lambda_;
         ap.nbElite = nb_elite;
@@ -202,7 +194,7 @@ NB_MODULE(_core, m) {
         return result;
     },
     nb::arg("problem"),
-    nb::arg("nb_granular"), nb::arg("mu"), nb::arg("lambda_"), nb::arg("nb_elite"), nb::arg("nb_close"),
+    nb::arg("mu"), nb::arg("lambda_"), nb::arg("nb_elite"), nb::arg("nb_close"),
     nb::arg("nb_iter_penalty_management"), nb::arg("target_feasible"),
     nb::arg("penalty_decrease"), nb::arg("penalty_increase"), nb::arg("seed"),
     nb::arg("nb_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),

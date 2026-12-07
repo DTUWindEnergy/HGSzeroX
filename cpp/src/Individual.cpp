@@ -334,7 +334,8 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 		std::ostringstream reason;
 		reason << "Input solution is infeasible:";
 		if (eval.loadViolation >= MY_EPSILON) reason << " group loads outside the bounds by " << eval.loadViolation << ";";
-		if (eval.groupsShortfall > 0) reason << " " << eval.groupsShortfall << " group(s) short of the minimum;";
+		if (eval.groupsShortfall > 0)
+			reason << " " << params.d().feedersPerGroup() * eval.groupsShortfall << " feeder(s) short of the minimum;";
 		if (eval.nbUnavailable > 0) reason << " " << eval.nbUnavailable << " connection(s) not available;";
 		if (eval.nbCrossings > 0) reason << " " << eval.nbCrossings << " crossing(s);";
 		std::string message = reason.str();

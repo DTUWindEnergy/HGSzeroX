@@ -6,7 +6,6 @@
 #define ALGORITHMPARAMETERS_H
 
 struct AlgorithmParameters {
-	int nbGranular;			// Granular search parameter, limits the number of moves in the RI local search
 	int mu;					// Minimum population size
 	int lambda;				// Number of solutions created before reaching the maximum population size (i.e., generation size)
 	int nbElite;			// Number of elite individuals

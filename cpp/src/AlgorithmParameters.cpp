@@ -7,7 +7,6 @@
 AlgorithmParameters default_algorithm_parameters() {
 	AlgorithmParameters ap{};
 
-	ap.nbGranular = 20;
 	ap.mu = 25;
 	ap.lambda = 40;
 	ap.nbElite = 4;

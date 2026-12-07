@@ -27,7 +27,7 @@ struct SolveResult
 	std::vector<SolutionEntry> pool;
 	bool feasible = false;
 	double loadViolation = 0.;
-	int groupsShortfall = 0, unavailable = 0, crossings = 0;
+	int feedersShortfall = 0, unavailable = 0, crossings = 0;
 	double elapsed = 0., discoveryTime = 0.;
 	std::string termination;
 };

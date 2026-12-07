@@ -67,11 +67,10 @@ struct Problem
 	std::vector < double > linkBlockage;				// Blockage of each link (empty if none): see Population::getFeasiblePool
 	std::vector<std::array<int, 2>> conflictPairs;       // Pairwise conflicts indexed by link row
 	std::vector < int > inflow;							// Inflow (load) of each terminal (empty if one each)
-	int armCapacity = 0;                                // Optional per-arm capacity of a ring
-	int groupLoadMax = 0;								// Maximum load of a group
-	int groupLoadMin = 0;								// Minimum load of a group
-	int groupsMin = 0;									// Minimum number of groups
-	int groupsMax = -1;									// Maximum number of groups (-1 if unlimited)
+	int capacity = 0;									// Maximum load of a radial subtree or of each arm of a ring
+	bool balanced = false;								// Keep group loads within [floor(T / g), ceil(T / g)] (unit inflows only)
+	int feedersMin = 0;									// Minimum number of feeders (with rings, an odd minimum rounds up)
+	int feedersMax = -1;								// Maximum number of feeders (-1 if unlimited; with rings, an odd maximum rounds down)
 };
 
 // Weights of the penalties of the infeasible solutions, adapted through the search
@@ -89,14 +88,14 @@ struct Penalties
 // is the root and index t + 1 is terminal t.
 struct ProblemData
 {
-	int nbGranular;
 	int armCapacity;
 	Topology topology;
+	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; }
 	int nbTerminals;
 	int groupLoadMax;
 	int groupLoadMin;
 	int groupsMin;
-	int maxGroups;										// Number of group slots: groupsMax, or a default when unlimited
+	int maxGroups;										// Number of group slots: from feedersMax, or T when unlimited
 	double totalInflow;
 	double maxInflow;
 	double maxLength;									// Longest available link or feeder
@@ -126,10 +125,10 @@ struct ProblemData
 	std::vector < uint64_t > conflictMaskUpper;			// [e * conflictMaskWords + w] upper-triangular bitset of conflicts of link e
 	std::vector < int > conflictMaskLastWord;			// [e] highest non-zero word index in conflictMaskUpper row e (-1 if none)
 
-	std::vector < std::vector < int > > neighbors;		// [i] Terminals linked to i, by increasing link length (at most nbGranular)
+	std::vector < std::vector < int > > neighbors;		// [i] Terminals linked to i, by increasing index
 };
 
-std::shared_ptr<const ProblemData> prepareProblem(const Problem & problem, const AlgorithmParameters & ap);
+std::shared_ptr<const ProblemData> prepareProblem(const Problem & problem);
 
 class Params
 {

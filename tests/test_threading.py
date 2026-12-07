@@ -24,7 +24,7 @@ def solve(seed, **kwargs):
     VertexC, d2root, links, link_length, conflict_pairs = PROBLEM
     lines = []
     solution = hgszerox.solve(
-        VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs, group_load_ub=6,
+        VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs, capacity=6,
         seed=seed, nb_iter=300, verbose=True, log_callback=lines.append, **kwargs,
     )
     return solution, ''.join(lines)
@@ -80,7 +80,7 @@ def test_thread_parameters_must_be_positive(bad):
     with pytest.raises(ValueError):
         hgszerox.solve(
             VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs,
-            group_load_ub=6, nb_iter=10, **bad,
+            capacity=6, nb_iter=10, **bad,
         )
 
 
@@ -89,7 +89,7 @@ def test_threaded_time_limit_is_wall_clock():
     start = time.monotonic()
     hgszerox.solve(
         VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs,
-        group_load_ub=6, seed=1, nb_iter=10**9, time_limit=0.5, num_threads=2,
+        capacity=6, seed=1, nb_iter=10**9, time_limit=0.5, num_threads=2,
     )
     elapsed = time.monotonic() - start
     # Measured as CPU time of the calling thread, which mostly waits on the
