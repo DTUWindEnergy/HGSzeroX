@@ -23,6 +23,7 @@ Params::Params(
 {
 	// This marks the starting time of the algorithm
 	startTime = ThreadCpuTimer::now();
+	startWallTime = std::chrono::steady_clock::now();
 
 	nbClients = (int)demands.size() - 1; // Need to substract the depot from the number of nodes
 	totalDemand = 0.;
@@ -113,6 +114,10 @@ Params::Params(
 			"The demand quantities are of very small or large scale. This could impact numerical stability. Please rescale the dataset and run again.");
 	if (nbVehicles < std::ceil(totalDemand / vehicleCapacity))
 		throw std::invalid_argument("Fleet size is insufficient to service the considered clients.");
+	if (ap.numThreads < 1)
+		throw std::invalid_argument("The number of threads must be at least 1.");
+	if (ap.window < 1)
+		throw std::invalid_argument("The window must be at least 1.");
 
 	// A reasonable scale for the initial values of the penalties
 	penaltyDuration = 1;
@@ -124,6 +129,8 @@ Params::Params(
 
 double Params::elapsedSeconds() const
 {
+	if (ap.numThreads > 1)
+		return std::chrono::duration<double>(std::chrono::steady_clock::now() - startWallTime).count();
 	return ThreadCpuTimer::elapsedSeconds(startTime);
 }
 

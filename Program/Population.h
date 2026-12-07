@@ -49,7 +49,22 @@ class Population
    // Removes the worst individual in terms of biased fitness
    void removeWorstBiasedFitness(SubPopulation & subpop);
 
+   // Frees an individual that has left the population, or hands it to retiredIndividuals when set
+   void release(Individual * indiv);
+
+   // Shared by both addIndividual overloads; knownDistances may be NULL
+   bool addIndividual (const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > * knownDistances);
+
    public:
+
+   // When set, individuals leaving the population are appended here instead of being freed, and
+   // the caller becomes responsible for deleting them. Lets other threads keep reading individuals
+   // that the population has dropped.
+   std::vector < Individual * > * retiredIndividuals = NULL;
+
+   // Number of individuals inserted while an identical solution (broken-pairs distance 0) was
+   // already in their subpopulation
+   long nbClonesInserted = 0;
 
    // Creates an initial population of individuals
    void generatePopulation();
@@ -58,14 +73,29 @@ class Population
    // Returns TRUE if a new best solution of the run has been found
    bool addIndividual (const Individual & indiv, bool updateFeasible);
 
+   // Same as above, taking the broken-pairs distances brokenPairsDistance(indiv, member) already
+   // computed for some members. knownDistances must be sorted by member address; the distances to
+   // the other members of the subpopulation are computed here.
+   bool addIndividual (const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > & knownDistances);
+
    // Cleans all solutions and generates a new initial population (only used when running HGS until a time limit, in which case the algorithm restarts until the time limit is reached)
    void restart();
+
+   // Cleans all solutions and the best solution of the current restart, without generating new ones
+   void reset();
 
    // Adaptation of the penalty parameters
    void managePenalties();
 
    // Select an individal by binary tournament in the union of the feasible and infeasible subpopulations.
    const Individual & getBinaryTournament();
+
+   // Same as above, drawing from rng and using the biased fitnesses as last computed by
+   // updateBiasedFitnesses(), which the caller refreshes after the population changes
+   const Individual & getBinaryTournament(std::minstd_rand & rng);
+
+   // Evaluates the biased fitness of all individuals in both subpopulations
+   void updateBiasedFitnesses();
 
    // Accesses the best feasible individual
    const Individual * getBestFeasible();
@@ -90,7 +120,7 @@ class Population
    void printState(int nbIter, int nbIterNoImprovement);
 
    // Distance measure between two individuals, used for diversity calculations
-   double brokenPairsDistance(const Individual & indiv1, const Individual & indiv2);
+   double brokenPairsDistance(const Individual & indiv1, const Individual & indiv2) const;
 
    // Returns the average broken pairs distance of this individual with the nbClosest individuals in the population
    double averageBrokenPairsDistanceClosest(const Individual & indiv, int nbClosest);

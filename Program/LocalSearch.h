@@ -180,6 +180,10 @@ private:
 	// Run the local search with the specified penalty values
 	void run(Individual & indiv, double penaltyCapacityLS, double penaltyDurationLS);
 
+	// Restores the identity order of nodes and routes that run() shuffles in place, so that the next
+	// run() depends only on the random generator and not on the previous runs
+	void resetSearchOrder();
+
 	// Loading an initial solution into the local search
 	void loadIndividual(const Individual & indiv);
 

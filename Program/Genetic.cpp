@@ -2,6 +2,12 @@
 
 void Genetic::run()
 {	
+	if (params.ap.numThreads > 1)
+	{
+		runParallel();
+		return;
+	}
+
 	/* INITIAL POPULATION */
 	population.generatePopulation();
 
@@ -41,6 +47,11 @@ void Genetic::run()
 }
 
 void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2)
+{
+	crossoverOX(result, parent1, parent2, params, split);
+}
+
+void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split)
 {
 	// Frequency table to track the customers which have been already inserted
 	std::vector <bool> freqClient = std::vector <bool> (params.nbClients + 1, false);

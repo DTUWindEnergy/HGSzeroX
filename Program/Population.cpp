@@ -1,4 +1,5 @@
 #include "Population.h"
+#include <functional>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -41,6 +42,16 @@ void Population::generatePopulation()
 
 bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
 {
+	return addIndividual(indiv, updateFeasible, NULL);
+}
+
+bool Population::addIndividual(const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > & knownDistances)
+{
+	return addIndividual(indiv, updateFeasible, &knownDistances);
+}
+
+bool Population::addIndividual(const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > * knownDistances)
+{
 	if (updateFeasible)
 	{
 		listFeasibilityLoad.push_back(indiv.eval.capacityExcess < MY_EPSILON);
@@ -54,12 +65,22 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
 
 	// Create a copy of the individual and updade the proximity structures calculating inter-individual distances
 	Individual * myIndividual = new Individual(indiv);
+	bool hasClone = false;
 	for (Individual * myIndividual2 : subpop)
 	{
-		double myDistance = brokenPairsDistance(*myIndividual,*myIndividual2);
+		double myDistance = -1.;
+		if (knownDistances != NULL)
+		{
+			auto known = std::lower_bound(knownDistances->begin(), knownDistances->end(), (const Individual *)myIndividual2,
+				[](const std::pair < const Individual *, double > & entry, const Individual * key) { return std::less < const Individual * >()(entry.first, key); });
+			if (known != knownDistances->end() && known->first == myIndividual2) myDistance = known->second;
+		}
+		if (myDistance < 0.) myDistance = brokenPairsDistance(*myIndividual,*myIndividual2);
+		if (myDistance < MY_EPSILON) hasClone = true;
 		insertByProximity(myIndividual2->indivsPerProximity, { myDistance, myIndividual });
 		insertByProximity(myIndividual->indivsPerProximity, { myDistance, myIndividual2 });
 	}
+	if (hasClone) nbClonesInserted++;
 
 	// Identify the correct location in the subpopulation and insert the individual
 	int place = (int)subpop.size();
@@ -145,18 +166,29 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	}
 
 	// Freeing memory
-	delete worstIndividual; 
+	release(worstIndividual);
+}
+
+void Population::release(Individual * indiv)
+{
+	if (retiredIndividuals != NULL) retiredIndividuals->push_back(indiv);
+	else delete indiv;
 }
 
 void Population::restart()
 {
+	reset();
+	generatePopulation();
+}
+
+void Population::reset()
+{
 	if (params.verbose) params.logStream << "----- RESET: CREATING A NEW POPULATION -----" << std::endl;
-	for (Individual * indiv : feasibleSubpop) delete indiv ;
-	for (Individual * indiv : infeasibleSubpop) delete indiv;
+	for (Individual * indiv : feasibleSubpop) release(indiv);
+	for (Individual * indiv : infeasibleSubpop) release(indiv);
 	feasibleSubpop.clear();
 	infeasibleSubpop.clear();
 	bestSolutionRestart = Individual(params);
-	generatePopulation();
 }
 
 void Population::managePenalties()
@@ -198,18 +230,28 @@ void Population::managePenalties()
 
 const Individual & Population::getBinaryTournament ()
 {
+	updateBiasedFitnesses();
+	return getBinaryTournament(params.ran);
+}
+
+const Individual & Population::getBinaryTournament (std::minstd_rand & rng)
+{
 	// Picking two individuals with uniform distribution over the union of the feasible and infeasible subpopulations
 	std::uniform_int_distribution<> distr(0, feasibleSubpop.size() + infeasibleSubpop.size() - 1);
-	int place1 = distr(params.ran);
-	int place2 = distr(params.ran);
+	int place1 = distr(rng);
+	int place2 = distr(rng);
 	Individual * indiv1 = (place1 >= (int)feasibleSubpop.size()) ? infeasibleSubpop[place1 - feasibleSubpop.size()] : feasibleSubpop[place1];
 	Individual * indiv2 = (place2 >= (int)feasibleSubpop.size()) ? infeasibleSubpop[place2 - feasibleSubpop.size()] : feasibleSubpop[place2];
-	
+
 	// Keeping the best of the two in terms of biased fitness
+	if (indiv1->biasedFitness < indiv2->biasedFitness) return *indiv1 ;
+	else return *indiv2 ;
+}
+
+void Population::updateBiasedFitnesses()
+{
 	updateBiasedFitnesses(feasibleSubpop);
 	updateBiasedFitnesses(infeasibleSubpop);
-	if (indiv1->biasedFitness < indiv2->biasedFitness) return *indiv1 ;
-	else return *indiv2 ;		
 }
 
 const Individual * Population::getBestFeasible ()
@@ -263,7 +305,7 @@ void Population::printState(int nbIter, int nbIterNoImprovement)
 	}
 }
 
-double Population::brokenPairsDistance(const Individual & indiv1, const Individual & indiv2)
+double Population::brokenPairsDistance(const Individual & indiv1, const Individual & indiv2) const
 {
 	int differences = 0;
 	for (int j = 1; j <= params.nbClients; j++)

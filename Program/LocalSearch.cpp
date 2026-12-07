@@ -716,6 +716,12 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	}
 }
 
+void LocalSearch::resetSearchOrder()
+{
+	for (int i = 0; i < (int)orderNodes.size(); i++) orderNodes[i] = i + 1;
+	for (int r = 0; r < (int)orderRoutes.size(); r++) orderRoutes[r] = r;
+}
+
 void LocalSearch::loadIndividual(const Individual & indiv)
 {
 	emptyRoutes.clear();

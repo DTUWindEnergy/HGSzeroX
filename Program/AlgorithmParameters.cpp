@@ -23,6 +23,8 @@ AlgorithmParameters default_algorithm_parameters() {
 	ap.nbIterTraces = 500;
 	ap.timeLimit = 0;
 	ap.useSwapStar = 1;
+	ap.numThreads = 1;
+	ap.window = 16;
 
 	return ap;
 }

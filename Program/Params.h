@@ -39,6 +39,7 @@ SOFTWARE.*/
 #include <unordered_set>
 #include <random>
 #include <ostream>
+#include <chrono>
 #include "ThreadCpuTimer.h"
 #define MY_EPSILON 0.00001 // Precision parameter, used to avoid numerical instabilities
 #define PI 3.14159265359
@@ -66,7 +67,8 @@ public:
 	double penaltyDuration;				// Penalty for one unit of duration excess (adapted through the search)
 
 	/* START TIME OF THE ALGORITHM */
-	ThreadCpuTimer::TimePoint startTime; // Start time of the optimization (set when Params is constructed)
+	ThreadCpuTimer::TimePoint startTime; // Start CPU time of the optimization (current thread)
+	std::chrono::steady_clock::time_point startWallTime; // Start wall-clock time of the optimization, which measures the time limit when ap.numThreads > 1
 
 	/* RANDOM NUMBER GENERATOR */       
 	std::minstd_rand ran;               // Using the fastest and simplest LCG. The quality of random numbers is not critical for the LS, but speed is
@@ -99,6 +101,9 @@ public:
 		const AlgorithmParameters& ap,
 		std::ostream& logStream = std::cout);
 
+	// Time elapsed since construction: the calling thread's CPU time when ap.numThreads == 1, so that
+	// solves running concurrently in one process each get their own budget, and wall-clock time
+	// otherwise, since the work then happens on other threads than the caller's
 	double elapsedSeconds() const;
 };
 #endif

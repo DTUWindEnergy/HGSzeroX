@@ -39,8 +39,18 @@ public:
 	// OX Crossover
 	void crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2);
 
+	// OX Crossover drawing from params.ran and completing the result with the given Split
+	static void crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split);
+
     // Running the genetic algorithm until maxIterNonProd consecutive iterations or a time limit
     void run() ;
+
+private:
+
+	// The genetic algorithm with params.ap.numThreads worker threads (see GeneticParallel.cpp)
+	void runParallel();
+
+public:
 
 	// Constructor
 	Genetic(Params & params);
