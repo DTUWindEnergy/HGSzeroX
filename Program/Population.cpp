@@ -61,12 +61,9 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 {
 	if (updateFeasible)
 	{
-		listFeasibilityLoad.push_back(indiv.eval.loadViolation < MY_EPSILON);
-		listFeasibilityGroups.push_back(indiv.eval.groupsShortfall == 0);
-		listFeasibilityLinks.push_back(indiv.eval.nbUnavailable == 0);
-		listFeasibilityLoad.pop_front();
-		listFeasibilityGroups.pop_front();
-		listFeasibilityLinks.pop_front();
+		listFeasibilityLoad.push(indiv.eval.loadViolation < MY_EPSILON);
+		listFeasibilityGroups.push(indiv.eval.groupsShortfall == 0);
+		listFeasibilityLinks.push(indiv.eval.nbUnavailable == 0);
 	}
 
 	// Find the adequate subpopulation in relation to the individual feasibility
@@ -101,6 +98,8 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 	if ((int)subpop.size() > params.ap.mu + params.ap.lambda)
 		while ((int)subpop.size() > params.ap.mu)
 			removeWorstBiasedFitness(subpop);
+	if (indiv.eval.isSearchFeasible) feasibleFitnessStale = true;
+	else infeasibleFitnessStale = true;
 
 	if (indiv.eval.isFeasible) offerOutput(indiv);
 	else if (indiv.eval.isSearchFeasible && !bestSolutionOverall.eval.isFeasible &&
@@ -154,7 +153,18 @@ void Population::recordCrossingRepair(uint64_t linkHash)
 {
 	if (repairedCrossingHashes && std::binary_search(repairedCrossingHashes->begin(), repairedCrossingHashes->end(), linkHash))
 		return;
-	auto updated = repairedCrossingHashes ? std::make_shared<std::vector<uint64_t>>(*repairedCrossingHashes) : std::make_shared<std::vector<uint64_t>>();
+	if (!repairedCrossingHashes)
+	{
+		repairedCrossingHashes = std::make_shared<std::vector<uint64_t>>(1, linkHash);
+		return;
+	}
+	if (repairedCrossingHashes.use_count() == 1)
+	{
+		auto pos = std::lower_bound(repairedCrossingHashes->begin(), repairedCrossingHashes->end(), linkHash);
+		repairedCrossingHashes->insert(pos, linkHash);
+		return;
+	}
+	auto updated = std::make_shared<std::vector<uint64_t>>(*repairedCrossingHashes);
 	auto pos = std::lower_bound(updated->begin(), updated->end(), linkHash);
 	updated->insert(pos, linkHash);
 	repairedCrossingHashes = std::move(updated);
@@ -172,24 +182,25 @@ bool Population::repairCrossings(const Individual & indiv)
 void Population::updateBiasedFitnesses(SubPopulation & pop)
 {
 	// Ranking the individuals based on their diversity contribution (decreasing order of distance)
-	std::vector <std::pair <double, int> > ranking;
-	for (int i = 0 ; i < (int)pop.size(); i++) 
-		ranking.push_back({-averageBrokenPairsDistanceClosest(*pop[i],params.ap.nbClose),i});
-	std::sort(ranking.begin(), ranking.end());
+	rankingBuffer.clear();
+	rankingBuffer.reserve(pop.size());
+	for (int i = 0 ; i < (int)pop.size(); i++)
+		rankingBuffer.emplace_back(-averageBrokenPairsDistanceClosest(*pop[i], params.ap.nbClose), i);
+	std::sort(rankingBuffer.begin(), rankingBuffer.end());
 
 	// Updating the biased fitness values
-	if (pop.size() == 1) 
+	if (pop.size() == 1)
 		pop[0]->biasedFitness = 0;
 	else
 	{
 		for (int i = 0; i < (int)pop.size(); i++)
 		{
 			double divRank = (double)i / (double)(pop.size() - 1); // Ranking from 0 to 1
-			double fitRank = (double)ranking[i].second / (double)(pop.size() - 1);
+			double fitRank = (double)rankingBuffer[i].second / (double)(pop.size() - 1);
 			if ((int)pop.size() <= params.ap.nbElite) // Elite individuals cannot be smaller than population size
-				pop[ranking[i].second]->biasedFitness = fitRank;
-			else 
-				pop[ranking[i].second]->biasedFitness = fitRank + (1.0 - (double)params.ap.nbElite / (double)pop.size()) * divRank;
+				pop[rankingBuffer[i].second]->biasedFitness = fitRank;
+			else
+				pop[rankingBuffer[i].second]->biasedFitness = fitRank + (1.0 - (double)params.ap.nbElite / (double)pop.size()) * divRank;
 		}
 	}
 }
@@ -251,6 +262,8 @@ void Population::reset()
 	for (Individual * indiv : infeasibleSubpop) release(indiv);
 	feasibleSubpop.clear();
 	infeasibleSubpop.clear();
+	feasibleFitnessStale = true;
+	infeasibleFitnessStale = true;
 	repairedCrossingHashes.reset();
 	bestSolutionRestart = Individual(params);
 }
@@ -259,8 +272,8 @@ void Population::managePenalties()
 {
 	// Each penalty grows while too few recent individuals satisfy its constraint and shrinks while too
 	// many do, within its bounds
-	auto adapt = [&](double & penalty, double penaltyMin, double penaltyMax, const std::list <bool> & listFeasibility) {
-		double fractionFeasible = (double)std::count(listFeasibility.begin(), listFeasibility.end(), true) / (double)listFeasibility.size();
+	auto adapt = [&](double & penalty, double penaltyMin, double penaltyMax, const FeasibilityWindow & window) {
+		const double fractionFeasible = window.fraction();
 		if (fractionFeasible < params.ap.targetFeasible - 0.05 && penalty < penaltyMax)
 			penalty = std::min<double>(penalty * params.ap.penaltyIncrease, penaltyMax);
 		else if (fractionFeasible > params.ap.targetFeasible + 0.05 && penalty > penaltyMin)
@@ -270,23 +283,12 @@ void Population::managePenalties()
 	adapt(params.penalties.groups, params.penaltiesMin.groups, params.penaltiesMax.groups, listFeasibilityGroups);
 	adapt(params.penalties.link, params.penaltiesMin.link, params.penaltiesMax.link, listFeasibilityLinks);
 
-	// Update the evaluations
-	for (int i = 0; i < (int)infeasibleSubpop.size(); i++)
-		infeasibleSubpop[i]->eval.penalizedCost = infeasibleSubpop[i]->eval.penalized(params.penalties);
-
-	// If needed, reorder the individuals in the infeasible subpopulation since the penalty values have changed (simple bubble sort for the sake of simplicity)
-	for (int i = 0; i < (int)infeasibleSubpop.size(); i++)
-	{
-		for (int j = 0; j < (int)infeasibleSubpop.size() - i - 1; j++)
-		{
-			if (infeasibleSubpop[j]->eval.penalizedCost > infeasibleSubpop[j + 1]->eval.penalizedCost + MY_EPSILON)
-			{
-				Individual * indiv = infeasibleSubpop[j];
-				infeasibleSubpop[j] = infeasibleSubpop[j + 1];
-				infeasibleSubpop[j + 1] = indiv;
-			}
-		}
-	}
+	// Update the evaluations and reorder the infeasible subpopulation
+	for (Individual * indiv : infeasibleSubpop)
+		indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
+	std::stable_sort(infeasibleSubpop.begin(), infeasibleSubpop.end(),
+		[](const Individual * a, const Individual * b) { return a->eval.penalizedCost < b->eval.penalizedCost; });
+	infeasibleFitnessStale = true;
 }
 
 const Individual & Population::getBinaryTournament ()
@@ -311,8 +313,16 @@ const Individual & Population::getBinaryTournament (std::minstd_rand & rng)
 
 void Population::updateBiasedFitnesses()
 {
-	updateBiasedFitnesses(feasibleSubpop);
-	updateBiasedFitnesses(infeasibleSubpop);
+	if (feasibleFitnessStale)
+	{
+		updateBiasedFitnesses(feasibleSubpop);
+		feasibleFitnessStale = false;
+	}
+	if (infeasibleFitnessStale)
+	{
+		updateBiasedFitnesses(infeasibleSubpop);
+		infeasibleFitnessStale = false;
+	}
 }
 
 const Individual * Population::getBestFeasible ()
@@ -429,8 +439,7 @@ void Population::printState(int nbIter, int nbIterNoImprovement)
 		else trace << " | NO-INFEASIBLE";
 
 		trace << " | Div " << getDiversity(feasibleSubpop) << " " << getDiversity(infeasibleSubpop);
-		auto fraction = [](const std::list <bool> & list) { return (double)std::count(list.begin(), list.end(), true) / (double)list.size(); };
-		trace << " | Feas " << fraction(listFeasibilityLoad) << " " << fraction(listFeasibilityGroups) << " " << fraction(listFeasibilityLinks);
+		trace << " | Feas " << listFeasibilityLoad.fraction() << " " << listFeasibilityGroups.fraction() << " " << listFeasibilityLinks.fraction();
 		trace << " | Pen " << params.penalties.load << " " << params.penalties.groups << " " << params.penalties.link;
 		trace << " | Best " << (getBestFound() != NULL ? getBestFound()->eval.length : -1.) << " | Pool " << feasiblePool.size();
 		params.log() << trace.str() << std::endl;
@@ -481,11 +490,13 @@ double Population::getAverageCost(const SubPopulation & pop)
 	else return -1.0;
 }
 
-Population::Population(Params & params, Split & split, LocalSearch & localSearch) : params(params), split(split), localSearch(localSearch), bestSolutionRestart(params), bestSolutionOverall(params)
+Population::Population(Params & params, Split & split, LocalSearch & localSearch)
+	: params(params), split(split), localSearch(localSearch),
+	  listFeasibilityLoad(params.ap.nbIterPenaltyManagement),
+	  listFeasibilityGroups(params.ap.nbIterPenaltyManagement),
+	  listFeasibilityLinks(params.ap.nbIterPenaltyManagement),
+	  bestSolutionRestart(params), bestSolutionOverall(params)
 {
-	listFeasibilityLoad = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
-	listFeasibilityGroups = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
-	listFeasibilityLinks = std::list<bool>(params.ap.nbIterPenaltyManagement, true);
 }
 
 Population::~Population()

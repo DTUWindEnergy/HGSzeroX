@@ -44,6 +44,11 @@ class Split
  std::vector < double > potential;	// potential[k * (T + 1) + j]: least cost of cutting the first j terminals into k groups
  std::vector < int > pred;			// Position where the last of these groups starts
  std::vector < int > tour;			// Giant tour, as internal indices from position 1
+ std::vector < double > prefixLinkCost;	// Cumulative pairCost along tour (from position 1)
+ std::vector < double > prefixLoad;		// Cumulative inflow along tour (from position 1)
+ std::vector < double > tourFeederCost;	// Penalized feeder cost of tour[p]
+ std::vector < char > tourFeederAvail;	// Whether tour[p] has an available feeder
+ std::vector < int > nbGroups;			// Scratch group counts for splitUnlimited
 
  // Least cost of cutting the tour into groups, with the number of groups unconstrained; returns that
  // number, or -1 if no cut stays within the load allowance

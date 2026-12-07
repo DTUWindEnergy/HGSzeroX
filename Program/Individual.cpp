@@ -58,7 +58,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			{
 				eval.blockage += data.linkBlockage[e];
 				linkBits.set(e);
-				if (needScan && (useDenseMask || data.evalConflictStart[e] < data.evalConflictStart[e + 1]))
+				if (needScan && (useDenseMask ? (data.conflictMaskLastWord[e] >= 0) : (data.evalConflictStart[e] < data.evalConflictStart[e + 1])))
 					activePtr[nbActive++] = e;
 			}
 			else
@@ -138,8 +138,10 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			const uint64_t * bits = linkBits.words.data();
 			for (int idx = 0; idx < nbActive; ++idx)
 			{
-				const uint64_t * row = data.conflictMaskUpper.data() + size_t(activePtr[idx]) * size_t(W);
-				for (int w = 0; w < W; ++w)
+				const int e = activePtr[idx];
+				const uint64_t * row = data.conflictMaskUpper.data() + size_t(e) * size_t(W);
+				const int lastW = data.conflictMaskLastWord[e];
+				for (int w = e >> 6; w <= lastW; ++w)
 					count += LinkBits::popcnt64(bits[w] & row[w]);
 			}
 		}

@@ -29,7 +29,6 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 
 	// Shuffling the order of the nodes explored by the LS to allow for more diversity in the search
 	std::shuffle(orderNodes.begin(), orderNodes.end(), params.ran);
-	std::shuffle(orderRoutes.begin(), orderRoutes.end(), params.ran);
 	for (int i = 1; i <= params.nbTerminals; i++)
 		if (params.ran() % params.ap.nbGranular == 0)  // O(n/nbGranular) calls to the inner function on average, to achieve linear-time complexity overall
 			std::shuffle(params.correlatedVertices[i].begin(), params.correlatedVertices[i].end(), params.ran);
@@ -75,8 +74,8 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 					if (move5()) continue; // SWAP
 					if (nodeUIndex <= nodeVIndex && move6()) continue; // SWAP
 					if (intraRouteMove && move7()) continue; // 2-OPT
-					if (!intraRouteMove && move8()) continue; // 2-OPT*
-					if (!intraRouteMove && move9()) continue; // 2-OPT*
+					if (!intraRouteMove && nodeUIndex <= nodeVIndex && move8()) continue; // 2-OPT*
+					if (!intraRouteMove && nodeUIndex <= nodeVIndex && move9()) continue; // 2-OPT*
 
 					// Trying moves that insert nodeU directly after the root
 					if (nodeV->prev->isRoot)
@@ -93,24 +92,28 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 			}
 
 			/* MOVES INVOLVING AN EMPTY ROUTE -- NOT TESTED IN THE FIRST LOOP TO AVOID INCREASING TOO MUCH THE NUMBER OF GROUPS */
-			if (loopID > 0 && !emptyRoutes.empty())
+			if (loopID > 0)
 			{
-				nodeV = routes[*emptyRoutes.begin()].root;
-				setLocalVariablesRouteU();
-				setLocalVariablesRouteV();
-				if (move1()) continue; // RELOCATE
-				if (move2()) continue; // RELOCATE
-				if (move3()) continue; // RELOCATE
-				if (move9()) continue; // 2-OPT*
+				const int emptyIdx = findFirstEmptyRoute();
+				if (emptyIdx >= 0)
+				{
+					nodeV = routes[emptyIdx].root;
+					setLocalVariablesRouteU();
+					setLocalVariablesRouteV();
+					if (move1()) continue; // RELOCATE
+					if (move2()) continue; // RELOCATE
+					if (move9()) continue; // 2-OPT*
+				}
 			}
 		}
 
 		if (params.ap.useSwapStar == 1)
 		{
 			/* (SWAP*) MOVES LIMITED TO ROUTE PAIRS WHOSE CIRCLE SECTORS OVERLAP */
-			std::vector<int> activeRoutes;
-			for (int r : orderRoutes)
-				if (routes[r].nbTerminals) activeRoutes.push_back(r);
+			activeRoutes.clear();
+			for (int r = 0; r < params.maxGroups; r++)
+				if (routes[r].nbTerminals > 0) activeRoutes.push_back(r);
+			std::shuffle(activeRoutes.begin(), activeRoutes.end(), params.ran);
 			for (int rU : activeRoutes)
 			{
 				routeU = &routes[rU];
@@ -496,14 +499,10 @@ bool LocalSearch::move6()
 
 bool LocalSearch::move7()
 {
-	if (nodeU->position < nodeV->position)
-	{
-		if (moveReverseSegment(nodeU, nodeV)) return true;
-		// U first: reversing U to the node before V links U to V
-		return nodeU->prev->isRoot && nodeV->prev != nodeU && moveReverseSegment(nodeU->prev, nodeV->prev);
-	}
-	// U last: reversing the node after V to U links V to U
-	return nodeU->next->isRoot && nodeV->next != nodeU && moveReverseSegment(nodeV, nodeU);
+	if (nodeU->position >= nodeV->position) return false;
+	if (moveReverseSegment(nodeU, nodeV)) return true;
+	// U first: reversing U to the node before V links U to V
+	return nodeU->prev->isRoot && nodeV->prev != nodeU && moveReverseSegment(nodeU->prev, nodeV->prev);
 }
 
 bool LocalSearch::move8()
@@ -974,11 +973,10 @@ void LocalSearch::reverseSegment(Node * first, Node * last)
 void LocalSearch::updateRouteData(Route * myRoute)
 {
 	const ProblemData & data = params.d();
+	const bool wasNonEmpty = (myRoute->nbTerminals > 0);
 	int myplace = 0;
 	double myload = 0.;
 	double mylinkCost = 0.;
-	double cumulatedX = 0.;
-	double cumulatedY = 0.;
 
 	Node * mynode = myRoute->root;
 	mynode->position = 0;
@@ -994,8 +992,6 @@ void LocalSearch::updateRouteData(Route * myRoute)
 		if (!mynode->isRoot)
 		{
 			myload += data.inflow[mynode->cour];
-			cumulatedX += data.coordX[mynode->cour];
-			cumulatedY += data.coordY[mynode->cour];
 			if (firstIt) myRoute->sector.initialize(data.polarAngle[mynode->cour]);
 			else myRoute->sector.extend(data.polarAngle[mynode->cour]);
 		}
@@ -1006,22 +1002,18 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	myRoute->load = myload;
 	myRoute->linkCost = mylinkCost;
 	myRoute->penalty = penaltyLoad(myload);
-	myRoute->nbTerminals = myplace-1;
+	myRoute->nbTerminals = myplace - 1;
 	myRoute->first = myRoute->root->next->cour;
 	myRoute->last = myRoute->root->prev->prev->cour;
 	myRoute->feederCost = feederCost(endsOf(myRoute));
 	// Remember "when" this route has been last modified (will be used to filter unnecessary move evaluations)
-	myRoute->whenLastModified = nbMoves ;
+	myRoute->whenLastModified = nbMoves;
 
-	if (myRoute->nbTerminals == 0)
+	const bool isNonEmpty = (myRoute->nbTerminals > 0);
+	if (wasNonEmpty != isNonEmpty)
 	{
-		myRoute->polarAngleBarycenter = 1.e30;
-		emptyRoutes.insert(myRoute->cour);
-	}
-	else
-	{
-		myRoute->polarAngleBarycenter = atan2(cumulatedY/(double)myRoute->nbTerminals - data.coordY[0], cumulatedX/(double)myRoute->nbTerminals - data.coordX[0]);
-		emptyRoutes.erase(myRoute->cour);
+		nbNonEmpty += isNonEmpty ? 1 : -1;
+		if (!isNonEmpty && myRoute->cour < firstEmptyRoute) firstEmptyRoute = myRoute->cour;
 	}
 }
 
@@ -1066,13 +1058,21 @@ double LocalSearch::penalizedCostFromScratch() const
 void LocalSearch::resetSearchOrder()
 {
 	for (int i = 0; i < (int)orderNodes.size(); i++) orderNodes[i] = i + 1;
-	for (int r = 0; r < (int)orderRoutes.size(); r++) orderRoutes[r] = r;
 }
 
 void LocalSearch::loadIndividual(const Individual & indiv)
 {
-	emptyRoutes.clear();
-	nbMoves = 0;
+	// Keep nbMoves monotonic across runs so routes[r].whenLastModified = nbMoves invalidates
+	// cached SWAP* insertions in O(1) without clearing bestInsertTerminal.
+	if (nbMoves > INT_MAX / 2)
+	{
+		nbMoves = 0;
+		for (auto & row : bestInsertTerminal)
+			for (auto & slot : row) slot.whenLastCalculated = -1;
+	}
+	nbMoves++;
+	nbNonEmpty = 0;
+	firstEmptyRoute = params.maxGroups;
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		Node * myRoot = &roots[r];
@@ -1096,19 +1096,28 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 			}
 			myTerminal->next = myRootEnd;
 			myRootEnd->prev = myTerminal;
+			myRoute->nbTerminals = 0;
+			updateRouteData(myRoute);
 		}
 		else
 		{
 			myRoot->next = myRootEnd;
 			myRootEnd->prev = myRoot;
+			myRoot->position = 0;
+			myRoot->cumulatedLoad = 0.;
+			myRootEnd->position = 1;
+			myRootEnd->cumulatedLoad = 0.;
+			myRoute->load = 0.;
+			myRoute->linkCost = 0.;
+			myRoute->penalty = 0.;
+			myRoute->nbTerminals = 0;
+			myRoute->first = 0;
+			myRoute->last = 0;
+			myRoute->feederCost = 0.;
+			myRoute->whenLastModified = nbMoves;
+			if (r < firstEmptyRoute) firstEmptyRoute = r;
 		}
-		updateRouteData(&routes[r]);
-		routes[r].whenLastTestedSWAPStar = -1;
-		for (auto & slot : bestInsertTerminal[r]) slot.whenLastCalculated = -1;
 	}
-
-	for (int i = 1; i <= params.nbTerminals; i++) // Initializing memory structures
-		terminals[i].whenLastTestedRI = -1;
 
 	// Crossing state of the links of the solution
 	currentCrossings = 0;
@@ -1129,13 +1138,25 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 
 void LocalSearch::exportIndividual(Individual & indiv)
 {
-	std::vector < std::pair <double, int> > routePolarAngles ;
+	const ProblemData & d = params.d();
+	routePolarAngles.clear();
 	for (int r = 0; r < params.maxGroups; r++)
-		routePolarAngles.push_back(std::pair <double, int>(routes[r].polarAngleBarycenter, r));
-	std::sort(routePolarAngles.begin(), routePolarAngles.end()); // empty routes have a polar angle of 1.e30, and therefore will always appear at the end
+	{
+		if (routes[r].nbTerminals == 0) continue;
+		double cumulatedX = 0., cumulatedY = 0.;
+		for (const Node * node = roots[r].next; !node->isRoot; node = node->next)
+		{
+			cumulatedX += d.coordX[node->cour];
+			cumulatedY += d.coordY[node->cour];
+		}
+		const double angle = atan2(cumulatedY / (double)routes[r].nbTerminals - d.coordY[0], cumulatedX / (double)routes[r].nbTerminals - d.coordX[0]);
+		routePolarAngles.emplace_back(angle, r);
+	}
+	std::sort(routePolarAngles.begin(), routePolarAngles.end());
 
 	int pos = 0;
-	for (int r = 0; r < params.maxGroups; r++)
+	const int nbActive = (int)routePolarAngles.size();
+	for (int r = 0; r < nbActive; r++)
 	{
 		indiv.chromR[r].clear();
 		Node * node = roots[routePolarAngles[r].second].next;
@@ -1147,34 +1168,42 @@ void LocalSearch::exportIndividual(Individual & indiv)
 			pos++;
 		}
 	}
+	for (int r = nbActive; r < params.maxGroups; r++)
+		indiv.chromR[r].clear();
 
 	indiv.evaluateCompleteCost(params, hasCrossings ? currentCrossings : EvalIndiv::UNKNOWN_CROSSINGS);
 }
 
 LocalSearch::LocalSearch(Params & params) : params (params)
 {
+	nbMoves = 0;
 	terminals = std::vector < Node >(params.nbTerminals + 1);
 	routes = std::vector < Route >(params.maxGroups);
 	roots = std::vector < Node >(params.maxGroups);
 	rootsEnd = std::vector < Node >(params.maxGroups);
 	bestInsertTerminal = std::vector < std::vector <ThreeBestInsert> >(params.maxGroups);
-	crossCount = std::vector < int >(params.d().linkU.size(), 0);
 	data = params.data.get();
+	if (data->hasCrossings) crossCount.assign(data->linkU.size(), 0);
 	hasCrossings = data->hasCrossings;
 	groupLoadMax = data->groupLoadMax;
 	groupLoadMin = data->groupLoadMin;
 	isRinged = (data->topology == Topology::Ringed);
 	stride = params.nbTerminals + 1;
 	costMatrices = std::vector < CostMatrix >(3);
+	activeRoutes.reserve(params.maxGroups);
+	routePolarAngles.reserve(params.maxGroups);
 
 	for (int i = 0; i <= params.nbTerminals; i++)
 	{
 		terminals[i].cour = i;
 		terminals[i].isRoot = false;
+		terminals[i].whenLastTestedRI = -1;
 	}
 	for (int i = 0; i < params.maxGroups; i++)
 	{
 		routes[i].cour = i;
+		routes[i].nbTerminals = 0;
+		routes[i].whenLastTestedSWAPStar = -1;
 		routes[i].root = &roots[i];
 		roots[i].cour = 0;
 		roots[i].isRoot = true;
@@ -1184,5 +1213,4 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 		rootsEnd[i].route = &routes[i];
 	}
 	for (int i = 1 ; i <= params.nbTerminals ; i++) orderNodes.push_back(i);
-	for (int r = 0 ; r < params.maxGroups ; r++) orderRoutes.push_back(r);
 }

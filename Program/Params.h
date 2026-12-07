@@ -124,6 +124,7 @@ struct ProblemData
 	std::vector < int > evalConflicts;
 	int conflictMaskWords = 0;							// Non-zero only on dense conflict graphs: words per upper-triangular row
 	std::vector < uint64_t > conflictMaskUpper;			// [e * conflictMaskWords + w] upper-triangular bitset of conflicts of link e
+	std::vector < int > conflictMaskLastWord;			// [e] highest non-zero word index in conflictMaskUpper row e (-1 if none)
 
 	std::vector < std::vector < int > > neighbors;		// [i] Terminals linked to i, by increasing link length (at most nbGranular)
 };

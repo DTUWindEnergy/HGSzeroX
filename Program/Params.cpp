@@ -75,12 +75,14 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 	D.pairLength.assign(N * N, 0.);
 	D.pairLink.assign(N * N, -2);
 	for (int i = 1; i < N; i++)
-		for (int j = 1; j < N; j++)
-			if (i != j)
-			{
-				D.pairLength[i * N + j] = straight(i, j);
-				D.pairLink[i * N + j] = -1;
-			}
+		for (int j = i + 1; j < N; j++)
+		{
+			const double d = straight(i, j);
+			D.pairLength[i * N + j] = d;
+			D.pairLength[j * N + i] = d;
+			D.pairLink[i * N + j] = -1;
+			D.pairLink[j * N + i] = -1;
+		}
 	const int E = (int)problem.links.size();
 	D.nbLinks = E;
 	D.nbLinkBits = E + T;
@@ -152,9 +154,15 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem, co
 		{
 			D.conflictMaskWords = wordsE;
 			D.conflictMaskUpper.assign(size_t(E) * size_t(wordsE), 0ULL);
+			D.conflictMaskLastWord.assign(E, -1);
 			for (int e = 0; e < E; e++)
 				for (int f : conflictSets[e])
-					if (f > e) D.conflictMaskUpper[size_t(e) * size_t(wordsE) + size_t(f >> 6)] |= (1ULL << (f & 63));
+					if (f > e)
+					{
+						const int w = f >> 6;
+						D.conflictMaskUpper[size_t(e) * size_t(wordsE) + size_t(w)] |= (1ULL << (f & 63));
+						if (w > D.conflictMaskLastWord[e]) D.conflictMaskLastWord[e] = w;
+					}
 		}
 	}
 

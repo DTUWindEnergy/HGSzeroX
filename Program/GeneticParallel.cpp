@@ -365,7 +365,6 @@ void Genetic::runParallel()
 	int epoch = 0;
 	int nbRandomPending = std::max<int>(0, populationTarget - nbGiven);	// Random jobs of this epoch not yet dispatched
 	long long lastRandomJob = -1;			// Index of the last random job of this epoch, -1 if none
-	bool isFitnessStale = true;
 	int nbIter = 0;
 	int nbIterNonProd = 1;
 	long nbDiscarded = 0;
@@ -405,8 +404,7 @@ void Genetic::runParallel()
 			}
 			else
 			{
-				if (isFitnessStale) population.updateBiasedFitnesses();
-				isFitnessStale = false;
+				population.updateBiasedFitnesses();
 				job.parent1 = &population.getBinaryTournament(masterRan);
 				job.parent2 = &population.getBinaryTournament(masterRan);
 			}
@@ -437,7 +435,6 @@ void Genetic::runParallel()
 				job.crossingFree.eval.penalizedCost = job.crossingFree.eval.penalized(params.penalties);
 				isNewBest = (population.addIndividual(job.crossingFree, false, job.crossingFreeDistances) || isNewBest);
 			}
-			isFitnessStale = true;
 
 			if (job.kind == JobKind::Random)
 			{

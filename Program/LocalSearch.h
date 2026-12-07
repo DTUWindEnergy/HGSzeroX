@@ -24,7 +24,6 @@ SOFTWARE.*/
 #define LOCALSEARCH_H
 
 #include "Individual.h"
-#include <set>
 
 struct Node ;
 
@@ -42,7 +41,6 @@ struct Route
 	double linkCost;					// Sum of the penalized costs of the links
 	double feederCost;					// Penalized cost of the feeders (see groupFeederCost)
 	double penalty;						// Current load penalty
-	double polarAngleBarycenter;		// Polar angle of the barycenter of the route
 	CircleSector sector;				// Circle sector associated to the set of terminals
 };
 
@@ -159,8 +157,10 @@ private:
 	bool searchCompleted;						// Tells whether all moves have been evaluated without success
 	int nbMoves;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
 	std::vector < int > orderNodes;				// Randomized order for checking the nodes in the RI local search
-	std::vector < int > orderRoutes;			// Randomized order for checking the routes in the SWAP* local search
-	std::set < int > emptyRoutes;				// indices of all empty routes
+	std::vector < int > activeRoutes;			// Non-empty route indices (reused in SWAP* and shuffled per loop)
+	std::vector < std::pair < double, int > > routePolarAngles; // Scratch buffer for sorting active routes in exportIndividual
+	int nbNonEmpty = 0;							// Number of non-empty routes
+	int firstEmptyRoute = 0;					// Lower bound on the smallest index of an empty route
 	int loopID;									// Current loop index
 
 	/* THE SOLUTION IS REPRESENTED AS A LINKED LIST OF ELEMENTS */
@@ -222,7 +222,13 @@ private:
 		return std::min<double>(costFirst, costLast);
 	}
 	inline double penaltyGroups(int nbNonEmpty) const { return std::max<int>(0, data->groupsMin - nbNonEmpty) * penalties.groups; }
-	int nbNonEmptyRoutes() const { return params.maxGroups - (int)emptyRoutes.size(); }
+	int nbNonEmptyRoutes() const { return nbNonEmpty; }
+	int findFirstEmptyRoute()
+	{
+		if (nbNonEmpty >= params.maxGroups) return -1;
+		while (routes[firstEmptyRoute].nbTerminals > 0) firstEmptyRoute++;
+		return firstEmptyRoute;
+	}
 	static inline RouteEnds endsOf(const Route * route) { return {route->first, route->last, route->nbTerminals}; }
 
 	// Ends of a route after the removal of its consecutive nodes a to b (k terminals)
@@ -304,7 +310,7 @@ private:
 	bool move6(); // If (U,X) and (V,Y) are terminal nodes, swap (U,X) and (V,Y)
 
 	/* 2-OPT and 2-OPT* MOVES */
-	bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y), or, if U is an end of the route, reverse the part of the route from U to the node before V (or after V) so that U and V become linked
+	bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y), or, if U is the start of the route, reverse the part of the route from U to the node before V so that U and V become linked
 	bool move8(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y)
 	bool move9(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,Y) and (V,X)
 	bool moveReverseSegment(Node * A, Node * B); // Reverse the nodes after A up to B (same route, A visited before B, A possibly the start of the route)

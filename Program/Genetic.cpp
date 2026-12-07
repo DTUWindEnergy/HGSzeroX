@@ -1,4 +1,5 @@
 #include "Genetic.h"
+#include <cstring>
 
 void Genetic::run()
 {	
@@ -61,10 +62,20 @@ void Genetic::run()
 void Genetic::crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split, bool evaluate)
 {
 	// Frequency table to track the terminals which have been already inserted
-	std::vector <bool> freqTerminal = std::vector <bool> (params.nbTerminals + 1, false);
+	const int T = params.nbTerminals;
+	uint8_t freqStack[512];
+	std::vector < uint8_t > freqHeap;
+	uint8_t * freqTerminal = freqStack;
+	if (T + 1 <= 512)
+		std::memset(freqStack, 0, size_t(T + 1));
+	else
+	{
+		freqHeap.assign(size_t(T + 1), 0);
+		freqTerminal = freqHeap.data();
+	}
 
 	// Picking the beginning and end of the crossover zone
-	std::uniform_int_distribution<> distr(0, params.nbTerminals-1);
+	std::uniform_int_distribution<> distr(0, T - 1);
 	int start = distr(params.ran);
 	int end = distr(params.ran);
 
@@ -72,23 +83,28 @@ void Genetic::crossoverOX(Individual & result, const Individual & parent1, const
 	while (end == start) end = distr(params.ran);
 
 	// Copy from start to end
+	const int stop = (end + 1 == T) ? 0 : end + 1;
 	int j = start;
-	while (j % params.nbTerminals != (end + 1) % params.nbTerminals)
+	do
 	{
-		result.chromT[j % params.nbTerminals] = parent1.chromT[j % params.nbTerminals];
-		freqTerminal[result.chromT[j % params.nbTerminals]] = true;
-		j++;
+		const int t = parent1.chromT[j];
+		result.chromT[j] = t;
+		freqTerminal[t] = 1;
+		if (++j == T) j = 0;
 	}
+	while (j != stop);
 
 	// Fill the remaining elements in the order given by the second parent
-	for (int i = 1; i <= params.nbTerminals; i++)
+	int p = stop;
+	for (int i = 0; i < T; i++)
 	{
-		int temp = parent2.chromT[(end + i) % params.nbTerminals];
-		if (freqTerminal[temp] == false)
+		const int temp = parent2.chromT[p];
+		if (!freqTerminal[temp])
 		{
-			result.chromT[j % params.nbTerminals] = temp;
-			j++;
+			result.chromT[j] = temp;
+			if (++j == T) j = 0;
 		}
+		if (++p == T) p = 0;
 	}
 
 	// Complete the individual with the Split algorithm

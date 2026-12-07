@@ -6,35 +6,50 @@ void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 {
 	const ProblemData & data = params.d();
 	const int T = params.nbTerminals;
-	const double linkPenalty = params.penalties.link;
 	const double loadAllowance = 1.5 * data.groupLoadMax;
-	const int first = tour[i + 1];
-	double linkCost = 0.;
-	double load = 0.;
-	double leftLoad = 0.;
+	const double baseLinkCost = prefixLinkCost[i + 1];
+	const double baseLoad = prefixLoad[i];
+	const double costFirst = tourFeederCost[i + 1];
+	const char availFirst = tourFeederAvail[i + 1];
+	const bool isRinged = (data.topology == Topology::Ringed);
+	const int armCap = data.armCapacity;
+	const double loadPenaltyWeight = params.penalties.load;
+	const double groupLoadMax = data.groupLoadMax;
+	const double groupLoadMin = data.groupLoadMin;
 	int split = i;
 	for (int j = i + 1; j <= T; j++)
 	{
-		const int last = tour[j];
-		if (j > i + 1) linkCost += params.pairCost(tour[j - 1], last, linkPenalty);
-		load += data.inflow[last];
+		const double load = prefixLoad[j] - baseLoad;
 		if (isLoadBounded && j > i + 1 && load > loadAllowance) break;
+		const double linkCost = prefixLinkCost[j] - baseLinkCost;
+		const double costLast = tourFeederCost[j];
+		double feederCost;
+		if (isRinged) feederCost = costFirst + costLast;
+		else if (j == i + 1) feederCost = costFirst;
+		else if (availFirst != tourFeederAvail[j]) feederCost = availFirst ? costFirst : costLast;
+		else feederCost = std::min<double>(costFirst, costLast);
 		double armExcess = 0.;
-		if (data.armCapacity)
+		if (armCap)
 		{
-			while (split < j && std::abs(2. * (leftLoad + data.inflow[tour[split + 1]]) - load) <= std::abs(2. * leftLoad - load))
-				leftLoad += data.inflow[tour[++split]];
-			armExcess = std::max(0., std::max(leftLoad, load - leftLoad) - data.armCapacity);
+			double leftLoad = prefixLoad[split] - baseLoad;
+			while (split < j)
+			{
+				const double nextLeft = prefixLoad[split + 1] - baseLoad;
+				if (std::abs(2. * nextLeft - load) > std::abs(2. * leftLoad - load)) break;
+				leftLoad = nextLeft;
+				++split;
+			}
+			armExcess = std::max(0., std::max(leftLoad, load - leftLoad) - armCap);
 		}
-		const double loadPenalty = params.penalties.load * (armExcess + std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load));
-		visit(j, linkCost + groupFeederCost(data, first, last, j - i, linkPenalty) + loadPenalty);
+		const double loadPenalty = loadPenaltyWeight * (armExcess + std::max<double>(0., load - groupLoadMax) + std::max<double>(0., groupLoadMin - load));
+		visit(j, linkCost + feederCost + loadPenalty);
 	}
 }
 
 int Split::splitUnlimited(bool isLoadBounded)
 {
 	const int T = params.nbTerminals;
-	std::vector < int > nbGroups(T + 1, 0);
+	nbGroups[0] = 0;
 	potential[0] = 0.;
 	for (int j = 1; j <= T; j++) potential[j] = 1.e30;
 	for (int i = 0; i < T; i++)
@@ -91,7 +106,19 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, bool evaluate)
 	const ProblemData & data = params.d();
 	const int T = params.nbTerminals;
 	const int N = T + 1;
-	for (int p = 1; p <= T; p++) tour[p] = indiv.chromT[p - 1];
+	const double linkPenalty = params.penalties.link;
+	prefixLinkCost[0] = 0.;
+	prefixLoad[0] = 0.;
+	for (int p = 1; p <= T; p++)
+	{
+		const int u = indiv.chromT[p - 1];
+		tour[p] = u;
+		prefixLoad[p] = prefixLoad[p - 1] + data.inflow[u];
+		prefixLinkCost[p] = (p > 1) ? (prefixLinkCost[p - 1] + params.pairCost(tour[p - 1], u, linkPenalty)) : 0.;
+		const char avail = data.isFeederAvailable[u];
+		tourFeederAvail[p] = avail;
+		tourFeederCost[p] = data.feederLength[u] + (avail ? 0. : linkPenalty);
+	}
 	for (auto & group : indiv.chromR) group.clear();
 
 	auto fill = [&](int k, int end, auto predecessor) {
@@ -132,4 +159,9 @@ Split::Split(const Params & params): params(params)
 	potential = std::vector < double >(N, 1.e30);
 	pred = std::vector < int >(N, 0);
 	tour = std::vector < int >(N, 0);
+	prefixLinkCost = std::vector < double >(N, 0.);
+	prefixLoad = std::vector < double >(N, 0.);
+	tourFeederCost = std::vector < double >(N, 0.);
+	tourFeederAvail = std::vector < char >(N, 0);
+	nbGroups = std::vector < int >(N, 0);
 }
