@@ -98,7 +98,7 @@ class PoolEntry:
 
     @property
     def ring_splits(self) -> list[int]:
-        """Number of terminals on the first arm of each capacity-checked ring."""
+        """Number of terminals on the first arm of each ring (empty for radial subtrees)."""
         if self._ring_splits is _UNSET:
             self._ring_splits = self._entry.ring_splits
         return self._ring_splits
@@ -164,8 +164,8 @@ class Solution:
             shortest first (the first one being ``groups``), up to ``pool_size``.
         time: [s] run time (CPU time of the calling thread if ``num_threads``
             is 1, wall-clock time otherwise).
-        ring_splits: prefix size on the first arm of each capacity-checked ring,
-            matching the canonical orientation of ``groups``.
+        ring_splits: number of terminals on the first arm of each ring (see
+            :class:`PoolEntry`), matching the orientation of ``groups``.
         discovery_time: seconds elapsed when the returned candidate was recorded.
         termination: singleton, iteration_limit or time_limit.
         log: solver log.
@@ -207,7 +207,7 @@ class Solution:
 
     @property
     def ring_splits(self) -> list[int]:
-        """Arm-capacity ring splits of the best candidate."""
+        """Ring splits of the best candidate (see :class:`PoolEntry`)."""
         return self._best.ring_splits
 
     def __repr__(self):

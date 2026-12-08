@@ -408,21 +408,93 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 	return groups;
 }
 
+namespace
+{
+
+// Moves the open points of the rings between two roots, from their balanced splits, until no root takes more than
+// its capacity, or as close as can be: one terminal at a time, from a root above its capacity to one below it,
+// along a chain of rings between two roots that can each move a terminal from one arm to the other (unit inflows,
+// whose arms hold at most data.capacity terminals). Each step is an augmenting path of the flow of RootLoads::overflow.
+void openWithinRootCapacities(const ProblemData & data, const std::vector < std::vector < int > > & groups,
+	const std::vector < RootPair > & roots, std::vector < int > & splits)
+{
+	const int R = data.nbRoots;
+	std::vector < double > load(R, 0.);
+	for (size_t g = 0; g < groups.size(); g++)
+	{
+		load[roots[g].first] += splits[g];
+		load[roots[g].last] += (int)groups[g].size() - splits[g];
+	}
+	// The root at the other end of ring g, if it can move a terminal from the arm of root from to that end
+	auto shiftsTo = [&](size_t g, int from) {
+		const RootPair rp = roots[g];
+		const int n = (int)groups[g].size();
+		if (rp.first == rp.last) return -1;
+		if (from == rp.first) return splits[g] > std::max(0, n - data.capacity) ? rp.last : -1;
+		if (from == rp.last) return splits[g] < std::min(n, data.capacity) ? rp.first : -1;
+		return -1;
+	};
+	for (int over = 0; over < R; over++)
+		while (load[over] > data.rootCapacity[over])
+		{
+			// Breadth-first search over the roots, from the one above its capacity, for one with a terminal to spare
+			std::vector < int > via(R, -1), queue{over};
+			int target = -1;
+			for (size_t q = 0; q < queue.size() && target < 0; q++)
+				for (size_t g = 0; g < groups.size() && target < 0; g++)
+				{
+					const int to = shiftsTo(g, queue[q]);
+					if (to < 0 || to == over || via[to] >= 0) continue;
+					via[to] = (int)g;
+					queue.push_back(to);
+					if (load[to] + 1. <= data.rootCapacity[to]) target = to;
+				}
+			if (target < 0) break;
+			for (int r = target; r != over; )
+			{
+				const int g = via[r];
+				const int from = roots[g].first == r ? roots[g].last : roots[g].first;
+				splits[g] += from == roots[g].first ? -1 : 1;
+				r = from;
+			}
+			load[over]--;
+			load[target]++;
+		}
+}
+
+} // namespace
+
 std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups,
 	const std::vector < RootPair > * roots)
 {
 	std::vector<int> splits;
-	if (!data.armCapacity) return splits;
+	const bool opensForRoots = roots && data.hasRootBounds && data.ringsBetweenRoots && !data.armCapacity
+		&& std::any_of(data.rootCapacity.begin(), data.rootCapacity.end(), [](double c) { return std::isfinite(c); });
+	if (data.topology != Topology::Ringed) return splits;
 	splits.reserve(groups.size());
+	const size_t N = size_t(data.nbTerminals) + 1;
 	for (size_t g = 0; g < groups.size(); g++)
 	{
 		const auto & group = groups[g];
-		const bool largerFirst = !roots || g >= roots->size() || largerArmFirst((*roots)[g]);
+		const RootPair rp = (roots && g < roots->size()) ? (*roots)[g] : RootPair();
 		double load = 0.;
 		for (int t : group) load += data.inflow[t + 1];
 		double larger = 0.;
-		splits.push_back(optimalRingSplit(data, group, false, largerFirst, load, larger));
+		int split = optimalRingSplit(data, group, false, largerArmFirst(rp), load, larger);
+		// Of two equally balanced splits, which differ by a middle terminal (the last of the first arm), a ring at a
+		// single root opens at the longer of that terminal's links, as OptiWindNet does (loads._ring_split_position)
+		if (rp.first == rp.last && split > 1)
+		{
+			double left = 0.;
+			for (int k = 0; k < split - 1; k++) left += data.inflow[group[k] + 1];
+			const int before = group[split - 2] + 1, middle = group[split - 1] + 1, after = group[split] + 1;
+			if (std::abs(2. * left - load) == std::abs(2. * (left + data.inflow[middle]) - load)
+				&& data.pairLength[before * N + middle] > data.pairLength[middle * N + after])
+				split--;
+		}
+		splits.push_back(split);
 	}
+	if (opensForRoots) openWithinRootCapacities(data, groups, *roots, splits);
 	return splits;
 }
 

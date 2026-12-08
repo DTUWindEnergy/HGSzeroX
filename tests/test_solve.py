@@ -332,3 +332,11 @@ def test_multi_root_per_root_bounds(topology):
         else:
             feeders[r_info] += 1
     assert feeders[0] <= 2 * fpg and feeders[1] >= 2 * fpg
+    assert len(sol.ring_splits) == (len(sol.groups) if topology == 'ringed' else 0)
+    if topology == 'ringed':
+        loads = [0, 0]
+        for grp, (r0, r1), sp in zip(sol.groups, sol.group_roots, sol.ring_splits):
+            loads[r0] += sp
+            loads[r1] += len(grp) - sp
+        assert loads[0] <= 8 and loads[1] <= 20
+        assert sum(loads) == T

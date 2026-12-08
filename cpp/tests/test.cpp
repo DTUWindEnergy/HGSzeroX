@@ -374,6 +374,7 @@ int main()
 			CHECK(!result.best.linkBits.empty());
 			CHECK(result.best.nbLinkBits == prepared->nbLinkBits);
 			const auto decoded = result.best.groups();
+			CHECK(result.best.ringSplits().size() == (topo == Topology::Ringed ? decoded.size() : 0));
 			const double len = checkSolution(problem, decoded);
 			CHECK(std::fabs(len - result.best.length) < 1.e-6);
 
@@ -528,7 +529,34 @@ int main()
 			CHECK(rl.overflow(*prepared) == 0.);
 			CHECK(rl.feeders[0] <= 2 * fpg);
 			CHECK(rl.feeders[1] >= 2 * fpg);
+			const auto splits = result.best.ringSplits();
+			CHECK(splits.size() == (topo == Topology::Ringed ? groups.size() : 0));
 		}
+	});
+
+	run("ring_splits shifts open points along chains of two-root rings to meet root capacities", [&] {
+		// Two rings of 4 terminals from root 0 to root 1, and from root 1 to root 2, each balanced at 2 and 2:
+		// root 0 has room for 1, root 1 for 4, so the first ring moves a terminal to root 1, which passes one on to root 2
+		Problem problem = grid(1, 8, -1., 0., Topology::Ringed, 3);
+		problem.nbRoots = 3;
+		problem.VertexC.resize(8 + 3);
+		problem.VertexC[8] = {-1., 0.};
+		problem.VertexC[9] = {3.5, 3.};
+		problem.VertexC[10] = {8., 0.};
+		problem.d2root.resize(8 * 3);
+		for (int t = 0; t < 8; ++t)
+			for (int r = 0; r < 3; ++r)
+				problem.d2root[size_t(t) * 3 + size_t(r)] = std::hypot(
+					problem.VertexC[t][0] - problem.VertexC[8 + r][0],
+					problem.VertexC[t][1] - problem.VertexC[8 + r][1]);
+		problem.rootCapacity = {1, 4, 10};
+		const auto prepared = prepareProblem(problem);
+		const std::vector < std::vector < int > > groups = {{0, 1, 2, 3}, {4, 5, 6, 7}};
+		const std::vector < RootPair > roots = {{0, 1}, {1, 2}};
+		CHECK(computeRingSplits(*prepared, groups, &roots) == std::vector < int >({1, 1}));
+		// Root 1 with room for 3 only: the rings already leave it as few terminals as they can, with root 0 full
+		problem.rootCapacity = {1, 3, 10};
+		CHECK(computeRingSplits(*prepareProblem(problem), groups, &roots) == std::vector < int >({1, 1}));
 	});
 
 	if (nbFailures > 0)

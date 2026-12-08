@@ -77,7 +77,7 @@ solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for see
 - **`d2root` & multi-root**: pass a 1D `(T,)` array for a single root (`VertexC` of shape `(T + 1, 2)`), or a 2D `(T, R)` array for `R` roots (`VertexC` of shape `(T + R, 2)` with roots in the last `R` rows). `group_roots` gives the 0-based root index of each group in `groups`.
 - **`conflict_pairs`**: `(N, 2)` array of mutually exclusive indices into `links`.
 - **`linkbits`**: packed big-endian `bytes` (`E` terminal-link bits followed by `T * R` feeder bits in terminal-major order `E + t * R + r`, with valid bit count `n_link_bits`) exposed on feasible `Solution` and `PoolEntry` objects. `groups`, `group_roots`, and `ring_splits` are decoded lazily on first access.
-- **Rings (`topology='ringed'`)**: each arm of a ring has capacity `capacity` (total load up to `2 * capacity`). For rings with unequal terminal inflows, `capacity` bounds the load on each side of the open point, and `ring_splits` gives the prefix lengths for the corresponding `groups`.
+- **Rings (`topology='ringed'`)**: each arm of a ring has capacity `capacity` (total load up to `2 * capacity`). For rings with unequal terminal inflows, `capacity` bounds the load on each side of the open point. `ring_splits` gives where each ring opens, as the number of terminals on the first arm of the corresponding `groups`: where the arm loads balance best, except that under root capacities rings between two roots open off-balance where the capacities need them to. Of two equally balanced open points, a ring between two roots leaves the larger arm on the lower-index root, and a ring at a single root opens at the longer link, as OptiWindNet does.
 
 ### Multi-threaded solves
 

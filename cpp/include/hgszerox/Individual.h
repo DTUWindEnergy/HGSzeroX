@@ -137,8 +137,12 @@ private:
 // When outGroupRoots is non-null, fills it with the roots of each decoded group.
 std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits, std::vector < RootPair > * outGroupRoots = nullptr);
 
-// Compute arm-capacity ring splits for a list of 0-based groups (empty if data.armCapacity == 0), at the
-// given roots of each group (all at one root if roots is null).
+// Compute the ring splits (the terminals of the first arm of each ring) of a list of 0-based groups at the
+// given roots of each group (all at one root if roots is null), empty for radial subtrees: where the arm
+// loads balance best, except that under root capacities, rings between two roots open where the capacities need
+// them to (see RootLoads). Of two equally balanced splits, a ring between two roots takes the one whose arm at the
+// lower-index root is larger (see largerArmFirst), and a ring at a single root opens at the longer link, as
+// OptiWindNet does.
 std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups,
 	const std::vector < RootPair > * roots = nullptr);
 
