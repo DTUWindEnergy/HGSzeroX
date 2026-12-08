@@ -106,9 +106,9 @@ struct ThreeBestInsert
 	// Resets the structure (no insertion calculated)
 	void reset()
 	{
-		bestCost[0] = 1.e30; bestLocation[0] = NULL;
-		bestCost[1] = 1.e30; bestLocation[1] = NULL;
-		bestCost[2] = 1.e30; bestLocation[2] = NULL;
+		bestCost[0] = std::numeric_limits<double>::infinity(); bestLocation[0] = NULL;
+		bestCost[1] = std::numeric_limits<double>::infinity(); bestLocation[1] = NULL;
+		bestCost[2] = std::numeric_limits<double>::infinity(); bestLocation[2] = NULL;
 	}
 
 	ThreeBestInsert() { reset(); };
@@ -117,7 +117,7 @@ struct ThreeBestInsert
 // Structured used to keep track of the best SWAP* move
 struct SwapStarElement
 {
-	double moveCost = 1.e30 ;
+	double moveCost = std::numeric_limits<double>::infinity();
 	Node * U = NULL ;
 	Node * bestPositionU = NULL;
 	Node * V = NULL;
@@ -209,6 +209,12 @@ private:
 	{
 		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * penalties.load;
 	}
+	double moveEps = 0.;						// Scale-relative improvement tolerance for the active penalties
+	inline void updateMoveEps()
+	{
+		const double maxPen = std::max({penalties.load * data->maxInflow, penalties.groups, penalties.link, penalties.crossing});
+		moveEps = std::max(data->lengthEps, 1.e-9 * maxPen);
+	}
 	// Same as groupFeederCost, from feederPenalized
 	inline double feederCost(const RouteEnds & ends) const
 	{
@@ -290,9 +296,9 @@ private:
 	// crossingGain: adds the crossing penalty unless the move cannot improve anyway; returns whether it improves
 	inline bool finishEvaluation(double & delta, const LinkChange & change, double crossingGain) const
 	{
-		if (delta - crossingGain > -MY_EPSILON) return false;
+		if (delta - crossingGain > -moveEps) return false;
 		if (hasCrossings) delta += penalties.crossing * crossingDelta(change);
-		return delta < -MY_EPSILON;
+		return delta < -moveEps;
 	}
 
 	// Records an applied move and updates the routes

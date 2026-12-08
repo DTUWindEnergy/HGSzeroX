@@ -190,8 +190,8 @@ class Population
 
    // Accesses the pool: the distinct feasible solutions added to the population since its construction
    // that fewer than ap.poolDepth others dominate (with ap.poolDepth = 1, the Pareto front), ordered by
-   // increasing length, the shortest first (with the length of getBestFound, up to MY_EPSILON). A
-   // solution dominates another if it is no longer (up to MY_EPSILON) and has no more blockage (the
+   // increasing length, the shortest first (with the length of getBestFound, up to lengthEps). A
+   // solution dominates another if it is no longer (up to lengthEps) and has no more blockage (the
    // sum of the blockage of its links); of two solutions equal in both, the earlier one dominates the
    // later one. When more than ap.poolSize solutions qualify, the longest ones are left out.
    // Blockage measures how much the links obstruct the straight lines from the terminals to the root,

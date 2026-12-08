@@ -51,10 +51,10 @@ int Split::splitUnlimited(bool isLoadBounded)
 	const int T = params.nbTerminals;
 	nbGroups[0] = 0;
 	potential[0] = 0.;
-	for (int j = 1; j <= T; j++) potential[j] = 1.e30;
+	for (int j = 1; j <= T; j++) potential[j] = std::numeric_limits<double>::infinity();
 	for (int i = 0; i < T; i++)
 	{
-		if (potential[i] > 1.e29) continue;
+		if (!std::isfinite(potential[i])) continue;
 		forEachGroup(i, isLoadBounded, [&](int j, double cost) {
 			if (potential[i] + cost < potential[j])
 			{
@@ -64,7 +64,7 @@ int Split::splitUnlimited(bool isLoadBounded)
 			}
 		});
 	}
-	return (potential[T] > 1.e29) ? -1 : nbGroups[T];
+	return !std::isfinite(potential[T]) ? -1 : nbGroups[T];
 }
 
 bool Split::splitLimited(int maxK, bool isLoadBounded)
@@ -75,13 +75,13 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 	pred.resize(potential.size());
 	for (int k = 0; k <= maxK; k++)
 		for (int j = 0; j <= T; j++)
-			potential[k * N + j] = 1.e30;
+			potential[k * N + j] = std::numeric_limits<double>::infinity();
 	potential[0] = 0.;
 	for (int k = 0; k < maxK; k++)
 		for (int i = k; i < T; i++)
 		{
 			const double base = potential[k * N + i];
-			if (base > 1.e29) continue;
+			if (!std::isfinite(base)) continue;
 			forEachGroup(i, isLoadBounded, [&](int j, double cost) {
 				double & target = potential[(k + 1) * N + j];
 				if (base + cost < target)
@@ -93,7 +93,7 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 		}
 	bool isReached = false;
 	for (int k = 1; k <= maxK; k++)
-		if (potential[k * N + T] < 1.e29)
+		if (std::isfinite(potential[k * N + T]))
 		{
 			isReached = true;
 			potential[k * N + T] += params.penalties.groups * std::max<int>(0, params.d().groupsMin - k);
@@ -147,7 +147,7 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, bool evaluate)
 		throw std::runtime_error("Split found no way of cutting the giant tour into groups: this should not occur in HGS");
 	int bestK = -1;
 	for (int k = 1; k <= maxK; k++)
-		if (potential[k * N + T] < 1.e29 && (bestK < 0 || potential[k * N + T] < potential[bestK * N + T]))
+		if (std::isfinite(potential[k * N + T]) && (bestK < 0 || potential[k * N + T] < potential[bestK * N + T]))
 			bestK = k;
 	fill(bestK, T, [&](int k, int end) { return pred[k * N + end]; });
 	if (evaluate || data.armCapacity) indiv.evaluateCompleteCost(params);
@@ -156,7 +156,7 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, bool evaluate)
 Split::Split(const Params & params): params(params)
 {
 	const int N = params.nbTerminals + 1;
-	potential = std::vector < double >(N, 1.e30);
+	potential = std::vector < double >(N, std::numeric_limits<double>::infinity());
 	pred = std::vector < int >(N, 0);
 	tour = std::vector < int >(N, 0);
 	prefixLinkCost = std::vector < double >(N, 0.);

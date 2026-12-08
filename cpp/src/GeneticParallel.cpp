@@ -121,7 +121,7 @@ struct Job
 	std::vector < const Individual * > feasibleMembers;		// Population at dispatch
 	std::vector < const Individual * > infeasibleMembers;
 
-	double outputThreshold = 1.e30;					// Population::outputThreshold at dispatch
+	double outputThreshold = std::numeric_limits<double>::infinity();					// Population::outputThreshold at dispatch
 	std::shared_ptr < const std::vector < uint64_t > > repairedCrossingHashes; // Snapshot at dispatch
 
 	// Written by the worker

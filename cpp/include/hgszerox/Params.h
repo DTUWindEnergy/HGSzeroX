@@ -33,6 +33,7 @@ SOFTWARE.*/
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <ostream>
 #include <random>
@@ -40,7 +41,6 @@ SOFTWARE.*/
 #include <string>
 #include <vector>
 
-#define MY_EPSILON 0.00001 // Precision parameter, used to avoid numerical instabilities
 #define PI 3.14159265359
 
 // Electrical topology of the groups: a radial subtree is a path from the root through its terminals,
@@ -99,6 +99,7 @@ struct ProblemData
 	double totalInflow;
 	double maxInflow;
 	double maxLength;									// Longest available link or feeder
+	double lengthEps = 0.;								// Scale-relative length tolerance (1e-9 * maxLength)
 	bool hasCrossings;									// Whether any two links cross
 
 	std::vector < double > inflow;						// [i] for i in 1..T (inflow[0] = 0)

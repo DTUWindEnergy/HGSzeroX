@@ -95,7 +95,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		eval.loadViolation += std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load);
 	}
 	eval.groupsShortfall = std::max<int>(0, data.groupsMin - eval.nbGroups);
-	eval.isSearchFeasible = (eval.loadViolation < MY_EPSILON && eval.groupsShortfall == 0 && eval.nbUnavailable == 0);
+	eval.isSearchFeasible = (eval.loadViolation == 0. && eval.groupsShortfall == 0 && eval.nbUnavailable == 0);
 
 	// Maintain LinkBits for search-feasible individuals, and successors/predecessors otherwise
 	if (eval.isSearchFeasible)
@@ -288,7 +288,7 @@ void Individual::allocateChromosomes(const Params & params)
 	chromR = std::vector < std::vector <int> >(params.maxGroups);
 	chromT.clear();
 	chromT.reserve(params.nbTerminals);
-	eval.penalizedCost = 1.e30;
+	eval.penalizedCost = std::numeric_limits<double>::infinity();
 }
 
 void Individual::initFromGroups(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible)
@@ -333,7 +333,7 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 	{
 		std::ostringstream reason;
 		reason << "Input solution is infeasible:";
-		if (eval.loadViolation >= MY_EPSILON) reason << " group loads outside the bounds by " << eval.loadViolation << ";";
+		if (eval.loadViolation > 0.) reason << " group loads outside the bounds by " << eval.loadViolation << ";";
 		if (eval.groupsShortfall > 0)
 			reason << " " << params.d().feedersPerGroup() * eval.groupsShortfall << " feeder(s) short of the minimum;";
 		if (eval.nbUnavailable > 0) reason << " " << eval.nbUnavailable << " connection(s) not available;";

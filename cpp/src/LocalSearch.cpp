@@ -5,6 +5,7 @@
 void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 {
 	this->penalties = penalties;
+	updateMoveEps();
 	hasCrossings = params.d().hasCrossings && penalties.crossing > 0.;
 	nbRuns++;
 	CostMatrix * matrix = NULL;
@@ -768,13 +769,13 @@ bool LocalSearch::swapStar()
 			myBestSwapStar = mySwapStar;
 	}
 
-	if (myBestSwapStar.moveCost > -MY_EPSILON) return false;
+	if (myBestSwapStar.moveCost > -moveEps) return false;
 
 	// The evaluation above approximates the feeders when a move changes both an end of a route and its
 	// neighbor, and ignores the crossings: the selected move is priced exactly before it is applied
 	LinkChange change;
 	const double delta = exactSwapStarCost(myBestSwapStar, change);
-	if (delta > -MY_EPSILON) return false;
+	if (delta > -moveEps) return false;
 
 	// Applying the best move in case of improvement
 	if (myBestSwapStar.bestPositionU != NULL) insertNode(myBestSwapStar.U, myBestSwapStar.bestPositionU);

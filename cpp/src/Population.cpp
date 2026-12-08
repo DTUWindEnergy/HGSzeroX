@@ -61,7 +61,7 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 {
 	if (updateFeasible)
 	{
-		listFeasibilityLoad.push(indiv.eval.loadViolation < MY_EPSILON);
+		listFeasibilityLoad.push(indiv.eval.loadViolation == 0.);
 		listFeasibilityGroups.push(indiv.eval.groupsShortfall == 0);
 		listFeasibilityLinks.push(indiv.eval.nbUnavailable == 0);
 	}
@@ -83,15 +83,16 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 			if (known != knownDistances->end() && known->first == myIndividual2) myDistance = known->second;
 		}
 		if (myDistance < 0.) myDistance = brokenPairsDistance(*myIndividual,*myIndividual2);
-		if (myDistance < MY_EPSILON) hasClone = true;
+		if (myDistance < 1.e-9) hasClone = true;
 		insertByProximity(myIndividual2->indivsPerProximity, { myDistance, myIndividual });
 		insertByProximity(myIndividual->indivsPerProximity, { myDistance, myIndividual2 });
 	}
 	if (hasClone) nbClonesInserted++;
 
 	// Identify the correct location in the subpopulation and insert the individual
+	const double eps = params.d().lengthEps;
 	int place = (int)subpop.size();
-	while (place > 0 && subpop[place - 1]->eval.penalizedCost > indiv.eval.penalizedCost - MY_EPSILON) place--;
+	while (place > 0 && subpop[place - 1]->eval.penalizedCost > indiv.eval.penalizedCost - eps) place--;
 	subpop.emplace(subpop.begin() + place, myIndividual);
 
 	// Trigger a survivor selection if the maximum subpopulation size is exceeded
@@ -111,7 +112,7 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 	}
 
 	// Track best solution of the search
-	if (indiv.eval.isSearchFeasible && indiv.eval.penalizedCost < bestSolutionRestart.eval.penalizedCost - MY_EPSILON)
+	if (indiv.eval.isSearchFeasible && indiv.eval.penalizedCost < bestSolutionRestart.eval.penalizedCost - eps)
 	{
 		bestSolutionRestart = indiv; // Copy
 		return true;
@@ -123,7 +124,7 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 void Population::offerOutput(const Individual & indiv)
 {
 	offerToPool(indiv);
-	if (!bestSolutionOverall.eval.isFeasible || indiv.eval.length < bestSolutionOverall.eval.length - MY_EPSILON)
+	if (!bestSolutionOverall.eval.isFeasible || indiv.eval.length < bestSolutionOverall.eval.length - params.d().lengthEps)
 	{
 		bestSolutionOverall = indiv;
 		bestSolutionOverall.discoveryTime = params.elapsedSeconds();
@@ -134,7 +135,7 @@ double Population::outputThreshold() const
 {
 	// Detours are a small part of the length, so a solution much longer than the best one cannot be
 	// shorter than it once detoured: only those within 1% of the best are worth repairing
-	double threshold = ((int)feasiblePool.size() >= params.ap.poolSize) ? feasiblePool.back().length : 1.e30;
+	double threshold = ((int)feasiblePool.size() >= params.ap.poolSize) ? feasiblePool.back().length : std::numeric_limits<double>::infinity();
 	if (bestSolutionOverall.eval.isFeasible) threshold = std::min<double>(threshold, 1.01 * bestSolutionOverall.eval.length);
 	return threshold;
 }
@@ -213,10 +214,10 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	Individual * worstIndividual = NULL;
 	int worstIndividualPosition = -1;
 	bool isWorstIndividualClone = false;
-	double worstIndividualBiasedFitness = -1.e30;
+	double worstIndividualBiasedFitness = -std::numeric_limits<double>::infinity();
 	for (int i = 1; i < (int)pop.size(); i++)
 	{
-		bool isClone = (averageBrokenPairsDistanceClosest(*pop[i],1) < MY_EPSILON); // A distance equal to 0 indicates that a clone exists
+		bool isClone = (averageBrokenPairsDistanceClosest(*pop[i],1) < 1.e-9); // A distance equal to 0 indicates that a clone exists
 		if ((isClone && !isWorstIndividualClone) || (isClone == isWorstIndividualClone && pop[i]->biasedFitness > worstIndividualBiasedFitness))
 		{
 			worstIndividualBiasedFitness = pop[i]->biasedFitness;
@@ -372,15 +373,16 @@ void Population::offerToPool(const Individual & indiv)
 	const double length = indiv.eval.length;
 	const double blockage = indiv.eval.blockage;
 	if ((int)feasiblePool.size() >= params.ap.poolSize && length > feasiblePool.back().length) return;
-	auto dominates = [](double lenA, double blkA, double lenB, double blkB) { return lenA <= lenB + MY_EPSILON && blkA <= blkB; };
+	const double eps = params.d().lengthEps;
+	auto dominates = [eps](double lenA, double blkA, double lenB, double blkB) { return lenA <= lenB + eps && blkA <= blkB; };
 
 	// Members are shorter first, so only those up to the length of indiv may dominate it
 	int nbDominating = 0;
 	for (const PoolRecord & member : feasiblePool)
 	{
-		if (member.length > length + MY_EPSILON) break;
+		if (member.length > length + eps) break;
 		if (!dominates(member.length, member.blockage, length, blockage)) continue;
-		if (member.length > length - MY_EPSILON && member.blockage == blockage && member.linkBits == indiv.linkBits)
+		if (member.length > length - eps && member.blockage == blockage && member.linkBits == indiv.linkBits)
 			return;
 		if (++nbDominating >= params.ap.poolDepth) return;
 	}

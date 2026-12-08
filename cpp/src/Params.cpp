@@ -206,9 +206,10 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within feedersMax and capacity.");
 	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill the groups of feedersMin to their minimum load.");
 
-	// Safeguard against numerical instability: the penalties are bounded in absolute terms
-	if (D.maxLength < 0.1 || D.maxLength > 100000)
+	// Safeguard against zero/subnormal or overflow length scales
+	if (D.maxLength < 1.e-100 || D.maxLength > 1.e100)
 		throw std::invalid_argument("The lengths are of very small or large scale. This could impact numerical stability. Please rescale the problem and run again.");
+	D.lengthEps = 1.e-9 * D.maxLength;
 	return data;
 }
 

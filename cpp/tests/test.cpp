@@ -163,8 +163,9 @@ static void checkPool(const Result & result, int poolSize, int poolDepth)
 	{
 		if (i > 0) CHECK(result.pool[i - 1].first <= result.pool[i].first);
 		int nbDominating = 0;
+		const double eps = 1.e-8 * std::max(1., result.eval.length);
 		for (size_t j = 0; j < result.pool.size(); j++)
-			if (i != j && result.pool[j].first <= result.pool[i].first + MY_EPSILON && result.pool[j].second <= result.pool[i].second)
+			if (i != j && result.pool[j].first <= result.pool[i].first + eps && result.pool[j].second <= result.pool[i].second)
 				nbDominating++;
 		CHECK(nbDominating < poolDepth);
 	}
@@ -415,6 +416,25 @@ int main()
 		for (auto [e, f] : problem.conflictPairs)
 			if (used.count(e) && used.count(f)) expected.insert({std::min(e, f), std::max(e, f)});
 		CHECK(counted == (int)expected.size());
+	});
+
+	run("scale-free tolerances produce identical relative lengths across coordinate scales", [&] {
+		Problem base = grid(5, 5, 2.0, -1.0, Topology::Radial, 5, 0.2);
+		AlgorithmParameters scAp = ap;
+		scAp.nbIter = 400;
+		scAp.seed = 7;
+		Result ref = solve(base, scAp);
+		CHECK(ref.eval.isFeasible);
+		for (double scale : {1.e-4, 1.e6})
+		{
+			Problem scaled = base;
+			for (auto & pt : scaled.VertexC) { pt[0] *= scale; pt[1] *= scale; }
+			for (double & d : scaled.d2root) d *= scale;
+			for (double & l : scaled.linkLength) l *= scale;
+			Result res = solve(scaled, scAp);
+			CHECK(res.eval.isFeasible);
+			CHECK(std::fabs(res.eval.length / scale - ref.eval.length) < 1.e-6 * ref.eval.length);
+		}
 	});
 
 	if (nbFailures > 0)
