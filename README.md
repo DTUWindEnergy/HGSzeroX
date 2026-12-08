@@ -2,7 +2,7 @@
 
 **Hybrid Genetic Search for capacitated, non-crossing collection and distribution networks**
 
-`HGSzeroX` (`hgszerox`) solves single-root network design problems where `T` terminals (numbered from `0`) are partitioned into radial subtrees (paths from the root) or rings (cycles through the root). Each group is an ordered sequence of terminals joined by links and connected to the root by feeders: a subtree by one feeder, at the end listed first; a ring by one feeder at each end.
+`HGSzeroX` (`hgszerox`) solves single- and multi-root network design problems where `T` terminals (numbered from `0`) are partitioned into radial subtrees (paths from a root) or rings (cycles through a root). Each group is an ordered sequence of terminals joined by links and connected to a root by feeders: a subtree by one feeder, at the end listed first; a ring by one feeder at each end (attached to the same root).
 
 Only the given links and finite feeders may be used, no two links in `conflict_pairs` may both be used, and the number of groups and their loads must stay within the given bounds. The search penalizes solutions that break these rules and never returns one as feasible.
 
@@ -74,8 +74,9 @@ solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for see
 
 ### Representation details
 
+- **`d2root` & multi-root**: pass a 1D `(T,)` array for a single root (`VertexC` of shape `(T + 1, 2)`), or a 2D `(T, R)` array for `R` roots (`VertexC` of shape `(T + R, 2)` with roots in the last `R` rows). `group_roots` gives the 0-based root index of each group in `groups`.
 - **`conflict_pairs`**: `(N, 2)` array of mutually exclusive indices into `links`.
-- **`linkbits`**: packed big-endian `bytes` (`E` terminal-link bits followed by `T` feeder bits, with valid bit count `n_link_bits`) exposed on feasible `Solution` and `PoolEntry` objects. `groups` and `ring_splits` are decoded lazily on first access.
+- **`linkbits`**: packed big-endian `bytes` (`E` terminal-link bits followed by `T * R` feeder bits in terminal-major order `E + t * R + r`, with valid bit count `n_link_bits`) exposed on feasible `Solution` and `PoolEntry` objects. `groups`, `group_roots`, and `ring_splits` are decoded lazily on first access.
 - **Rings (`topology='ringed'`)**: each arm of a ring has capacity `capacity` (total load up to `2 * capacity`). For rings with unequal terminal inflows, `capacity` bounds the load on each side of the open point, and `ring_splits` gives the prefix lengths for the corresponding `groups`.
 
 ### Multi-threaded solves

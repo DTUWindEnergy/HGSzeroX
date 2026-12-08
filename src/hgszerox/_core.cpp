@@ -70,6 +70,16 @@ NB_MODULE(_core, m) {
             return nb::bytes(reinterpret_cast<const char*>(self.linkBits.data()), self.linkBits.size());
         })
         .def_prop_ro("groups", [](const SolutionEntry& self) { return self.groups(); })
+        // A root per radial subtree; for rings, the roots of the first and of the last terminal
+        .def_prop_ro("group_roots", [](const SolutionEntry& self) {
+            nb::list roots;
+            const bool ringed = self.problemData && self.problemData->topology == Topology::Ringed;
+            for (const RootPair& pair : self.groupRoots()) {
+                if (ringed) roots.append(nb::make_tuple(pair.first, pair.last));
+                else roots.append(pair.first);
+            }
+            return roots;
+        })
         .def_prop_ro("ring_splits", [](const SolutionEntry& self) { return self.ringSplits(); });
 
     // Read-only: without the GIL, a write racing a read would be a data race on the members.
@@ -112,8 +122,9 @@ NB_MODULE(_core, m) {
     });
 
     nb::class_<Prepared>(m, "PreparedProblem")
-        .def_prop_ro("n_link_bits", [](const Prepared& p) { return p.data->nbLinkBits; });
-    m.def("prepare", [](CoordArray VertexC, DoubleArray d2root, LinkArray links, DoubleArray link_length,
+        .def_prop_ro("n_link_bits", [](const Prepared& p) { return p.data->nbLinkBits; })
+        .def_prop_ro("nb_roots", [](const Prepared& p) { return p.data->nbRoots; });
+    m.def("prepare", [](CoordArray VertexC, DoubleArray d2root, int nb_roots, LinkArray links, DoubleArray link_length,
                       DoubleArray link_blockage, LinkArray conflicts, IntArray inflow,
                       bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub) {
         auto checked = [](int64_t value) {
@@ -122,10 +133,10 @@ NB_MODULE(_core, m) {
         };
         Problem problem;
         problem.topology = ringed ? Topology::Ringed : Topology::Radial;
-        const size_t T = d2root.shape(0);
+        problem.nbRoots = nb_roots;
         problem.VertexC.resize(VertexC.shape(0));
         for (size_t i = 0; i < VertexC.shape(0); i++) problem.VertexC[i] = {VertexC(i, 0), VertexC(i, 1)};
-        problem.d2root.assign(d2root.data(), d2root.data() + T);
+        problem.d2root.assign(d2root.data(), d2root.data() + d2root.shape(0));
         problem.links.resize(links.shape(0));
         for (size_t e = 0; e < links.shape(0); e++) problem.links[e] = {checked(links(e, 0)), checked(links(e, 1))};
         problem.linkLength.assign(link_length.data(), link_length.data() + link_length.shape(0));
@@ -141,7 +152,7 @@ NB_MODULE(_core, m) {
         nb::gil_scoped_release release;
         return Prepared{prepareProblem(problem)};
     },
-    nb::arg("VertexC"), nb::arg("d2root"), nb::arg("links"), nb::arg("link_length"),
+    nb::arg("VertexC"), nb::arg("d2root"), nb::arg("nb_roots"), nb::arg("links"), nb::arg("link_length"),
     nb::arg("link_blockage"), nb::arg("conflicts"), nb::arg("inflow"),
     nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),
     nb::arg("feeders_lb"), nb::arg("feeders_ub"));

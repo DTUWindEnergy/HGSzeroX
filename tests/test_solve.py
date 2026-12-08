@@ -256,3 +256,46 @@ def test_linkbits_export_and_warmstart_roundtrip(topology):
 
     with pytest.raises(ValueError, match='Input linkbits'):
         hgszerox.solve_prepared(p, initial_linkbits=[b'\xff'], seed=1, nb_iter=10)
+
+
+@pytest.mark.parametrize('topology', ['radial', 'ringed'])
+def test_multi_root_solve_and_linkbits_roundtrip(topology):
+    VertexC, _, links, link_length, crossings = grid(4, 6, ROOT, 0.1)
+    T = len(VertexC) - 1
+    roots = np.array([[-1.5, 1.5], [6.5, 1.5]])
+    vc_mr = np.vstack((VertexC[:T], roots))
+    d2root = np.hypot(
+        vc_mr[:T, 0:1] - roots[:, 0],
+        vc_mr[:T, 1:2] - roots[:, 1],
+    )
+    p = hgszerox.prepare_problem(
+        vc_mr, d2root, links, link_length, conflict_pairs=crossings,
+        capacity=4, topology=topology,
+    )
+    assert p.nb_roots == 2
+    assert p.n_link_bits == len(links) + T * 2
+    sol = hgszerox.solve_prepared(p, seed=1, nb_iter=300)
+    assert sol.feasible and sol.linkbits is not None
+    assert len(sol.group_roots) == len(sol.groups)
+    used_roots = (
+        {r for pair in sol.group_roots for r in pair}
+        if topology == 'ringed'
+        else set(sol.group_roots)
+    )
+    assert used_roots == {0, 1}
+    # Verify terminal-major feeder bit layout: E + t * R + r
+    E = len(links)
+    raw = sol.linkbits
+    def bit_set(pos):
+        return bool(raw[pos >> 3] & (0x80 >> (pos & 7)))
+    for grp, r_info in zip(sol.groups, sol.group_roots):
+        if topology == 'ringed':
+            r_first, r_last = r_info
+            assert bit_set(E + grp[0] * 2 + r_first)
+            assert bit_set(E + grp[-1] * 2 + r_last)
+        else:
+            assert bit_set(E + grp[0] * 2 + r_info)
+    seeded = hgszerox.solve_prepared(
+        p, initial_linkbits=[sol.linkbits], seed=2, nb_iter=300,
+    )
+    assert seeded.feasible and seeded.length <= sol.length + 1e-6

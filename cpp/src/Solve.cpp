@@ -11,10 +11,23 @@ std::vector<std::vector<int>> SolutionEntry::groups() const
 	return directGroups;
 }
 
+std::vector<RootPair> SolutionEntry::groupRoots() const
+{
+	if (!linkBits.empty() && problemData)
+	{
+		const LinkBits bits = LinkBits::unpackBigEndian(linkBits.data(), linkBits.size(), nbLinkBits);
+		std::vector<RootPair> roots;
+		decodeGroupsFromLinkBits(*problemData, bits, &roots);
+		return roots;
+	}
+	return directGroupRoots;
+}
+
 std::vector<int> SolutionEntry::ringSplits() const
 {
 	if (!problemData) return {};
-	return computeRingSplits(*problemData, groups());
+	const std::vector<RootPair> roots = groupRoots();
+	return computeRingSplits(*problemData, groups(), &roots);
 }
 
 SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const AlgorithmParameters & options,
@@ -44,7 +57,10 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 			entry.nbLinkBits = individual.linkBits.nBits;
 		}
 		else
+		{
 			entry.directGroups = individual.groups(params);
+			entry.directGroupRoots = individual.groupRoots(params);
+		}
 		return entry;
 	};
 	auto makeEntryFromPool = [&](const PoolRecord & record) {

@@ -8,12 +8,16 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 {
 	auto data = std::make_shared < ProblemData >();
 	ProblemData & D = *data;
-	const int T = (int)problem.d2root.size();
-	if (problem.d2root.size() > 46339)
+	const int R = problem.nbRoots;
+	if (R < 1) throw std::invalid_argument("The problem must have at least one root.");
+	if (problem.d2root.size() % size_t(R) != 0)
+		throw std::invalid_argument("d2root length must be a multiple of nbRoots.");
+	const int T = (int)(problem.d2root.size() / size_t(R));
+	if (T > 46339)
 		throw std::invalid_argument("Too many terminals for dense matrix indices.");
 	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
-	if ((int)problem.VertexC.size() != T + 1)
-		throw std::invalid_argument("VertexC must have one row per terminal plus one for the root (" + std::to_string(T + 1) + "), got " + std::to_string(problem.VertexC.size()) + ".");
+	if ((int)problem.VertexC.size() != T + R)
+		throw std::invalid_argument("VertexC must have one row per terminal plus one per root (" + std::to_string(T + R) + "), got " + std::to_string(problem.VertexC.size()) + ".");
 	if (!problem.inflow.empty() && (int)problem.inflow.size() != T)
 		throw std::invalid_argument("inflow must have one entry per terminal.");
 	if (problem.linkLength.size() != problem.links.size())
@@ -24,9 +28,10 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	D.topology = problem.topology;
 	if (problem.capacity < 1) throw std::invalid_argument("capacity must be at least 1.");
 	D.nbTerminals = T;
+	D.nbRoots = R;
 	const int N = T + 1;
 
-	// Terminals, then root, in the rows of VertexC: only used to price connections that are not available
+	// Terminals, then roots, in the rows of VertexC: only used to price connections that are not available
 	for (const auto & point : problem.VertexC)
 		if (!std::isfinite(point[0]) || !std::isfinite(point[1])) throw std::invalid_argument("Coordinates must be finite.");
 	D.inflow.assign(N, 0.);
@@ -47,18 +52,39 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	// Straight-line length between rows a and b of VertexC: the price of a connection that is not available
 	auto straight = [&](size_t a, size_t b) { return std::hypot(problem.VertexC[a][0] - problem.VertexC[b][0], problem.VertexC[a][1] - problem.VertexC[b][1]); };
 
-	// Feeders
+	// Feeders (terminal-major [i * R + r] for internal terminal i in 1..T and root r in 0..R-1)
 	D.maxLength = 0.;
-	D.feederLength.assign(N, 0.);
-	D.isFeederAvailable.assign(N, 0);
+	D.feederLength.assign(size_t(N) * size_t(R), 0.);
+	D.isFeederAvailable.assign(size_t(N) * size_t(R), 0);
+	D.bestRoot.assign(N, 0);
+	D.bestFeederLength.assign(N, 0.);
+	D.hasAvailableFeeder.assign(N, 0);
 	for (int t = 0; t < T; t++)
 	{
 		const int i = t + 1;
-		const double length = problem.d2root[t];
-		if (std::isnan(length) || length < 0.) throw std::invalid_argument("The d2root of terminal " + std::to_string(t) + " must be non-negative or +inf.");
-		D.isFeederAvailable[i] = std::isfinite(length);
-		D.feederLength[i] = std::isfinite(length) ? length : straight(size_t(t), size_t(T));
-		if (D.isFeederAvailable[i]) D.maxLength = std::max<double>(D.maxLength, length);
+		int bestR = 0;
+		bool bestAvail = false;
+		double bestLen = std::numeric_limits<double>::infinity();
+		for (int r = 0; r < R; r++)
+		{
+			const double length = problem.d2root[size_t(t) * size_t(R) + size_t(r)];
+			if (std::isnan(length) || length < 0.)
+				throw std::invalid_argument("The d2root of terminal " + std::to_string(t) + " must be non-negative or +inf.");
+			const bool avail = std::isfinite(length);
+			const double len = avail ? length : straight(size_t(t), size_t(T + r));
+			D.isFeederAvailable[size_t(i) * size_t(R) + size_t(r)] = avail;
+			D.feederLength[size_t(i) * size_t(R) + size_t(r)] = len;
+			if (avail) D.maxLength = std::max<double>(D.maxLength, length);
+			if (r == 0 || (avail != bestAvail ? avail : len < bestLen))
+			{
+				bestR = r;
+				bestAvail = avail;
+				bestLen = len;
+			}
+		}
+		D.bestRoot[i] = bestR;
+		D.bestFeederLength[i] = bestLen;
+		D.hasAvailableFeeder[i] = bestAvail;
 	}
 
 	// Pairs of terminals: straight-line lengths, then the links.
@@ -76,7 +102,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		}
 	const int E = (int)problem.links.size();
 	D.nbLinks = E;
-	D.nbLinkBits = E + T;
+	D.nbLinkBits = E + T * R;
 	D.linkU.resize(E);
 	D.linkV.resize(E);
 	D.linkBlockage.assign(E, 0.);

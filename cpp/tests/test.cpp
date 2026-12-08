@@ -437,6 +437,59 @@ int main()
 		}
 	});
 
+	run("multi-root radial and ringed routing with LinkBits round-trip", [&] {
+		for (Topology topo : {Topology::Radial, Topology::Ringed})
+		{
+			Problem problem = grid(4, 6, -1.5, 1.5, topo, 4, 0.2);
+			// Replace single root with two roots on opposite sides of the 4x6 grid
+			const int T = 4 * 6;
+			problem.nbRoots = 2;
+			problem.VertexC.resize(T + 2);
+			problem.VertexC[T] = {-1.5, 1.5};
+			problem.VertexC[T + 1] = {6.5, 1.5};
+			problem.d2root.resize(size_t(T) * 2);
+			for (int t = 0; t < T; ++t)
+			{
+				for (int r = 0; r < 2; ++r)
+					problem.d2root[size_t(t) * 2 + size_t(r)] = std::hypot(
+						problem.VertexC[t][0] - problem.VertexC[T + r][0],
+						problem.VertexC[t][1] - problem.VertexC[T + r][1]);
+			}
+			auto prepared = prepareProblem(problem);
+			CHECK(prepared->nbRoots == 2);
+			CHECK(prepared->nbLinkBits == (int)problem.links.size() + T * 2);
+			AlgorithmParameters options = ap;
+			options.nbIter = 400;
+			auto result = solveProblem(prepared, options);
+			CHECK(result.feasible);
+			CHECK(!result.best.linkBits.empty());
+			const auto groups = result.best.groups();
+			const auto roots = result.best.groupRoots();
+			CHECK(groups.size() == roots.size());
+			bool saw0 = false, saw1 = false;
+			for (const RootPair & rp : roots)
+			{
+				CHECK((rp.first == 0 || rp.first == 1) && (rp.last == 0 || rp.last == 1));
+				if (rp.first == 0 || rp.last == 0) saw0 = true;
+				if (rp.first == 1 || rp.last == 1) saw1 = true;
+			}
+			CHECK(saw0 && saw1);
+
+			// Warm-start round-trip via multi-root LinkBits and multi-threaded determinism
+			auto seeded = solveProblem(prepared, options, {}, {result.best.linkBits});
+			CHECK(seeded.feasible);
+			CHECK(seeded.best.length <= result.best.length + 1.e-6);
+
+			AlgorithmParameters par2 = options; par2.numThreads = 2;
+			AlgorithmParameters par4 = options; par4.numThreads = 4;
+			auto r2 = solveProblem(prepared, par2);
+			auto r4 = solveProblem(prepared, par4);
+			CHECK(r2.feasible && r4.feasible);
+			CHECK(std::fabs(r2.best.length - r4.best.length) < 1.e-9);
+			CHECK(r2.best.linkBits == r4.best.linkBits);
+		}
+	});
+
 	if (nbFailures > 0)
 	{
 		std::cout << nbFailures << " test(s) failed" << std::endl;

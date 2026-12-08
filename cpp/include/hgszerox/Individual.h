@@ -26,6 +26,16 @@ SOFTWARE.*/
 #include "LinkBits.h"
 #include "Params.h"
 
+// The roots of the feeders of a group: those of its first and of its last terminal (for a radial subtree,
+// both the root of its single feeder)
+struct RootPair
+{
+	int first = 0;
+	int last = 0;
+	bool operator==(const RootPair & other) const { return first == other.first && last == other.last; }
+	bool operator!=(const RootPair & other) const { return !(*this == other); }
+};
+
 struct EvalIndiv
 {
 	static constexpr int UNKNOWN_CROSSINGS = -1;
@@ -75,6 +85,9 @@ public:
   // feeder if both or neither are
   std::vector < std::vector < int > > groups(const Params & params) const;
 
+  // The roots of each group in groups(params)
+  std::vector < RootPair > groupRoots(const Params & params) const;
+
   // Constructor of an empty individual with allocated route slots
   Individual(const Params & params);
 
@@ -93,29 +106,39 @@ private:
 };
 
 // Reconstruct canonical 0-based groups from a valid LinkBits encoding (fed end first; rings oriented with front < back).
-std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits);
+// When outGroupRoots is non-null, fills it with the roots of each decoded group.
+std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits, std::vector < RootPair > * outGroupRoots = nullptr);
 
-// Compute arm-capacity ring splits for a list of 0-based groups (empty if data.armCapacity == 0).
-std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups);
+// Compute arm-capacity ring splits for a list of 0-based groups (empty if data.armCapacity == 0), at the
+// given roots of each group (all at one root if roots is null).
+std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups,
+	const std::vector < RootPair > * roots = nullptr);
 
-// Feeder cost of a group from its first and last terminals (internal indices) and its size: for a
-// radial subtree, the cheaper of the available feeders of its ends (with linkPenalty added if neither
-// is available); for a ring, the feeders of both ends (twice the same one if it has a single terminal)
-inline double groupFeederCost(const ProblemData & data, int first, int last, int nbTerminals, double linkPenalty)
-{
-	if (nbTerminals == 0) return 0.;
-	const double costFirst = data.feederLength[first] + (data.isFeederAvailable[first] ? 0. : linkPenalty);
-	const double costLast = data.feederLength[last] + (data.isFeederAvailable[last] ? 0. : linkPenalty);
-	if (data.topology == Topology::Ringed) return costFirst + costLast;
-	if (nbTerminals == 1) return costFirst;
-	if (data.isFeederAvailable[first] != data.isFeederAvailable[last]) return data.isFeederAvailable[first] ? costFirst : costLast;
-	return std::min<double>(costFirst, costLast);
-}
+// Whether the first arm of a ring at these roots takes the larger load when two splits of the ring are
+// equally balanced: in a ring between two roots, the arm of the lower-index root does, so that the split
+// does not depend on the direction the ring is listed in
+inline bool largerArmFirst(RootPair roots) { return roots.first <= roots.last; }
 
 // Whether a radial subtree with these ends is connected at its last terminal rather than its first
 inline bool isFedAtLast(const ProblemData & data, int first, int last)
 {
-	if (data.isFeederAvailable[first] != data.isFeederAvailable[last]) return data.isFeederAvailable[last];
-	return data.feederLength[last] < data.feederLength[first];
+	if (data.hasAvailableFeeder[first] != data.hasAvailableFeeder[last]) return data.hasAvailableFeeder[last];
+	return data.bestFeederLength[last] < data.bestFeederLength[first];
+}
+
+// Feeder cost of a group from its first and last terminals (internal indices) and its size: for a
+// radial subtree, the cheaper of the available feeders of its ends across all roots (with linkPenalty
+// added if neither end has an available feeder); for a ring, the cheapest feeder of each end, to any root
+// (twice the same one if it has a single terminal)
+inline double groupFeederCost(const ProblemData & data, int first, int last, int nbTerminals, double linkPenalty)
+{
+	if (nbTerminals == 0) return 0.;
+	const double costFirst = data.bestFeederLength[first] + (data.hasAvailableFeeder[first] ? 0. : linkPenalty);
+	const double costLast = data.bestFeederLength[last] + (data.hasAvailableFeeder[last] ? 0. : linkPenalty);
+	if (data.topology == Topology::Ringed) return costFirst + costLast;
+	if (nbTerminals == 1) return costFirst;
+	if (data.hasAvailableFeeder[first] != data.hasAvailableFeeder[last])
+		return data.hasAvailableFeeder[first] ? costFirst : costLast;
+	return std::min<double>(costFirst, costLast);
 }
 #endif

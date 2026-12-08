@@ -14,11 +14,15 @@ struct SolutionEntry
 	// or return the directly stored groups when linkBits is empty.
 	std::vector<std::vector<int>> groups() const;
 
+	// Roots of each group in groups(): those of the feeders of its first and of its last terminal.
+	std::vector<RootPair> groupRoots() const;
+
 	// Prefix sizes for rings with a specified arm capacity, matching the orientation of groups().
 	std::vector<int> ringSplits() const;
 
 	std::shared_ptr<const ProblemData> problemData;
 	std::vector<std::vector<int>> directGroups;
+	std::vector<RootPair> directGroupRoots;
 };
 
 struct SolveResult

@@ -1,11 +1,13 @@
 """Python interface of HGSzeroX for capacitated, non-crossing network routing.
 
-A problem has a single root and ``T`` terminals, numbered from 0. A solution
-partitions the terminals into groups: radial subtrees (paths from the root) or
-rings (cycles through the root). Each group is an ordered sequence of
-terminals joined by links and connected to the root by feeders: a subtree by
-one feeder, at the end listed first; a ring by one feeder at each end (twice
-the same one for a ring of a single terminal).
+A problem has ``R`` roots and ``T`` terminals, numbered from 0. A solution
+partitions the terminals into groups: radial subtrees (paths from a root) or
+rings (paths from a root to a root). Each group is an ordered sequence of
+terminals joined by links and connected to roots by feeders: a subtree by one
+feeder, at the end listed first; a ring by one feeder at each end (twice the
+same one for a ring of a single terminal at a single root). The two ends of a
+ring may be fed by different roots, the link between those roots being implicit
+(it is not in ``links`` and adds no length).
 """
 
 from collections.abc import Sequence
@@ -54,6 +56,7 @@ class PoolEntry:
 
     __slots__ = (
         '_entry',
+        '_group_roots',
         '_groups',
         '_linkbits',
         '_ring_splits',
@@ -69,6 +72,7 @@ class PoolEntry:
         self._entry = entry
         self._linkbits = _UNSET
         self._groups = _UNSET
+        self._group_roots = _UNSET
         self._ring_splits = _UNSET
 
     @property
@@ -84,6 +88,13 @@ class PoolEntry:
         if self._groups is _UNSET:
             self._groups = self._entry.groups
         return self._groups
+
+    @property
+    def group_roots(self) -> list[int] | list[tuple[int, int]]:
+        """Root of each subtree, or ``(first, last)`` roots of each ring, in ``groups``."""
+        if self._group_roots is _UNSET:
+            self._group_roots = self._entry.group_roots
+        return self._group_roots
 
     @property
     def ring_splits(self) -> list[int]:
@@ -186,6 +197,11 @@ class Solution:
     def groups(self) -> list[list[int]]:
         """Groups of the best candidate, decoded lazily from linkbits when available."""
         return self._best.groups
+
+    @property
+    def group_roots(self) -> list[int] | list[tuple[int, int]]:
+        """Root of each subtree, or ``(first, last)`` roots of each ring, in ``groups``."""
+        return self._best.group_roots
 
     @property
     def ring_splits(self) -> list[int]:
@@ -309,7 +325,17 @@ def prepare_problem(
     if topology not in ('radial', 'ringed'):
         raise ValueError(f"topology must be 'radial' or 'ringed', got {topology!r}")
     VertexC = np.ascontiguousarray(VertexC, dtype=np.float64)
-    d2root = np.ascontiguousarray(d2root, dtype=np.float64)
+    d2root_arr = np.ascontiguousarray(d2root, dtype=np.float64)
+    if d2root_arr.ndim == 1:
+        nb_roots = 1
+        d2root_flat = d2root_arr
+    elif d2root_arr.ndim == 2:
+        nb_roots = int(d2root_arr.shape[1])
+        d2root_flat = d2root_arr.reshape(-1)
+    else:
+        raise ValueError(
+            f'd2root must be 1D (T,) or 2D (T, R), got shape {d2root_arr.shape}'
+        )
     links = np.ascontiguousarray(links, dtype=np.int64).reshape(-1, 2)
     link_length = np.ascontiguousarray(link_length, dtype=np.float64)
     link_blockage = (
@@ -329,7 +355,8 @@ def prepare_problem(
     )
     return _core.prepare(
         VertexC,
-        d2root,
+        d2root_flat,
+        nb_roots,
         links,
         link_length,
         link_blockage,

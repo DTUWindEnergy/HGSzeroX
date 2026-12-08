@@ -196,7 +196,7 @@ private:
 	/* COST COMPONENTS */
 	// [i * (T + 1) + j] Params::pairCost under a link penalty, for the last few penalties used (the
 	// search alternates between the current penalties and those of repairs)
-	struct CostMatrix { double linkPenalty = -1.; int lastUse = -1; std::vector < double > cost, feeder; };
+	struct CostMatrix { double linkPenalty = -1.; int lastUse = -1; std::vector < double > cost, feeder, bestFeeder; };
 	std::vector < CostMatrix > costMatrices;
 	const double * costMatrix = NULL;			// The matrix of the current penalties
 	int nbRuns = 0;
@@ -205,7 +205,9 @@ private:
 	const ProblemData * data;					// Problem data (shorthand for params.d())
 	double groupLoadMax, groupLoadMin;
 	bool isRinged;
-	const double * feederPenalized = NULL;		// [i] Feeder length of terminal i, plus the link penalty if it is not available
+	int nbRoots = 1;
+	const double * feederPenalized = NULL;		// [i * R + r] Feeder length of terminal i to root r, plus link penalty if unavailable
+	const double * bestFeederPenalized = NULL;	// [i] Best feeder cost of terminal i across all roots
 	inline double penaltyLoad(double load) const
 	{
 		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * penalties.load;
@@ -216,15 +218,15 @@ private:
 		const double maxPen = std::max({penalties.load * data->maxInflow, penalties.groups, penalties.link, penalties.crossing});
 		moveEps = std::max(data->lengthEps, 1.e-9 * maxPen);
 	}
-	// Same as groupFeederCost, from feederPenalized
+	// Same as groupFeederCost, from bestFeederPenalized
 	inline double feederCost(const RouteEnds & ends) const
 	{
 		if (ends.count == 0) return 0.;
-		const double costFirst = feederPenalized[ends.first];
-		const double costLast = feederPenalized[ends.last];
-		if (isRinged) return costFirst + costLast;
+		if (isRinged) return bestFeederPenalized[ends.first] + bestFeederPenalized[ends.last];
+		const double costFirst = bestFeederPenalized[ends.first];
 		if (ends.count == 1) return costFirst;
-		const char availableFirst = data->isFeederAvailable[ends.first], availableLast = data->isFeederAvailable[ends.last];
+		const double costLast = bestFeederPenalized[ends.last];
+		const char availableFirst = data->hasAvailableFeeder[ends.first], availableLast = data->hasAvailableFeeder[ends.last];
 		if (availableFirst != availableLast) return availableFirst ? costFirst : costLast;
 		return std::min<double>(costFirst, costLast);
 	}

@@ -4,17 +4,18 @@
 namespace
 {
 
-// Optimal prefix size for a ring's balanced arm split and the resulting larger arm load
-inline int optimalRingSplit(const ProblemData & data, const std::vector<int> & group, bool oneBased, double load, double & largerArm)
+// Optimal prefix size for a ring's balanced arm split and the resulting larger arm load. Of two equally balanced
+// prefixes, the longer one if largerFirst (see largerArmFirst; the prefix of a single terminal may then be empty)
+inline int optimalRingSplit(const ProblemData & data, const std::vector<int> & group, bool oneBased, bool largerFirst, double load, double & largerArm)
 {
 	double left = 0., imbalance = load;
-	int split = 1;
+	int split = largerFirst ? 1 : 0;
 	for (int k = 0; k < (int)group.size(); ++k)
 	{
 		const int idx = oneBased ? group[k] : (group[k] + 1);
 		left += data.inflow[idx];
 		const double difference = std::abs(2. * left - load);
-		if (difference > imbalance) break;
+		if (largerFirst ? difference > imbalance : difference >= imbalance) break;
 		imbalance = difference;
 		split = k + 1;
 	}
@@ -66,29 +67,34 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			load += data.inflow[b];
 		}
 
-		// Feeders: those of a ring's ends (twice the same one for a single terminal), or the one of a
-		// radial subtree's ends chosen by groups()
+		// Feeders: those of a ring's ends (to the best root of each end; twice the same one for a single
+		// terminal), or the one of a radial subtree's ends chosen by groups()
+		const int R = data.nbRoots;
 		if (data.topology == Topology::Ringed)
 		{
 			for (int end : {first, last})
 			{
-				eval.length += data.feederLength[end];
-				if (!data.isFeederAvailable[end]) eval.nbUnavailable++;
-				linkBits.set(data.nbLinks + end - 1);
+				const int root = data.bestRoot[end];
+				const size_t k = size_t(end) * size_t(R) + size_t(root);
+				eval.length += data.feederLength[k];
+				if (!data.isFeederAvailable[k]) eval.nbUnavailable++;
+				linkBits.set(data.nbLinks + (end - 1) * R + root);
 			}
 		}
 		else
 		{
 			const int end = isFedAtLast(data, first, last) ? last : first;
-			eval.length += data.feederLength[end];
-			if (!data.isFeederAvailable[end]) eval.nbUnavailable++;
-			linkBits.set(data.nbLinks + end - 1);
+			const int rootIdx = data.bestRoot[end];
+			const size_t k = size_t(end) * size_t(R) + size_t(rootIdx);
+			eval.length += data.feederLength[k];
+			if (!data.isFeederAvailable[k]) eval.nbUnavailable++;
+			linkBits.set(data.nbLinks + (end - 1) * R + rootIdx);
 		}
 
 		if (data.armCapacity)
 		{
 			double larger = 0.;
-			optimalRingSplit(data, group, true, load, larger);
+			optimalRingSplit(data, group, true, true, load, larger);
 			eval.loadViolation += std::max(0., larger - data.armCapacity);
 		}
 		eval.nbGroups++;
@@ -209,13 +215,34 @@ std::vector < std::vector < int > > Individual::groups(const Params & params) co
 	return result;
 }
 
-std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits)
+std::vector < RootPair > Individual::groupRoots(const Params & params) const
+{
+	const ProblemData & data = params.d();
+	std::vector < RootPair > roots;
+	for (const std::vector < int > & group : chromR)
+	{
+		if (group.empty()) continue;
+		const int first = group.front(), last = group.back();
+		if (params.topology == Topology::Ringed)
+			roots.push_back({data.bestRoot[first], data.bestRoot[last]});
+		else
+		{
+			const int root = data.bestRoot[isFedAtLast(data, first, last) ? last : first];
+			roots.push_back({root, root});
+		}
+	}
+	return roots;
+}
+
+std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits, std::vector < RootPair > * outGroupRoots)
 {
 	if (bits.nBits != data.nbLinkBits)
 		throw std::invalid_argument("Input linkbits has " + std::to_string(bits.nBits)
 			+ " bits, expected " + std::to_string(data.nbLinkBits) + ".");
 	const int T = data.nbTerminals;
 	const int E = data.nbLinks;
+	const int R = data.nbRoots;
+	const bool isRinged = data.topology == Topology::Ringed;
 	std::vector<int> deg(T, 0);
 	std::vector<std::array<int, 2>> adj(T, {-1, -1});
 	bits.forEachBit(0, E, [&](int e) {
@@ -227,13 +254,29 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 		adj[v][deg[v]++] = u;
 	});
 
+	// The roots of the feeders of each terminal: one at most for a radial subtree; for a ring, two only for a
+	// ring of a single terminal between two roots (one feeder bit stands for both feeders to the same root)
+	std::vector<int> nbFeeders(T, 0);
+	std::vector<std::array<int, 2>> feederRoot(T, {-1, -1});
+	bits.forEachBit(E, E + T * R, [&](int bit) {
+		const int rel = bit - E;
+		const int t = rel / R;
+		const int r = rel % R;
+		if (nbFeeders[t] >= (isRinged ? 2 : 1))
+			throw std::invalid_argument("Input linkbits attaches terminal " + std::to_string(t) + " to too many roots.");
+		feederRoot[t][nbFeeders[t]++] = r;
+	});
+
 	std::vector<char> visited(T, 0);
 	std::vector<std::vector<int>> groups;
-	bits.forEachBit(E, E + T, [&](int bit) {
-		const int start = bit - E;
-		if (visited[start]) return;
+	if (outGroupRoots) outGroupRoots->clear();
+	for (int start = 0; start < T; ++start)
+	{
+		if (nbFeeders[start] == 0 || visited[start]) continue;
 		if (deg[start] == 2)
 			throw std::invalid_argument("Input linkbits attaches a feeder to an interior terminal.");
+		if (nbFeeders[start] == 2 && deg[start] > 0)
+			throw std::invalid_argument("Input linkbits attaches an end of a ring to two roots.");
 		std::vector<int> group;
 		int cur = start, prev = -1;
 		while (cur >= 0)
@@ -248,34 +291,42 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 			prev = cur;
 			cur = next;
 		}
+		RootPair roots{feederRoot[start][0], feederRoot[start][nbFeeders[start] - 1]};
 		if (group.size() > 1)
 		{
-			const bool backFed = bits.test(E + group.back());
-			if (data.topology == Topology::Radial && backFed)
+			const int back = group.back();
+			if (!isRinged && nbFeeders[back] > 0)
 				throw std::invalid_argument("Input radial linkbits has feeders at both ends of a group.");
-			if (data.topology == Topology::Ringed && !backFed)
+			if (isRinged && nbFeeders[back] == 0)
 				throw std::invalid_argument("Input ringed linkbits is missing a feeder at one end of a ring.");
+			if (nbFeeders[back] == 2)
+				throw std::invalid_argument("Input linkbits attaches an end of a ring to two roots.");
+			if (isRinged) roots.last = feederRoot[back][0];
 		}
 		groups.push_back(std::move(group));
-	});
+		if (outGroupRoots) outGroupRoots->push_back(roots);
+	}
 
 	for (int t = 0; t < T; ++t)
 		if (!visited[t])
-			throw std::invalid_argument("Input linkbits does not connect terminal " + std::to_string(t) + " to the root.");
+			throw std::invalid_argument("Input linkbits does not connect terminal " + std::to_string(t) + " to a root.");
 	return groups;
 }
 
-std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups)
+std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups,
+	const std::vector < RootPair > * roots)
 {
 	std::vector<int> splits;
 	if (!data.armCapacity) return splits;
 	splits.reserve(groups.size());
-	for (const auto & group : groups)
+	for (size_t g = 0; g < groups.size(); g++)
 	{
+		const auto & group = groups[g];
+		const bool largerFirst = !roots || g >= roots->size() || largerArmFirst((*roots)[g]);
 		double load = 0.;
 		for (int t : group) load += data.inflow[t + 1];
 		double larger = 0.;
-		splits.push_back(optimalRingSplit(data, group, false, load, larger));
+		splits.push_back(optimalRingSplit(data, group, false, largerFirst, load, larger));
 	}
 	return splits;
 }

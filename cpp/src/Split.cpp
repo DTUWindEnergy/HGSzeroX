@@ -116,9 +116,9 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 		const int u = tour[p];
 		prefixLoad[p] = prefixLoad[p - 1] + data.inflow[u];
 		prefixLinkCost[p] = (p > 1) ? (prefixLinkCost[p - 1] + params.pairCost(tour[p - 1], u, linkPenalty)) : 0.;
-		const char avail = data.isFeederAvailable[u];
+		const char avail = data.hasAvailableFeeder[u];
 		tourFeederAvail[p] = avail;
-		tourFeederCost[p] = data.feederLength[u] + (avail ? 0. : linkPenalty);
+		tourFeederCost[p] = data.bestFeederLength[u] + (avail ? 0. : linkPenalty);
 	}
 	if ((int)indiv.chromR.size() != params.maxGroups) indiv.chromR.resize(size_t(params.maxGroups));
 	for (auto & group : indiv.chromR) group.clear();

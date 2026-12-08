@@ -15,14 +15,19 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	{
 		matrix = &*std::min_element(costMatrices.begin(), costMatrices.end(), [](const CostMatrix & a, const CostMatrix & b) { return a.lastUse < b.lastUse; });
 		matrix->cost.resize(stride * stride);
-		matrix->feeder.resize(stride);
+		matrix->feeder.resize(size_t(stride) * size_t(nbRoots));
+		matrix->bestFeeder.resize(stride);
 		for (int k = 0; k < stride * stride; k++) matrix->cost[k] = data->pairLength[k] + (data->pairLink[k] == -1 ? penalties.link : 0.);
-		for (int i = 0; i < stride; i++) matrix->feeder[i] = data->feederLength[i] + (data->isFeederAvailable[i] ? 0. : penalties.link);
+		for (size_t k = 0; k < size_t(stride) * size_t(nbRoots); k++)
+			matrix->feeder[k] = data->feederLength[k] + (data->isFeederAvailable[k] ? 0. : penalties.link);
+		for (int i = 0; i < stride; i++)
+			matrix->bestFeeder[i] = data->bestFeederLength[i] + (data->hasAvailableFeeder[i] ? 0. : penalties.link);
 		matrix->linkPenalty = penalties.link;
 	}
 	matrix->lastUse = nbRuns;
 	costMatrix = matrix->cost.data();
 	feederPenalized = matrix->feeder.data();
+	bestFeederPenalized = matrix->bestFeeder.data();
 	// Move pricing relaxes the weighted arm split. Keep a feasible split if a move loses it.
 	std::unique_ptr<Individual> before;
 	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
@@ -1186,6 +1191,7 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 	groupLoadMax = data->groupLoadMax;
 	groupLoadMin = data->groupLoadMin;
 	isRinged = (data->topology == Topology::Ringed);
+	nbRoots = data->nbRoots;
 	stride = params.nbTerminals + 1;
 	costMatrices = std::vector < CostMatrix >(3);
 	activeRoutes.reserve(params.maxGroups);

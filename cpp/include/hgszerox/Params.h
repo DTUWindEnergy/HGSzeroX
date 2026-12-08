@@ -57,8 +57,9 @@ enum class Topology { Radial, Ringed };
 struct Problem
 {
 	Topology topology = Topology::Radial;
-	std::vector < std::array < double, 2 > > VertexC;	// Coordinates of the terminals followed by those of the root (T + 1 rows)
-	std::vector < double > d2root;						// Feeder length of each terminal (+inf if it cannot have a feeder)
+	int nbRoots = 1;									// Number of roots (R >= 1); VertexC has T + R rows and d2root has T * R entries
+	std::vector < std::array < double, 2 > > VertexC;	// Coordinates of the terminals followed by those of the roots (T + R rows)
+	std::vector < double > d2root;						// Feeder length of each (terminal, root) pair, terminal-major [t * R + r] (+inf if unavailable)
 	std::vector < std::array < int, 2 > > links;		// Available links, as pairs of terminals
 	std::vector < double > linkLength;					// Length of each link
 	std::vector < double > linkBlockage;				// Blockage of each link (empty if none): see Population::getFeasiblePool
@@ -89,6 +90,7 @@ struct ProblemData
 	Topology topology;
 	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; }
 	int nbTerminals;
+	int nbRoots = 1;
 	int groupLoadMax;
 	int groupLoadMin;
 	int groupsMin;
@@ -100,8 +102,11 @@ struct ProblemData
 	bool hasCrossings;									// Whether any two links cross
 
 	std::vector < double > inflow;						// [i] for i in 1..T (inflow[0] = 0)
-	std::vector < double > feederLength;				// [i] Feeder length (straight-line length if unavailable)
-	std::vector < char > isFeederAvailable;				// [i]
+	std::vector < double > feederLength;				// [i * R + r] Feeder length (straight-line length if unavailable)
+	std::vector < char > isFeederAvailable;				// [i * R + r]
+	std::vector < int > bestRoot;						// [i] Best root for terminal i (available feeder first, then shortest length)
+	std::vector < double > bestFeederLength;			// [i] feederLength[i * R + bestRoot[i]]
+	std::vector < char > hasAvailableFeeder;			// [i] isFeederAvailable[i * R + bestRoot[i]]
 
 	// Dense (T + 1) x (T + 1) matrices over the internal indices; the row and the column of the root are
 	// zero, so that the connections to the root weigh nothing in a sum of link lengths
@@ -109,7 +114,7 @@ struct ProblemData
 	std::vector < int > pairLink;						// Index of the link (>= 0), -1 if unavailable terminal pair, -2 if root or self
 
 	int nbLinks = 0;
-	int nbLinkBits = 0;									// nbLinks + nbTerminals
+	int nbLinkBits = 0;									// nbLinks + nbTerminals * nbRoots
 
 	std::vector < int > linkU, linkV;					// Internal indices of the ends of each link
 	std::vector < double > linkBlockage;
