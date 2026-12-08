@@ -107,11 +107,31 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 					nodeV = routes[emptyIdx].root;
 					setLocalVariablesRouteU();
 					setLocalVariablesRouteV();
-					if (move1()) continue; // RELOCATE
-					if (move2()) continue; // RELOCATE
-					if (move9()) continue; // 2-OPT*
+					if (hasRootBounds)
+					{
+						bool applied = false;
+						for (int rIdx = 0; rIdx < nbRoots && !applied; rIdx++)
+						{
+							routes[emptyIdx].rootIds = {rIdx, rIdx};
+							if (move1() || move2() || move9()) applied = true;
+						}
+						if (applied) continue;
+					}
+					else
+					{
+						if (move1()) continue; // RELOCATE
+						if (move2()) continue; // RELOCATE
+						if (move9()) continue; // 2-OPT*
+					}
 				}
 			}
+		}
+
+		if (hasRootBounds)
+		{
+			for (int r = 0; r < params.maxGroups; r++)
+				if (routes[r].nbTerminals > 0)
+					moveChangeRoot(&routes[r]);
 		}
 
 		if (params.ap.useSwapStar == 1)
@@ -327,9 +347,8 @@ bool LocalSearch::move1()
 	if (!intraRouteMove)
 	{
 		// Early move pruning to save CPU time. Guarantees that this move cannot improve without checking additional (load...) constraints
-		if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-		delta += penaltyLoad(routeU->load - loadU) - routeU->penalty
-			+ penaltyLoad(routeV->load + loadU) - routeV->penalty;
+		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+		delta += deltaInterRouteLoads(routeU->load - loadU, routeV->load + loadU);
 	}
 	if (!finishEvaluation(delta, change, gain)) return false;
 
@@ -363,9 +382,8 @@ bool LocalSearch::move2()
 
 	if (!intraRouteMove)
 	{
-		if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-		delta += penaltyLoad(routeU->load - loadU - loadX) - routeU->penalty
-			+ penaltyLoad(routeV->load + loadU + loadX) - routeV->penalty;
+		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+		delta += deltaInterRouteLoads(routeU->load - loadU - loadX, routeV->load + loadU + loadX);
 	}
 	if (!finishEvaluation(delta, change, gain)) return false;
 
@@ -400,9 +418,8 @@ bool LocalSearch::move3()
 
 	if (!intraRouteMove)
 	{
-		if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-		delta += penaltyLoad(routeU->load - loadU - loadX) - routeU->penalty
-			+ penaltyLoad(routeV->load + loadU + loadX) - routeV->penalty;
+		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+		delta += deltaInterRouteLoads(routeU->load - loadU - loadX, routeV->load + loadU + loadX);
 	}
 	if (!finishEvaluation(delta, change, gain)) return false;
 
@@ -436,9 +453,8 @@ bool LocalSearch::move4()
 
 	if (!intraRouteMove)
 	{
-		if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-		delta += penaltyLoad(routeU->load + loadV - loadU) - routeU->penalty
-			+ penaltyLoad(routeV->load + loadU - loadV) - routeV->penalty;
+		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+		delta += deltaInterRouteLoads(routeU->load + loadV - loadU, routeV->load + loadU - loadV);
 	}
 	if (!finishEvaluation(delta, change, gain)) return false;
 
@@ -475,9 +491,8 @@ bool LocalSearch::move5()
 
 	if (!intraRouteMove)
 	{
-		if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-		delta += penaltyLoad(routeU->load + loadV - loadU - loadX) - routeU->penalty
-			+ penaltyLoad(routeV->load + loadU + loadX - loadV) - routeV->penalty;
+		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+		delta += deltaInterRouteLoads(routeU->load + loadV - loadU - loadX, routeV->load + loadU + loadX - loadV);
 	}
 	if (!finishEvaluation(delta, change, gain)) return false;
 
@@ -511,9 +526,8 @@ bool LocalSearch::move6()
 
 	if (!intraRouteMove)
 	{
-		if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-		delta += penaltyLoad(routeU->load + loadV + loadY - loadU - loadX) - routeU->penalty
-			+ penaltyLoad(routeV->load + loadU + loadX - loadV - loadY) - routeV->penalty;
+		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+		delta += deltaInterRouteLoads(routeU->load + loadV + loadY - loadU - loadX, routeV->load + loadU + loadX - loadV - loadY);
 	}
 	if (!finishEvaluation(delta, change, gain)) return false;
 
@@ -554,10 +568,9 @@ bool LocalSearch::move8()
 	const double gain = maxCrossingGain(change);
 
 	// Early move pruning to save CPU time. Guarantees that this move cannot improve without checking additional (load...) constraints
-	if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-	delta += penaltyLoad(nodeU->cumulatedLoad + nodeV->cumulatedLoad)
-		+ penaltyLoad(routeU->load + routeV->load - nodeU->cumulatedLoad - nodeV->cumulatedLoad)
-		- routeU->penalty - routeV->penalty;
+	if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+	delta += deltaInterRouteLoads(nodeU->cumulatedLoad + nodeV->cumulatedLoad,
+		routeU->load + routeV->load - nodeU->cumulatedLoad - nodeV->cumulatedLoad);
 	if (!finishEvaluation(delta, change, gain)) return false;
 
 	Node * rootU = routeU->root;
@@ -644,10 +657,9 @@ bool LocalSearch::move9()
 	const double gain = maxCrossingGain(change);
 
 	// Early move pruning to save CPU time. Guarantees that this move cannot improve without checking additional (load...) constraints
-	if (delta - gain >= routeU->penalty + routeV->penalty) return false;
-	delta += penaltyLoad(nodeU->cumulatedLoad + routeV->load - nodeV->cumulatedLoad)
-		+ penaltyLoad(nodeV->cumulatedLoad + routeU->load - nodeU->cumulatedLoad)
-		- routeU->penalty - routeV->penalty;
+	if (delta - gain >= maxInterRoutePenaltyGain()) return false;
+	delta += deltaInterRouteLoads(nodeU->cumulatedLoad + routeV->load - nodeV->cumulatedLoad,
+		nodeV->cumulatedLoad + routeU->load - nodeU->cumulatedLoad);
 	if (!finishEvaluation(delta, change, gain)) return false;
 
 	Node * rootU = routeU->root;
@@ -707,7 +719,7 @@ bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 		RouteEnds ends = endsOf(route);
 		if (A->isRoot) ends.first = B->cour;
 		if (Y->isRoot) ends.last = X->cour;
-		delta += feederCost(ends) - route->feederCost;
+		delta += feederCost(ends, route->rootIds) - route->feederCost;
 	}
 
 	LinkChange change;
@@ -725,6 +737,50 @@ bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 	return true;
 }
 
+// Multi-depot route reassignment (Vidal et al., 2012, Operations Research 60(3):611-624): tests reassigning
+// an entire route to other roots, under the per-root feeder and capacity penalties: a radial subtree or a ring
+// to each root, and, where rings may connect two roots, each end of a ring to each root.
+bool LocalSearch::moveChangeRoot(Route * route)
+{
+	if (!hasRootBounds || route->nbTerminals == 0) return false;
+	const RootPair oldRoots = route->rootIds;
+	const RouteEnds ends = endsOf(route);
+	RootPair bestRoots = oldRoots;
+	double bestDelta = -moveEps;
+	for (int r = 0; r < nbRoots; r++)
+		for (int s = 0; s < nbRoots; s++)
+		{
+			const RootPair roots = {r, s};
+			if (roots == oldRoots || (s != r && !(isRinged && data->ringsBetweenRoots))) continue;
+			const double delta = feederCostForRoots(ends, roots) - route->feederCost + rootPenaltyChange([&](int sign) {
+				rootLoads.add(*data, oldRoots, route->load, -sign);
+				rootLoads.add(*data, roots, route->load, sign);
+			});
+			if (delta < bestDelta)
+			{
+				bestDelta = delta;
+				bestRoots = roots;
+			}
+		}
+	if (bestRoots == oldRoots) return false;
+
+	rootLoads.add(*data, oldRoots, route->load, -1);
+	rootLoads.add(*data, bestRoots, route->load, 1);
+	rootPenaltyNow = rootPenalty();
+	route->rootIds = bestRoots;
+	route->feederCost = feederCostForRoots(ends, bestRoots);
+	nbMoves++;
+	searchCompleted = false;
+	route->whenLastModified = nbMoves;
+#ifdef HGS_CHECK_MOVES
+	runningCost += bestDelta;
+	const double actual = penalizedCostFromScratch();
+	if (std::fabs(runningCost - actual) > 1.e-4 * (1. + std::fabs(actual)))
+		throw std::logic_error("moveChangeRoot pricing mismatch");
+#endif
+	return true;
+}
+
 bool LocalSearch::swapStar()
 {
 	SwapStarElement myBestSwapStar;
@@ -739,11 +795,12 @@ bool LocalSearch::swapStar()
 	{
 		for (nodeV = routeV->root->next; !nodeV->isRoot; nodeV = nodeV->next)
 		{
-			double deltaPenRouteU = penaltyLoad(routeU->load + data.inflow[nodeV->cour] - data.inflow[nodeU->cour]) - routeU->penalty;
-			double deltaPenRouteV = penaltyLoad(routeV->load + data.inflow[nodeU->cour] - data.inflow[nodeV->cour]) - routeV->penalty;
+			const double newLoadU = routeU->load + data.inflow[nodeV->cour] - data.inflow[nodeU->cour];
+			const double newLoadV = routeV->load + data.inflow[nodeU->cour] - data.inflow[nodeV->cour];
+			const double deltaPen = deltaInterRouteLoads(newLoadU, newLoadV);
 
 			// Quick filter: possibly early elimination of many SWAP* due to the load penalties and bounds on insertion costs
-			if (deltaPenRouteU + nodeU->deltaRemoval + deltaPenRouteV + nodeV->deltaRemoval <= 0)
+			if (deltaPen + nodeU->deltaRemoval + nodeV->deltaRemoval <= 0)
 			{
 				SwapStarElement mySwapStar;
 				mySwapStar.U = nodeU;
@@ -756,7 +813,7 @@ bool LocalSearch::swapStar()
 				double extraU = getCheapestInsertSimultRemoval(nodeV, nodeU, mySwapStar.bestPositionV);
 
 				// Evaluating final cost
-				mySwapStar.moveCost = deltaPenRouteU + nodeU->deltaRemoval + extraU + deltaPenRouteV + nodeV->deltaRemoval + extraV;
+				mySwapStar.moveCost = deltaPen + nodeU->deltaRemoval + extraU + nodeV->deltaRemoval + extraV;
 
 				if (mySwapStar.moveCost < myBestSwapStar.moveCost)
 					myBestSwapStar = mySwapStar;
@@ -772,8 +829,7 @@ bool LocalSearch::swapStar()
 		mySwapStar.U = nodeU;
 		mySwapStar.bestPositionU = bestInsertTerminal[routeV->cour][nodeU->cour].bestLocation[0];
 		mySwapStar.moveCost = nodeU->deltaRemoval + bestInsertTerminal[routeV->cour][nodeU->cour].bestCost[0]
-			+ penaltyLoad(routeU->load - data.inflow[nodeU->cour]) - routeU->penalty
-			+ penaltyLoad(routeV->load + data.inflow[nodeU->cour]) - routeV->penalty;
+			+ deltaInterRouteLoads(routeU->load - data.inflow[nodeU->cour], routeV->load + data.inflow[nodeU->cour]);
 
 		if (mySwapStar.moveCost < myBestSwapStar.moveCost)
 			myBestSwapStar = mySwapStar;
@@ -786,8 +842,7 @@ bool LocalSearch::swapStar()
 		mySwapStar.V = nodeV;
 		mySwapStar.bestPositionV = bestInsertTerminal[routeU->cour][nodeV->cour].bestLocation[0];
 		mySwapStar.moveCost = bestInsertTerminal[routeU->cour][nodeV->cour].bestCost[0] + nodeV->deltaRemoval
-			+ penaltyLoad(routeU->load + data.inflow[nodeV->cour]) - routeU->penalty
-			+ penaltyLoad(routeV->load - data.inflow[nodeV->cour]) - routeV->penalty;
+			+ deltaInterRouteLoads(routeU->load + data.inflow[nodeV->cour], routeV->load - data.inflow[nodeV->cour]);
 
 		if (mySwapStar.moveCost < myBestSwapStar.moveCost)
 			myBestSwapStar = mySwapStar;
@@ -836,8 +891,8 @@ double LocalSearch::getCheapestInsertSimultRemoval(Node * U, Node * V, Node *& b
 	if (V->prev->isRoot || V->next->isRoot)
 	{
 		RouteEnds ends = afterRemoval(endsOf(V->route), V, V, 1);
-		const double feederWithout = feederCost(ends);
-		costInPlace += feederCost(afterInsertion(ends, V->prev, U->cour, U->cour, 1)) - feederWithout;
+		const double feederWithout = feederCost(ends, V->route->rootIds);
+		costInPlace += feederCost(afterInsertion(ends, V->prev, U->cour, U->cour, 1), V->route->rootIds) - feederWithout;
 	}
 	if (!found || costInPlace < bestCost)
 	{
@@ -857,7 +912,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 		// Performs the preprocessing
 		U->deltaRemoval = cost(U->prev->cour, U->next->cour) - cost(U->prev->cour, U->cour) - cost(U->cour, U->next->cour);
 		if (U->prev->isRoot || U->next->isRoot)
-			U->deltaRemoval += feederCost(afterRemoval(ends1, U, U, 1)) - R1->feederCost;
+			U->deltaRemoval += feederCost(afterRemoval(ends1, U, U, 1), R1->rootIds) - R1->feederCost;
 		ThreeBestInsert & myBestInsert = bestInsertTerminal[R2->cour][U->cour];
 		if (R2->whenLastModified > myBestInsert.whenLastCalculated)
 		{
@@ -868,7 +923,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 			{
 				double deltaCost = cost(V->cour, U->cour) + cost(U->cour, V->next->cour) - cost(V->cour, V->next->cour);
 				if (V->isRoot || V->next->isRoot)
-					deltaCost += feederCost(afterInsertion(ends2, V, U->cour, U->cour, 1)) - R2->feederCost;
+					deltaCost += feederCost(afterInsertion(ends2, V, U->cour, U->cour, 1), R2->rootIds) - R2->feederCost;
 				myBestInsert.compareAndAdd(deltaCost, V);
 				if (V->next->isRoot) break;
 			}
@@ -876,7 +931,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 	}
 }
 
-double LocalSearch::sequenceCost(const std::vector < int > & sequence) const
+double LocalSearch::sequenceCost(const std::vector < int > & sequence, RootPair roots) const
 {
 	if (sequence.empty()) return 0.;
 	double linkCost = 0.;
@@ -886,10 +941,10 @@ double LocalSearch::sequenceCost(const std::vector < int > & sequence) const
 		linkCost += cost(sequence[k - 1], sequence[k]);
 		load += params.d().inflow[sequence[k]];
 	}
-	return linkCost + feederCost({sequence.front(), sequence.back(), (int)sequence.size()}) + penaltyLoad(load);
+	return linkCost + feederCost({sequence.front(), sequence.back(), (int)sequence.size()}, roots) + penaltyLoad(load);
 }
 
-double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange & change) const
+double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange & change)
 {
 	// The two routes after the move: U (if moved) goes after bestPositionU in route V, and V (if moved)
 	// after bestPositionV in route U
@@ -911,7 +966,7 @@ double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange &
 	const std::vector < int > newU = rebuild(routeU, move.U, move.V, move.bestPositionV);
 	const std::vector < int > newV = rebuild(routeV, move.V, move.U, move.bestPositionU);
 
-	double delta = sequenceCost(newU) + sequenceCost(newV)
+	double delta = sequenceCost(newU, routeU->rootIds) + sequenceCost(newV, routeV->rootIds)
 		- (routeU->linkCost + routeU->feederCost + routeU->penalty)
 		- (routeV->linkCost + routeV->feederCost + routeV->penalty);
 	if (params.d().groupsMin > 0)
@@ -919,6 +974,15 @@ double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange &
 		const int before = nbNonEmptyRoutes();
 		const int after = before - (int)newU.empty() - (int)newV.empty();
 		delta += penaltyGroups(after) - penaltyGroups(before);
+	}
+	if (hasRootBounds)
+	{
+		auto loadOf = [&](const std::vector < int > & sequence) {
+			double load = 0.;
+			for (int t : sequence) load += params.d().inflow[t];
+			return load;
+		};
+		delta += deltaRootLoads(loadOf(newU), loadOf(newV));
 	}
 
 	// Links removed and added, as the differences between the pairs of consecutive terminals
@@ -1000,6 +1064,7 @@ void LocalSearch::updateRouteData(Route * myRoute)
 {
 	const ProblemData & data = params.d();
 	const bool wasNonEmpty = (myRoute->nbTerminals > 0);
+	const double oldLoad = wasNonEmpty ? myRoute->load : 0.;
 	int myplace = 0;
 	double myload = 0.;
 	double mylinkCost = 0.;
@@ -1029,11 +1094,17 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	myRoute->nbTerminals = myplace - 1;
 	myRoute->first = myRoute->root->next->cour;
 	myRoute->last = myRoute->root->prev->prev->cour;
-	myRoute->feederCost = feederCost(endsOf(myRoute));
+	myRoute->feederCost = feederCost(endsOf(myRoute), myRoute->rootIds);
 	// Remember "when" this route has been last modified (will be used to filter unnecessary move evaluations)
 	myRoute->whenLastModified = nbMoves;
 
 	const bool isNonEmpty = (myRoute->nbTerminals > 0);
+	if (hasRootBounds)
+	{
+		addRoute(myRoute, oldLoad, -1);
+		addRoute(myRoute, myload, 1);
+		rootPenaltyNow = rootPenalty();
+	}
 	if (wasNonEmpty != isNonEmpty)
 	{
 		nbNonEmpty += isNonEmpty ? 1 : -1;
@@ -1047,20 +1118,26 @@ double LocalSearch::penalizedCostFromScratch() const
 	double total = 0.;
 	int nbNonEmpty = 0;
 	std::vector < int > next(params.nbTerminals + 1, 0);
+	RootLoads loads;
+	if (hasRootBounds) loads.reset(nbRoots);
 	for (const Route & route : routes)
 	{
 		std::vector < int > sequence;
+		double ld = 0.;
 		for (const Node * node = route.root->next; !node->isRoot; node = node->next)
 		{
 			if (!sequence.empty()) next[sequence.back()] = node->cour;
 			sequence.push_back(node->cour);
+			ld += data.inflow[node->cour];
 		}
 		if (sequence.empty()) continue;
 		next[sequence.back()] = 0;
 		nbNonEmpty++;
-		total += sequenceCost(sequence);
+		total += sequenceCost(sequence, route.rootIds);
+		if (hasRootBounds) loads.add(data, route.rootIds, ld, 1);
 	}
 	total += penaltyGroups(nbNonEmpty);
+	if (hasRootBounds) total += penalties.groups * loads.feederViolation(data) + penalties.load * loads.overflow(data);
 	if (!hasCrossings) return total;
 	int crossingEnds = 0;
 	for (int i = 1; i <= params.nbTerminals; i++)
@@ -1097,6 +1174,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 	nbMoves++;
 	nbNonEmpty = 0;
 	firstEmptyRoute = params.maxGroups;
+	if (hasRootBounds) rootLoads.reset(nbRoots);
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		Node * myRoot = &roots[r];
@@ -1104,6 +1182,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		Route * myRoute = &routes[r];
 		myRoot->prev = myRootEnd;
 		myRootEnd->next = myRoot;
+		myRoute->rootIds = hasRootBounds ? indiv.chromRoot[r] : RootPair();
 		if (!indiv.chromR[r].empty())
 		{
 			Node * myTerminal = &terminals[indiv.chromR[r][0]];
@@ -1143,6 +1222,8 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		}
 	}
 
+	if (hasRootBounds) rootPenaltyNow = rootPenalty();
+
 	// Crossing state of the links of the solution
 	currentCrossings = 0;
 	if (hasCrossings)
@@ -1169,6 +1250,7 @@ void LocalSearch::exportIndividual(Individual & indiv)
 		indiv.chromR[out].clear();
 		for (Node * node = roots[r].next; !node->isRoot; node = node->next)
 			indiv.chromR[out].push_back(node->cour);
+		if (hasRootBounds) indiv.chromRoot[out] = routes[r].rootIds;
 		out++;
 	}
 	for (int r = out; r < params.maxGroups; r++)
@@ -1192,6 +1274,8 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 	groupLoadMin = data->groupLoadMin;
 	isRinged = (data->topology == Topology::Ringed);
 	nbRoots = data->nbRoots;
+	hasRootBounds = data->hasRootBounds;
+	if (hasRootBounds) rootLoads.reset(nbRoots);
 	stride = params.nbTerminals + 1;
 	costMatrices = std::vector < CostMatrix >(3);
 	activeRoutes.reserve(params.maxGroups);

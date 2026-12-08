@@ -122,12 +122,15 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 	}
 	if ((int)indiv.chromR.size() != params.maxGroups) indiv.chromR.resize(size_t(params.maxGroups));
 	for (auto & group : indiv.chromR) group.clear();
+	if (data.hasRootBounds && (int)indiv.chromRoot.size() != params.maxGroups) indiv.chromRoot.resize(size_t(params.maxGroups));
 
 	auto fill = [&](int k, int end, auto predecessor) {
 		for (int r = k - 1; r >= 0; r--)
 		{
 			const int begin = predecessor(r + 1, end);
 			for (int p = begin + 1; p <= end; p++) indiv.chromR[r].push_back(tour[p]);
+			if (data.hasRootBounds && !indiv.chromR[r].empty())
+				indiv.chromRoot[r] = defaultRoots(data, indiv.chromR[r].front(), indiv.chromR[r].back());
 			end = begin;
 		}
 		if (end != 0) throw std::logic_error("Split did not reach the start of the tour: this should not occur in HGS");

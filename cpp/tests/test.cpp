@@ -490,6 +490,47 @@ int main()
 		}
 	});
 
+	run("multi-root per-root feeder count and substation capacity bounds", [&] {
+		for (Topology topo : {Topology::Radial, Topology::Ringed})
+		{
+			Problem problem = grid(4, 6, -1.5, 1.5, topo, 4, 0.2);
+			const int T = 4 * 6;
+			problem.nbRoots = 2;
+			problem.VertexC.resize(T + 2);
+			problem.VertexC[T] = {-1.5, 1.5};
+			problem.VertexC[T + 1] = {6.5, 1.5};
+			problem.d2root.resize(size_t(T) * 2);
+			for (int t = 0; t < T; ++t)
+				for (int r = 0; r < 2; ++r)
+					problem.d2root[size_t(t) * 2 + size_t(r)] = std::hypot(
+						problem.VertexC[t][0] - problem.VertexC[T + r][0],
+						problem.VertexC[t][1] - problem.VertexC[T + r][1]);
+			const int fpg = topo == Topology::Ringed ? 2 : 1;
+			// Force asymmetric split: root 0 gets at most 2*fpg feeders and at most 8 terminals; root 1 gets at least 2*fpg feeders
+			problem.rootFeedersMax = {2 * fpg, -1};
+			problem.rootFeedersMin = {0, 2 * fpg};
+			problem.rootCapacity = {8, 20};
+			auto prepared = prepareProblem(problem);
+			CHECK(prepared->hasRootBounds);
+			AlgorithmParameters options = ap;
+			options.nbIter = 600;
+			auto result = solveProblem(prepared, options);
+			CHECK(result.feasible);
+			CHECK(result.rootFeedersViolation == 0);
+			CHECK(result.rootLoadViolation == 0.);
+			const auto groups = result.best.groups();
+			const auto roots = result.best.groupRoots();
+			RootLoads rl;
+			rl.reset(2);
+			for (size_t g = 0; g < groups.size(); ++g)
+				rl.add(*prepared, roots[g], (double)groups[g].size(), 1);
+			CHECK(rl.feederViolation(*prepared) == 0);
+			CHECK(rl.overflow(*prepared) == 0.);
+			CHECK(rl.feeders[0] <= 2 * fpg);
+			CHECK(rl.feeders[1] >= 2 * fpg);
+		}
+	});
+
 	if (nbFailures > 0)
 	{
 		std::cout << nbFailures << " test(s) failed" << std::endl;

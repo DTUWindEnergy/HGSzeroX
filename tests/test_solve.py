@@ -125,7 +125,7 @@ def test_ring_feeder_bounds_round_to_even_counts():
 
 def test_malformed_problems_are_rejected():
     VertexC, d2root, links, link_length, _crossings = grid(2, 2, (0.5, -1.0))
-    with pytest.raises(ValueError, match='feedersMax'):
+    with pytest.raises(ValueError, match='feeder bounds'):
         hgszerox.solve(
             VertexC, d2root, links, link_length, capacity=2, feeders_ub=1
         )
@@ -299,3 +299,36 @@ def test_multi_root_solve_and_linkbits_roundtrip(topology):
         p, initial_linkbits=[sol.linkbits], seed=2, nb_iter=300,
     )
     assert seeded.feasible and seeded.length <= sol.length + 1e-6
+
+
+@pytest.mark.parametrize('topology', ['radial', 'ringed'])
+def test_multi_root_per_root_bounds(topology):
+    VertexC, _, links, link_length, crossings = grid(4, 6, ROOT, 0.1)
+    T = len(VertexC) - 1
+    roots = np.array([[-1.5, 1.5], [6.5, 1.5]])
+    vc_mr = np.vstack((VertexC[:T], roots))
+    d2root = np.hypot(
+        vc_mr[:T, 0:1] - roots[:, 0],
+        vc_mr[:T, 1:2] - roots[:, 1],
+    )
+    fpg = 2 if topology == 'ringed' else 1
+    sol = hgszerox.solve(
+        vc_mr, d2root, links, link_length, conflict_pairs=crossings,
+        capacity=4, topology=topology,
+        root_feeders_lb=[0, 2 * fpg],
+        root_feeders_ub=[2 * fpg, None],
+        root_capacity=[8, 20],
+        seed=1, nb_iter=600,
+    )
+    assert sol.feasible
+    assert sol.root_feeders_violation == 0
+    assert sol.root_load_violation == 0.0
+    feeders = [0, 0]
+    for grp, r_info in zip(sol.groups, sol.group_roots):
+        if topology == 'ringed':
+            r0, r1 = r_info
+            feeders[r0] += 1
+            feeders[r1] += 1
+        else:
+            feeders[r_info] += 1
+    assert feeders[0] <= 2 * fpg and feeders[1] >= 2 * fpg

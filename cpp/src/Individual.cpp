@@ -25,6 +25,72 @@ inline int optimalRingSplit(const ProblemData & data, const std::vector<int> & g
 
 } // namespace
 
+void RootLoads::reset(int nbRoots)
+{
+	feeders.assign(size_t(nbRoots), 0);
+	fixedLoad.assign(size_t(nbRoots), 0.);
+	freeLoad.assign(size_t(nbRoots) * size_t(nbRoots), 0.);
+}
+
+void RootLoads::add(const ProblemData & data, RootPair roots, double load, int sign)
+{
+	if (roots.first == roots.last)
+	{
+		feeders[roots.first] += sign * (data.topology == Topology::Ringed ? 2 : 1);
+		fixedLoad[roots.first] += sign * load;
+		return;
+	}
+	const double free = std::max(0., std::min(load, 2. * data.capacity - load));
+	for (int root : {roots.first, roots.last})
+	{
+		feeders[root] += sign;
+		fixedLoad[root] += sign * (load - free) / 2.;
+	}
+	freeLoad[size_t(std::min(roots.first, roots.last)) * data.nbRoots + std::max(roots.first, roots.last)] += sign * free;
+}
+
+int RootLoads::feederViolation(const ProblemData & data) const
+{
+	int violation = 0;
+	for (int r = 0; r < data.nbRoots; r++)
+		violation += std::max(0, data.rootFeedersMin[r] - feeders[r]) + std::max(0, feeders[r] - data.rootFeedersMax[r]);
+	return violation;
+}
+
+double RootLoads::overflow(const ProblemData & data) const
+{
+	const int R = data.nbRoots;
+	double total = 0.;
+	linkedRoots.clear();
+	for (int a = 0; a < R; a++)
+	{
+		total += std::max(0., fixedLoad[a] - data.rootCapacity[a]);
+		for (int b = a + 1; b < R; b++)
+			if (freeLoad[size_t(a) * R + b] > 0.)
+				for (int root : {a, b})
+					if (std::find(linkedRoots.begin(), linkedRoots.end(), root) == linkedRoots.end()) linkedRoots.push_back(root);
+	}
+	// The free loads go to the spare capacities as a flow whose minimum cut is a set of roots (max-flow min-cut):
+	// what cannot fit is the largest excess of the free load of the rings between roots of a set over the spare
+	// capacity of the set. Only the roots of such rings matter, few in practice.
+	const int k = (int)linkedRoots.size();
+	double excess = 0.;
+	for (unsigned set = 1; set < (1u << k); set++)
+	{
+		double setExcess = 0.;
+		for (int i = 0; i < k; i++)
+		{
+			if (!(set >> i & 1)) continue;
+			const int a = linkedRoots[i];
+			setExcess -= std::max(0., data.rootCapacity[a] - fixedLoad[a]);
+			for (int j = 0; j < k; j++)
+				if (set >> j & 1 && linkedRoots[j] > a) setExcess += freeLoad[size_t(a) * R + linkedRoots[j]];
+		}
+		excess = std::max(excess, setExcess);
+	}
+	return total + excess;
+}
+
 void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 {
 	const ProblemData & data = params.d();
@@ -43,6 +109,10 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		activeHeap.resize(params.nbTerminals);
 		activePtr = activeHeap.data();
 	}
+
+	const int R = data.nbRoots;
+	RootLoads rootLoads;
+	if (data.hasRootBounds) rootLoads.reset(R);
 
 	for (int r = 0; r < params.maxGroups; r++)
 	{
@@ -67,29 +137,31 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			load += data.inflow[b];
 		}
 
-		// Feeders: those of a ring's ends (to the best root of each end; twice the same one for a single
-		// terminal), or the one of a radial subtree's ends chosen by groups()
-		const int R = data.nbRoots;
+		// Feeders: those of a ring's ends (twice the same one for a single terminal at a single root), or the one
+		// of a radial subtree's ends chosen by groups()
+		auto addFeeder = [&](int end, int root) {
+			const size_t k = size_t(end) * size_t(R) + size_t(root);
+			eval.length += data.feederLength[k];
+			if (!data.isFeederAvailable[k]) eval.nbUnavailable++;
+			linkBits.set(data.nbLinks + (end - 1) * R + root);
+		};
 		if (data.topology == Topology::Ringed)
 		{
-			for (int end : {first, last})
-			{
-				const int root = data.bestRoot[end];
-				const size_t k = size_t(end) * size_t(R) + size_t(root);
-				eval.length += data.feederLength[k];
-				if (!data.isFeederAvailable[k]) eval.nbUnavailable++;
-				linkBits.set(data.nbLinks + (end - 1) * R + root);
-			}
+			const RootPair roots = data.hasRootBounds ? chromRoot[r] : RootPair{data.bestRoot[first], data.bestRoot[last]};
+			addFeeder(first, roots.first);
+			addFeeder(last, roots.last);
+		}
+		else if (data.hasRootBounds)
+		{
+			const int rootIdx = chromRoot[r].first;
+			addFeeder(isFedAtLastForRoot(data, first, last, rootIdx) ? last : first, rootIdx);
 		}
 		else
 		{
 			const int end = isFedAtLast(data, first, last) ? last : first;
-			const int rootIdx = data.bestRoot[end];
-			const size_t k = size_t(end) * size_t(R) + size_t(rootIdx);
-			eval.length += data.feederLength[k];
-			if (!data.isFeederAvailable[k]) eval.nbUnavailable++;
-			linkBits.set(data.nbLinks + (end - 1) * R + rootIdx);
+			addFeeder(end, data.bestRoot[end]);
 		}
+		if (data.hasRootBounds) rootLoads.add(data, chromRoot[r], load, 1);
 
 		if (data.armCapacity)
 		{
@@ -101,7 +173,13 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		eval.loadViolation += std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load);
 	}
 	eval.groupsShortfall = std::max<int>(0, data.groupsMin - eval.nbGroups);
-	eval.isSearchFeasible = (eval.loadViolation == 0. && eval.groupsShortfall == 0 && eval.nbUnavailable == 0);
+	if (data.hasRootBounds)
+	{
+		eval.rootFeedersViolation = rootLoads.feederViolation(data);
+		eval.rootLoadViolation = rootLoads.overflow(data);
+	}
+	eval.isSearchFeasible = (eval.loadViolation == 0. && eval.groupsShortfall == 0
+		&& eval.rootFeedersViolation == 0 && eval.rootLoadViolation == 0. && eval.nbUnavailable == 0);
 
 	// Maintain LinkBits for search-feasible individuals, and successors/predecessors otherwise
 	if (eval.isSearchFeasible)
@@ -115,7 +193,11 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		linkBits.clear();
 		successors.assign(params.nbTerminals + 1, 0);
 		predecessors.assign(params.nbTerminals + 1, 0);
-		for (int r = 0; r < params.maxGroups; r++)
+		const int R = data.nbRoots;
+	RootLoads rootLoads;
+	if (data.hasRootBounds) rootLoads.reset(R);
+
+	for (int r = 0; r < params.maxGroups; r++)
 		{
 			const std::vector < int > & group = chromR[r];
 			if (group.empty()) continue;
@@ -178,6 +260,10 @@ int Individual::ensureCrossings(const Params & params)
 	}
 	// Deferred individuals always have successors populated
 	int count = 0;
+	const int R = data.nbRoots;
+	RootLoads rootLoads;
+	if (data.hasRootBounds) rootLoads.reset(R);
+
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		const std::vector < int > & group = chromR[r];
@@ -202,11 +288,14 @@ int Individual::ensureCrossings(const Params & params)
 std::vector < std::vector < int > > Individual::groups(const Params & params) const
 {
 	std::vector < std::vector < int > > result;
-	for (const std::vector < int > & group : chromR)
+	for (int r = 0; r < (int)chromR.size(); r++)
 	{
+		const std::vector < int > & group = chromR[r];
 		if (group.empty()) continue;
 		result.emplace_back();
-		const bool isReversed = params.topology == Topology::Radial && isFedAtLast(params.d(), group.front(), group.back());
+		const bool isReversed = params.topology == Topology::Radial && (params.d().hasRootBounds
+			? isFedAtLastForRoot(params.d(), group.front(), group.back(), chromRoot[r].first)
+			: isFedAtLast(params.d(), group.front(), group.back()));
 		if (isReversed)
 			for (auto it = group.rbegin(); it != group.rend(); ++it) result.back().push_back(*it - 1);
 		else
@@ -219,9 +308,15 @@ std::vector < RootPair > Individual::groupRoots(const Params & params) const
 {
 	const ProblemData & data = params.d();
 	std::vector < RootPair > roots;
-	for (const std::vector < int > & group : chromR)
+	for (int r = 0; r < (int)chromR.size(); r++)
 	{
+		const std::vector < int > & group = chromR[r];
 		if (group.empty()) continue;
+		if (data.hasRootBounds)
+		{
+			roots.push_back(chromRoot[r]);
+			continue;
+		}
 		const int first = group.front(), last = group.back();
 		if (params.topology == Topology::Ringed)
 			roots.push_back({data.bestRoot[first], data.bestRoot[last]});
@@ -337,12 +432,14 @@ void Individual::allocateChromosomes(const Params & params)
 	predecessors.clear();
 	linkBits.clear();
 	chromR = std::vector < std::vector <int> >(params.maxGroups);
+	chromRoot.assign(params.maxGroups, {});
 	eval.penalizedCost = std::numeric_limits<double>::infinity();
 }
 
-void Individual::initFromGroups(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible)
+void Individual::initFromGroups(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, const std::vector < RootPair > * groupRoots)
 {
 	allocateChromosomes(params);
+	const ProblemData & data = params.d();
 
 	// chromR has one entry per group slot, so a solution using more groups than that would write past its end
 	if ((int)groups.size() > params.maxGroups)
@@ -367,6 +464,17 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 			nbVisited++;
 			chromR[r].push_back(terminal + 1);
 		}
+		if (!chromR[r].empty() && data.hasRootBounds)
+		{
+			if (groupRoots && r < (int)groupRoots->size())
+			{
+				if ((*groupRoots)[r].first != (*groupRoots)[r].last && !data.ringsBetweenRoots)
+					throw std::invalid_argument("Input solution connects a ring to two roots, which root capacities with unequal inflows do not allow.");
+				chromRoot[r] = (*groupRoots)[r];
+			}
+			else
+				chromRoot[r] = defaultRoots(data, chromR[r].front(), chromR[r].back());
+		}
 	}
 	if (nbVisited != T)
 	{
@@ -385,7 +493,9 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 		reason << "Input solution is infeasible:";
 		if (eval.loadViolation > 0.) reason << " group loads outside the bounds by " << eval.loadViolation << ";";
 		if (eval.groupsShortfall > 0)
-			reason << " " << params.d().feedersPerGroup() * eval.groupsShortfall << " feeder(s) short of the minimum;";
+			reason << " " << data.feedersPerGroup() * eval.groupsShortfall << " feeder(s) short of the minimum;";
+		if (eval.rootFeedersViolation > 0) reason << " " << eval.rootFeedersViolation << " per-root feeder bound violation(s);";
+		if (eval.rootLoadViolation > 0.) reason << " per-root capacity exceeded by " << eval.rootLoadViolation << ";";
 		if (eval.nbUnavailable > 0) reason << " " << eval.nbUnavailable << " connection(s) not available;";
 		if (eval.nbCrossings > 0) reason << " " << eval.nbCrossings << " crossing(s);";
 		std::string message = reason.str();
@@ -403,7 +513,9 @@ Individual::Individual(Params & params, const uint8_t * packedLinkBits, size_t n
 {
 	const ProblemData & data = params.d();
 	const LinkBits bits = LinkBits::unpackBigEndian(packedLinkBits, nBytes, data.nbLinkBits);
-	initFromGroups(params, decodeGroupsFromLinkBits(data, bits), allowInfeasible);
+	std::vector<RootPair> roots;
+	auto decoded = decodeGroupsFromLinkBits(data, bits, &roots);
+	initFromGroups(params, decoded, allowInfeasible, &roots);
 }
 
 Individual::Individual(const Params & params)

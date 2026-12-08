@@ -79,6 +79,8 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.feasible = eval.isFeasible;
 	result.loadViolation = eval.loadViolation;
 	result.feedersShortfall = problem->feedersPerGroup() * eval.groupsShortfall;
+	result.rootFeedersViolation = eval.rootFeedersViolation;
+	result.rootLoadViolation = eval.rootLoadViolation;
 	result.unavailable = eval.nbUnavailable;
 	result.crossings = eval.nbCrossings;
 	result.elapsed = params.elapsedSeconds();

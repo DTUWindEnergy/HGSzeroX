@@ -60,7 +60,7 @@ for entry in solution.pool:
     print(entry.length, entry.blockage, entry.linkbits, entry.groups)
 ```
 
-See `help(hgszerox.solve)` for all arguments: `topology` (`'radial'` or `'ringed'`), integer terminal `inflow`, `link_blockage`, `balanced`, feeder count bounds `feeders_lb`, `feeders_ub` (with rings, odd bounds round to the even counts within them), initial seeds (`initial_solutions` or packed big-endian `initial_linkbits`), logging (`verbose`, `log_callback`), and search parameters (`hgszerox.DEFAULT_ALGO_PARAMS`).
+See `help(hgszerox.solve)` for all arguments: `topology` (`'radial'` or `'ringed'`), integer terminal `inflow`, `link_blockage`, `balanced`, feeder count bounds `feeders_lb`, `feeders_ub` (over all roots; with rings, odd bounds round to the even counts within them), per-root bounds `root_feeders_lb`, `root_feeders_ub` (feeders per root: one per subtree, two per ring at a single root, one at each root of a ring between two roots), `root_capacity` (a ring between two roots may open anywhere that keeps each arm within `capacity`, sharing its load as the root capacities require), initial seeds (`initial_solutions` or packed big-endian `initial_linkbits`), logging (`verbose`, `log_callback`), and search parameters (`hgszerox.DEFAULT_ALGO_PARAMS`).
 
 For several seeds or time budgets on the same instance, prepare the problem once. Each call to `solve_prepared()` creates an independent search and can share the prepared problem across concurrent threads (the GIL is released during solving):
 
@@ -140,6 +140,7 @@ SolveResult result = solveProblem(prepared, params);
 
 ## References
 
+- Vidal, T., Crainic, T. G., Gendreau, M., Lahrichi, N., & Rei, W. (2012). *A hybrid genetic algorithm for multidepot and periodic vehicle routing problems*. Operations Research, 60(3), 611–624.
 - Vidal, T. (2022). *Hybrid genetic search for the CVRP: Open-source implementation and SWAP\* neighborhood*. Computers & Operations Research, 140, 105643.
 - Nagata, Y., & Kobayashi, S. (2010). *A memetic algorithm for the pickup and delivery problem with time windows using selective route exchange crossover*. Parallel Problem Solving from Nature (PPSN XI), LNCS 6238, 536–545.
 - Wouda, N. A., Lan, L., & Kool, W. (2024). *PyVRP: A high-performance VRP solver package*. INFORMS Journal on Computing, 36(4), 943–955.

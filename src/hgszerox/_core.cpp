@@ -88,6 +88,8 @@ NB_MODULE(_core, m) {
         .def_ro("feasible", &PyResult::feasible)
         .def_ro("load_violation", &PyResult::loadViolation)
         .def_ro("feeders_shortfall", &PyResult::feedersShortfall)
+        .def_ro("root_feeders_violation", &PyResult::rootFeedersViolation)
+        .def_ro("root_load_violation", &PyResult::rootLoadViolation)
         .def_ro("n_unavailable", &PyResult::unavailable)
         .def_ro("n_crossings", &PyResult::crossings)
         .def_ro("time", &PyResult::elapsed)
@@ -126,7 +128,8 @@ NB_MODULE(_core, m) {
         .def_prop_ro("nb_roots", [](const Prepared& p) { return p.data->nbRoots; });
     m.def("prepare", [](CoordArray VertexC, DoubleArray d2root, int nb_roots, LinkArray links, DoubleArray link_length,
                       DoubleArray link_blockage, LinkArray conflicts, IntArray inflow,
-                      bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub) {
+                      bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub,
+                      IntArray root_feeders_lb, IntArray root_feeders_ub, IntArray root_capacity) {
         auto checked = [](int64_t value) {
             if (value < INT_MIN || value > INT_MAX) throw std::invalid_argument("Index or inflow exceeds int range.");
             return static_cast<int>(value);
@@ -148,6 +151,9 @@ NB_MODULE(_core, m) {
         problem.balanced = balanced;
         problem.feedersMin = feeders_lb;
         problem.feedersMax = feeders_ub;
+        for (size_t i = 0; i < root_feeders_lb.shape(0); ++i) problem.rootFeedersMin.push_back(checked(root_feeders_lb(i)));
+        for (size_t i = 0; i < root_feeders_ub.shape(0); ++i) problem.rootFeedersMax.push_back(checked(root_feeders_ub(i)));
+        for (size_t i = 0; i < root_capacity.shape(0); ++i) problem.rootCapacity.push_back(checked(root_capacity(i)));
 
         nb::gil_scoped_release release;
         return Prepared{prepareProblem(problem)};
@@ -155,7 +161,8 @@ NB_MODULE(_core, m) {
     nb::arg("VertexC"), nb::arg("d2root"), nb::arg("nb_roots"), nb::arg("links"), nb::arg("link_length"),
     nb::arg("link_blockage"), nb::arg("conflicts"), nb::arg("inflow"),
     nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),
-    nb::arg("feeders_lb"), nb::arg("feeders_ub"));
+    nb::arg("feeders_lb"), nb::arg("feeders_ub"),
+    nb::arg("root_feeders_lb"), nb::arg("root_feeders_ub"), nb::arg("root_capacity"));
 
     m.def("solve", [](const Prepared& prepared,
                       int mu, int lambda_, int nb_elite, int nb_close,

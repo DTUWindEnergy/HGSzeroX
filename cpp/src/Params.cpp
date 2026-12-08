@@ -196,6 +196,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	// Group bounds, from the feeder count bounds: a radial subtree has one feeder, a ring two
 	const int feedersPerGroup = D.feedersPerGroup();
 	const int groupCap = feedersPerGroup * problem.capacity;
+	D.capacity = problem.capacity;
 	D.armCapacity = (D.topology == Topology::Ringed && hasNonUnitInflow) ? problem.capacity : 0;
 	if (problem.feedersMin < 0) throw std::invalid_argument("feedersMin must be non-negative.");
 	if (problem.feedersMax < -1) throw std::invalid_argument("feedersMax must be non-negative or -1.");
@@ -206,12 +207,101 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	if (problem.feedersMax >= 0 && D.groupsMin > problem.feedersMax / feedersPerGroup)
 		throw std::invalid_argument("No even number of feeders lies within feedersMin and feedersMax for the rings.");
 	if (D.groupsMin > T) throw std::invalid_argument("feedersMin exceeds the feeders of a group per terminal.");
+
+	// Per-root feeder count and substation capacity bounds
+	D.rootFeedersMin.assign(R, 0);
+	D.rootFeedersMax.assign(R, INT_MAX);
+	D.rootCapacity.assign(R, std::numeric_limits<double>::infinity());
+	D.hasRootBounds = false;
+	if (!problem.rootFeedersMin.empty())
+	{
+		if ((int)problem.rootFeedersMin.size() != R)
+			throw std::invalid_argument("rootFeedersMin must be empty or have one entry per root.");
+		for (int r = 0; r < R; r++)
+		{
+			if (problem.rootFeedersMin[r] < 0)
+				throw std::invalid_argument("rootFeedersMin entries must be non-negative.");
+			D.rootFeedersMin[r] = problem.rootFeedersMin[r];
+			if (problem.rootFeedersMin[r] > 0) D.hasRootBounds = true;
+		}
+	}
+	if (!problem.rootFeedersMax.empty())
+	{
+		if ((int)problem.rootFeedersMax.size() != R)
+			throw std::invalid_argument("rootFeedersMax must be empty or have one entry per root.");
+		for (int r = 0; r < R; r++)
+		{
+			if (problem.rootFeedersMax[r] < -1)
+				throw std::invalid_argument("rootFeedersMax entries must be non-negative or -1.");
+			if (problem.rootFeedersMax[r] >= 0)
+			{
+				D.rootFeedersMax[r] = problem.rootFeedersMax[r];
+				if (D.rootFeedersMax[r] < D.rootFeedersMin[r])
+					throw std::invalid_argument("rootFeedersMax is below rootFeedersMin for some root.");
+				D.hasRootBounds = true;
+			}
+		}
+	}
+	bool hasRootCapacity = false;
+	if (!problem.rootCapacity.empty())
+	{
+		if ((int)problem.rootCapacity.size() != R)
+			throw std::invalid_argument("rootCapacity must be empty or have one entry per root.");
+		for (int r = 0; r < R; r++)
+		{
+			if (problem.rootCapacity[r] < -1)
+				throw std::invalid_argument("rootCapacity entries must be non-negative or -1.");
+			if (problem.rootCapacity[r] > 0)
+			{
+				D.rootCapacity[r] = problem.rootCapacity[r];
+				D.hasRootBounds = true;
+				hasRootCapacity = true;
+			}
+		}
+	}
+
+	// A single root's bounds fold entirely into the global ones (below), so they need no tracking per root
+	if (R == 1) D.hasRootBounds = hasRootCapacity = false;
+	D.ringsBetweenRoots = D.topology == Topology::Ringed && !(hasRootCapacity && hasNonUnitInflow);
+
+	// A ring kept at a single root gives it both its feeders, so each root's feeders are then even in number:
+	// an odd minimum rounds up and an odd maximum down, as for the feeders over all roots
+	if (D.topology == Topology::Ringed && (R == 1 || !D.ringsBetweenRoots))
+		for (int r = 0; r < R; r++)
+		{
+			D.rootFeedersMin[r] += D.rootFeedersMin[r] % 2;
+			if (D.rootFeedersMax[r] != INT_MAX) D.rootFeedersMax[r] -= D.rootFeedersMax[r] % 2;
+			if (D.rootFeedersMin[r] > D.rootFeedersMax[r])
+				throw std::invalid_argument("No even number of feeders lies within rootFeedersMin and rootFeedersMax of root "
+					+ std::to_string(r) + ", whose rings cannot connect it to another root.");
+		}
+
+	// Every feeder is at one root, so the sums of the per-root bounds bound the feeders over all roots too
+	long long sumMin = 0, sumMax = 0;
+	bool allMaxFinite = true;
+	double sumCap = 0.;
+	bool allCapFinite = true;
+	for (int r = 0; r < R; r++)
+	{
+		sumMin += D.rootFeedersMin[r];
+		if (D.rootFeedersMax[r] == INT_MAX) allMaxFinite = false;
+		else sumMax += D.rootFeedersMax[r];
+		if (!std::isfinite(D.rootCapacity[r])) allCapFinite = false;
+		else sumCap += D.rootCapacity[r];
+	}
+	D.groupsMin = std::max<long long>(D.groupsMin, (sumMin + feedersPerGroup - 1) / feedersPerGroup);
+	if (allMaxFinite) D.maxGroups = std::min<long long>(D.maxGroups, sumMax / feedersPerGroup);
+	if (D.groupsMin > D.maxGroups)
+		throw std::invalid_argument("No number of feeders lies within feedersMin, feedersMax and the sums of rootFeedersMin and rootFeedersMax.");
+	if (allCapFinite && sumCap < D.totalInflow)
+		throw std::invalid_argument("rootCapacity cannot accommodate the total inflow.");
+
 	if (problem.balanced)
 	{
 		if (hasNonUnitInflow) throw std::invalid_argument("balanced requires unit inflows.");
 		const int minGroups = (T + groupCap - 1) / groupCap;
 		const int g = std::max(minGroups, D.groupsMin);
-		if (g > D.maxGroups) throw std::invalid_argument("The groups cannot accommodate the total inflow within feedersMax and capacity.");
+		if (g > D.maxGroups) throw std::invalid_argument("The groups cannot accommodate the total inflow within the feeder bounds and capacity.");
 		D.groupsMin = g;
 		D.maxGroups = g;
 		D.groupLoadMin = T / g;
@@ -222,8 +312,8 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		D.groupLoadMin = 0;
 		D.groupLoadMax = groupCap;
 	}
-	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within feedersMax and capacity.");
-	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill the groups of feedersMin to their minimum load.");
+	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within the feeder bounds and capacity.");
+	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill the groups of the minimum feeders to their minimum load.");
 
 	// Safeguard against zero/subnormal or overflow length scales
 	if (D.maxLength < 1.e-100 || D.maxLength > 1.e100)

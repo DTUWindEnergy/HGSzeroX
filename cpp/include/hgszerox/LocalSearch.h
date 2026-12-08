@@ -31,6 +31,7 @@ struct Node ;
 struct Route
 {
 	int cour;							// Route index
+	RootPair rootIds;					// Explicit roots (used when hasRootBounds)
 	int nbTerminals;					// Number of terminals in the route
 	int first;							// First terminal (0 if empty)
 	int last;							// Last terminal (0 if empty)
@@ -206,22 +207,76 @@ private:
 	double groupLoadMax, groupLoadMin;
 	bool isRinged;
 	int nbRoots = 1;
+	bool hasRootBounds = false;
+	RootLoads rootLoads;						// Feeders and loads of the roots of the routes (when hasRootBounds)
+	double rootPenaltyNow = 0.;					// Root penalties of rootLoads (when hasRootBounds)
 	const double * feederPenalized = NULL;		// [i * R + r] Feeder length of terminal i to root r, plus link penalty if unavailable
 	const double * bestFeederPenalized = NULL;	// [i] Best feeder cost of terminal i across all roots
-	inline double penaltyLoad(double load) const
-	{
-		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * penalties.load;
-	}
 	double moveEps = 0.;						// Scale-relative improvement tolerance for the active penalties
 	inline void updateMoveEps()
 	{
 		const double maxPen = std::max({penalties.load * data->maxInflow, penalties.groups, penalties.link, penalties.crossing});
 		moveEps = std::max(data->lengthEps, 1.e-9 * maxPen);
 	}
-	// Same as groupFeederCost, from bestFeederPenalized
-	inline double feederCost(const RouteEnds & ends) const
+	inline double penaltyLoad(double load) const
+	{
+		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * penalties.load;
+	}
+	// Root penalties of rootLoads, and their change if apply(1) changes rootLoads (apply(-1) undoing it)
+	inline double rootPenalty() const
+	{
+		return penalties.groups * rootLoads.feederViolation(*data) + penalties.load * rootLoads.overflow(*data);
+	}
+	template < class Apply >
+	inline double rootPenaltyChange(Apply && apply)
+	{
+		apply(1);
+		const double after = rootPenalty();
+		apply(-1);
+		return after - rootPenaltyNow;
+	}
+	// Adds sign times the feeders and load of a route at its roots, with the given load (none if empty)
+	inline void addRoute(const Route * route, double load, int sign) { if (load > 0.) rootLoads.add(*data, route->rootIds, load, sign); }
+	inline double maxInterRoutePenaltyGain() const
+	{
+		return routeU->penalty + routeV->penalty + (hasRootBounds ? rootPenaltyNow : 0.);
+	}
+	// Change of the root penalties when routeU and routeV take the given loads (0 when empty)
+	inline double deltaRootLoads(double newLoadU, double newLoadV)
+	{
+		return rootPenaltyChange([&](int sign) {
+			addRoute(routeU, routeU->load, -sign);
+			addRoute(routeV, routeV->load, -sign);
+			addRoute(routeU, newLoadU, sign);
+			addRoute(routeV, newLoadV, sign);
+		});
+	}
+	inline double deltaInterRouteLoads(double newLoadU, double newLoadV)
+	{
+		double delta = penaltyLoad(newLoadU) - routeU->penalty + penaltyLoad(newLoadV) - routeV->penalty;
+		if (hasRootBounds) delta += deltaRootLoads(newLoadU, newLoadV);
+		return delta;
+	}
+	// Feeder cost for fixed roots (used when hasRootBounds, see groupFeederCostForRoots)
+	inline double feederCostForRoots(const RouteEnds & ends, RootPair roots) const
 	{
 		if (ends.count == 0) return 0.;
+		const size_t kf = size_t(ends.first) * size_t(nbRoots) + size_t(roots.first);
+		const double costFirst = feederPenalized[kf];
+		if (isRinged) return costFirst + feederPenalized[size_t(ends.last) * size_t(nbRoots) + size_t(roots.last)];
+		if (ends.count == 1) return costFirst;
+		const size_t kl = size_t(ends.last) * size_t(nbRoots) + size_t(roots.first);
+		const double costLast = feederPenalized[kl];
+		const char availFirst = data->isFeederAvailable[kf], availLast = data->isFeederAvailable[kl];
+		if (availFirst != availLast) return availFirst ? costFirst : costLast;
+		return std::min<double>(costFirst, costLast);
+	}
+	// Same as groupFeederCost (or groupFeederCostForRoots at the given roots when hasRootBounds), from
+	// feederPenalized / bestFeederPenalized
+	inline double feederCost(const RouteEnds & ends, RootPair roots) const
+	{
+		if (ends.count == 0) return 0.;
+		if (hasRootBounds) return feederCostForRoots(ends, roots);
 		if (isRinged) return bestFeederPenalized[ends.first] + bestFeederPenalized[ends.last];
 		const double costFirst = bestFeederPenalized[ends.first];
 		if (ends.count == 1) return costFirst;
@@ -261,18 +316,19 @@ private:
 	}
 
 	// Change of the feeder costs and of the penalty of the missing groups when routeU and routeV take the
-	// given ends (a single route when intraRouteMove)
+	// given ends (a single route when intraRouteMove); the root penalties are those of deltaInterRouteLoads
 	inline double deltaFeedersAndGroups(const RouteEnds & endsU, const RouteEnds & endsV) const
 	{
-		double delta = feederCost(endsU) - routeU->feederCost;
+		double delta = feederCost(endsU, routeU->rootIds) - routeU->feederCost;
 		if (!intraRouteMove)
 		{
-			delta += feederCost(endsV) - routeV->feederCost;
-			if (data->groupsMin > 0)
+			delta += feederCost(endsV, routeV->rootIds) - routeV->feederCost;
+			const int dCountU = (endsU.count > 0) - (routeU->nbTerminals > 0);
+			const int dCountV = (endsV.count > 0) - (routeV->nbTerminals > 0);
+			if (data->groupsMin > 0 && (dCountU + dCountV) != 0)
 			{
 				const int before = nbNonEmptyRoutes();
-				const int after = before + ((endsU.count > 0) - (routeU->nbTerminals > 0)) + ((endsV.count > 0) - (routeV->nbTerminals > 0));
-				delta += penaltyGroups(after) - penaltyGroups(before);
+				delta += penaltyGroups(before + dCountU + dCountV) - penaltyGroups(before);
 			}
 		}
 		return delta;
@@ -326,10 +382,13 @@ private:
 
 	/* SUB-ROUTINES FOR EFFICIENT SWAP* EVALUATIONS */
 	bool swapStar(); // Calculates all SWAP* between routeU and routeV and apply the best improving move
+	// Reassign a non-empty route to another root when hasRootBounds (multi-depot route reassignment,
+	// following Vidal, Crainic, Gendreau, Lahrichi & Rei, 2012, Operations Research 60(3):611-624)
+	bool moveChangeRoot(Route * route);
 	double getCheapestInsertSimultRemoval(Node * U, Node * V, Node *& bestPosition); // Calculates the insertion cost and position in the route of V, where V is omitted
 	void preprocessInsertions(Route * R1, Route * R2); // Preprocess all insertion costs of nodes of route R1 in route R2
-	double exactSwapStarCost(const SwapStarElement & move, LinkChange & change) const; // Exact penalized change of a SWAP* move (the evaluation that selects it is approximate at the ends of the routes and ignores crossings)
-	double sequenceCost(const std::vector < int > & sequence) const; // Penalized cost of a route visiting the given terminals
+	double exactSwapStarCost(const SwapStarElement & move, LinkChange & change); // Exact penalized change of a SWAP* move (the evaluation that selects it is approximate at the ends of the routes and ignores crossings)
+	double sequenceCost(const std::vector < int > & sequence, RootPair roots) const; // Penalized cost of a route visiting the given terminals, without the root penalties
 
 	/* ROUTINES TO UPDATE THE SOLUTIONS */
 	static void insertNode(Node * U, Node * V);		// Solution update: Insert U after V

@@ -69,6 +69,10 @@ struct Problem
 	bool balanced = false;								// Keep group loads within [floor(T / g), ceil(T / g)] (unit inflows only)
 	int feedersMin = 0;									// Minimum number of feeders (with rings, an odd minimum rounds up)
 	int feedersMax = -1;								// Maximum number of feeders (-1 if unlimited; with rings, an odd maximum rounds down)
+	std::vector < int > rootFeedersMin;					// Optional per-root minimum number of feeders (empty or length R): one per radial subtree, two per ring
+	std::vector < int > rootFeedersMax;					// Optional per-root maximum number of feeders (empty or length R; -1 if unlimited)
+	std::vector < int > rootCapacity;					// Optional per-root maximum total inflow (empty or length R; <= 0 if unlimited): a ring
+														// between two roots may open anywhere its arms stay within capacity (see RootLoads)
 };
 
 // Weights of the penalties of the infeasible solutions, adapted through the search
@@ -86,6 +90,7 @@ struct Penalties
 // is the root and index t + 1 is terminal t.
 struct ProblemData
 {
+	int capacity;										// Maximum load of a radial subtree or of each arm of a ring
 	int armCapacity;
 	Topology topology;
 	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; }
@@ -95,6 +100,12 @@ struct ProblemData
 	int groupLoadMin;
 	int groupsMin;
 	int maxGroups;										// Number of group slots: from feedersMax, or T when unlimited
+	bool hasRootBounds = false;							// True when R > 1 and any per-root feeder or capacity bound is active
+	std::vector < int > rootFeedersMin;					// [r] Minimum feeders at root r (0 if unconstrained)
+	std::vector < int > rootFeedersMax;					// [r] Maximum feeders at root r (INT_MAX if unconstrained)
+	std::vector < double > rootCapacity;				// [r] Maximum total inflow at root r (+inf if unconstrained)
+	bool ringsBetweenRoots = false;						// Whether a ring may connect two roots: unless root capacities are bounded and
+														// the inflows unequal, when the load a ring puts on each root depends on where it opens
 	double totalInflow;
 	double maxInflow;
 	double maxLength;									// Longest available link or feeder

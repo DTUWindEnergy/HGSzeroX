@@ -182,6 +182,8 @@ class Solution:
         self.n_unavailable = result.n_unavailable
         self.load_violation = result.load_violation
         self.feeders_shortfall = result.feeders_shortfall
+        self.root_feeders_violation = result.root_feeders_violation
+        self.root_load_violation = result.root_load_violation
         self.discovery_time = result.discovery_time
         self.termination = result.termination
         self.time = result.time
@@ -229,6 +231,9 @@ def solve(
     balanced: bool = False,
     feeders_lb: int = 0,
     feeders_ub: int | None = None,
+    root_feeders_lb=None,
+    root_feeders_ub=None,
+    root_capacity=None,
     initial_solutions=None,
     initial_linkbits=None,
     allow_infeasible_initial: bool = False,
@@ -258,10 +263,17 @@ def solve(
         conflict_pairs: (N, 2) array of mutually exclusive link indices.
         balanced: keep group loads within ``[floor(T / g), ceil(T / g)]``
             (unit inflows only).
-        feeders_lb: minimum number of feeders. A subtree has one feeder and a
-            ring two, so with rings an odd ``feeders_lb`` is rounded up.
-        feeders_ub: maximum number of feeders (unlimited if ``None``); with
-            rings, an odd one is rounded down.
+        feeders_lb: minimum number of feeders, over all roots. A subtree has
+            one feeder and a ring two, so with rings an odd ``feeders_lb`` is
+            rounded up.
+        feeders_ub: maximum number of feeders, over all roots (unlimited if
+            ``None``); with rings, an odd one is rounded down.
+        root_feeders_lb: (R,) minimum number of feeders of each root.
+        root_feeders_ub: (R,) maximum number of feeders of each root; ``None``
+            entries are unlimited. A subtree has one feeder and a ring two.
+        root_capacity: (R,) maximum total inflow of each root; ``None`` entries
+            are unlimited. With unit inflows, a ring between two roots may open
+            anywhere that keeps each arm within ``capacity``.
         initial_solutions: solutions to seed the search with, each a list of
             groups as lists of terminals.
         initial_linkbits: solutions to seed the search with, each packed
@@ -294,6 +306,9 @@ def solve(
         balanced=balanced,
         feeders_lb=feeders_lb,
         feeders_ub=feeders_ub,
+        root_feeders_lb=root_feeders_lb,
+        root_feeders_ub=root_feeders_ub,
+        root_capacity=root_capacity,
     )
     return solve_prepared(
         problem,
@@ -320,6 +335,9 @@ def prepare_problem(
     balanced=False,
     feeders_lb=0,
     feeders_ub=None,
+    root_feeders_lb=None,
+    root_feeders_ub=None,
+    root_capacity=None,
 ):
     """Prepare immutable native problem data for repeated or concurrent solves."""
     if topology not in ('radial', 'ringed'):
@@ -353,6 +371,25 @@ def prepare_problem(
         if conflict_pairs is None
         else np.ascontiguousarray(conflict_pairs, dtype=np.int64).reshape(-1, 2)
     )
+    root_lb = (
+        np.zeros(0, dtype=np.int64)
+        if root_feeders_lb is None
+        else np.ascontiguousarray(root_feeders_lb, dtype=np.int64)
+    )
+    root_ub = (
+        np.zeros(0, dtype=np.int64)
+        if root_feeders_ub is None
+        else np.ascontiguousarray(
+            [-1 if v is None else v for v in root_feeders_ub], dtype=np.int64
+        )
+    )
+    root_cap = (
+        np.zeros(0, dtype=np.int64)
+        if root_capacity is None
+        else np.ascontiguousarray(
+            [-1 if v is None else v for v in root_capacity], dtype=np.int64
+        )
+    )
     return _core.prepare(
         VertexC,
         d2root_flat,
@@ -367,6 +404,9 @@ def prepare_problem(
         bool(balanced),
         feeders_lb,
         -1 if feeders_ub is None else feeders_ub,
+        root_lb,
+        root_ub,
+        root_cap,
     )
 
 

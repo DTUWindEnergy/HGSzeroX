@@ -61,8 +61,8 @@ bool Population::addIndividual(const Individual & indiv, bool updateFeasible, co
 {
 	if (updateFeasible)
 	{
-		listFeasibilityLoad.push(indiv.eval.loadViolation == 0.);
-		listFeasibilityGroups.push(indiv.eval.groupsShortfall == 0);
+		listFeasibilityLoad.push(indiv.eval.loadViolation == 0. && indiv.eval.rootLoadViolation == 0.);
+		listFeasibilityGroups.push(indiv.eval.groupsShortfall == 0 && indiv.eval.rootFeedersViolation == 0);
 		listFeasibilityLinks.push(indiv.eval.nbUnavailable == 0);
 	}
 
