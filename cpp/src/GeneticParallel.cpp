@@ -261,10 +261,10 @@ private:
 		if (job.kind == JobKind::Random)
 		{
 			job.child = Individual(params);
-			worker.split.generalSplit(job.child, params.maxGroups, false);
+			worker.split.generalSplit(job.child, params.maxGroups, worker.params.ran, false);
 		}
 		else
-			Genetic::crossoverOX(job.child, *job.parent1, *job.parent2, params, worker.split, false);
+			Genetic::crossoverSREX(job.child, *job.parent1, *job.parent2, params);
 
 		worker.localSearch.run(job.child, job.penalties);
 		computeDistances(job.child, job.child.eval.isSearchFeasible ? job.feasibleMembers : job.infeasibleMembers, job.childDistances);

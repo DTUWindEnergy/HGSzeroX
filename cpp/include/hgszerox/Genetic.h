@@ -37,8 +37,9 @@ public:
 	Population population;			// Population (public for now to give access to the solutions, but should be be improved later on)
 	Individual offspring;			// First individual to be used as input for the crossover
 
-	// OX Crossover drawing from params.ran and completing the result with the given Split
-	static void crossoverOX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Split & split, bool evaluate = true);
+	// Selective Route Exchange (SREX) crossover operating directly on route sets:
+	// Nagata & Kobayashi (2010), PPSN XI; Wouda, Lan & Kool (2024), INFORMS Journal on Computing (PyVRP).
+	static void crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params);
 
     // Running the genetic algorithm until maxIterNonProd consecutive iterations or a time limit
     void run() ;

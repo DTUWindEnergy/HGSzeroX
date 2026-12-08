@@ -286,8 +286,6 @@ void Individual::allocateChromosomes(const Params & params)
 	predecessors.clear();
 	linkBits.clear();
 	chromR = std::vector < std::vector <int> >(params.maxGroups);
-	chromT.clear();
-	chromT.reserve(params.nbTerminals);
 	eval.penalizedCost = std::numeric_limits<double>::infinity();
 }
 
@@ -304,6 +302,7 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 	// visited exactly once, so a malformed solution is rejected rather than silently corrupting them
 	const int T = params.nbTerminals;
 	std::vector <bool> isVisited(T, false);
+	int nbVisited = 0;
 	for (int r = 0; r < (int)groups.size(); r++)
 	{
 		for (int terminal : groups[r])
@@ -314,11 +313,11 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 			if (isVisited[terminal])
 				throw std::invalid_argument("Input solution visits terminal " + std::to_string(terminal) + " more than once");
 			isVisited[terminal] = true;
-			chromT.push_back(terminal + 1);
+			nbVisited++;
 			chromR[r].push_back(terminal + 1);
 		}
 	}
-	if ((int)chromT.size() != T)
+	if (nbVisited != T)
 	{
 		// Without duplicates or out-of-range entries, too few visits means a terminal was left out
 		int missing = 0;
@@ -356,9 +355,7 @@ Individual::Individual(Params & params, const uint8_t * packedLinkBits, size_t n
 	initFromGroups(params, decodeGroupsFromLinkBits(data, bits), allowInfeasible);
 }
 
-Individual::Individual(Params & params)
+Individual::Individual(const Params & params)
 {
 	allocateChromosomes(params);
-	for (int i = 1; i <= params.nbTerminals; i++) chromT.push_back(i);
-	std::shuffle(chromT.begin(), chromT.end(), params.ran);
 }

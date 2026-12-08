@@ -402,7 +402,7 @@ int main()
 		Params params(prepared, ap);
 		Individual indiv(params);
 		Split split(params);
-		split.generalSplit(indiv, params.maxGroups, true);
+		split.generalSplit(indiv, params.maxGroups, params.ran, true);
 		const int counted = indiv.ensureCrossings(params);
 		// Cross-check against direct pair scan
 		std::set<int> used;

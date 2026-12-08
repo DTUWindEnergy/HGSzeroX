@@ -26,15 +26,10 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	D.nbTerminals = T;
 	const int N = T + 1;
 
-	// Terminals and root (the root is the last row of VertexC, and internal index 0)
+	// Terminals, then root, in the rows of VertexC: only used to price connections that are not available
 	for (const auto & point : problem.VertexC)
 		if (!std::isfinite(point[0]) || !std::isfinite(point[1])) throw std::invalid_argument("Coordinates must be finite.");
 	D.inflow.assign(N, 0.);
-	D.coordX.assign(N, 0.);
-	D.coordY.assign(N, 0.);
-	D.polarAngle.assign(N, 0);
-	D.coordX[0] = problem.VertexC[T][0];
-	D.coordY[0] = problem.VertexC[T][1];
 	D.totalInflow = 0.;
 	D.maxInflow = 0.;
 	bool hasNonUnitInflow = false;
@@ -48,11 +43,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		D.inflow[i] = inflow;
 		D.totalInflow += inflow;
 		D.maxInflow = std::max<double>(D.maxInflow, inflow);
-		D.coordX[i] = problem.VertexC[t][0];
-		D.coordY[i] = problem.VertexC[t][1];
-		D.polarAngle[i] = CircleSector::positive_mod(32768. * atan2(D.coordY[i] - D.coordY[0], D.coordX[i] - D.coordX[0]) / PI);
 	}
-	auto straight = [&](int i, int j) { return std::hypot(D.coordX[i] - D.coordX[j], D.coordY[i] - D.coordY[j]); };
+	// Straight-line length between rows a and b of VertexC: the price of a connection that is not available
+	auto straight = [&](size_t a, size_t b) { return std::hypot(problem.VertexC[a][0] - problem.VertexC[b][0], problem.VertexC[a][1] - problem.VertexC[b][1]); };
 
 	// Feeders
 	D.maxLength = 0.;
@@ -64,7 +57,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		const double length = problem.d2root[t];
 		if (std::isnan(length) || length < 0.) throw std::invalid_argument("The d2root of terminal " + std::to_string(t) + " must be non-negative or +inf.");
 		D.isFeederAvailable[i] = std::isfinite(length);
-		D.feederLength[i] = std::isfinite(length) ? length : straight(0, i);
+		D.feederLength[i] = std::isfinite(length) ? length : straight(size_t(t), size_t(T));
 		if (D.isFeederAvailable[i]) D.maxLength = std::max<double>(D.maxLength, length);
 	}
 
@@ -75,7 +68,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	for (int i = 1; i < N; i++)
 		for (int j = i + 1; j < N; j++)
 		{
-			const double d = straight(i, j);
+			const double d = straight(size_t(i - 1), size_t(j - 1));
 			D.pairLength[i * N + j] = d;
 			D.pairLength[j * N + i] = d;
 			D.pairLink[i * N + j] = -1;

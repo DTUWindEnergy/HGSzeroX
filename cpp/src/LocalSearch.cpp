@@ -111,7 +111,7 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 
 		if (params.ap.useSwapStar == 1)
 		{
-			/* (SWAP*) MOVES LIMITED TO ROUTE PAIRS WHOSE CIRCLE SECTORS OVERLAP */
+			/* (SWAP*) MOVES (Vidal 2022) FILTERED BY GRANULAR-NEIGHBOR ROUTE ADJACENCY (as in PyVRP, Wouda et al. 2024) */
 			activeRoutes.clear();
 			for (int r = 0; r < params.maxGroups; r++)
 				if (routes[r].nbTerminals > 0) activeRoutes.push_back(r);
@@ -119,16 +119,35 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 			for (int rU : activeRoutes)
 			{
 				routeU = &routes[rU];
+				if (routeU->nbTerminals == 0) continue;
 				int lastTestSWAPStarRouteU = routeU->whenLastTestedSWAPStar;
 				routeU->whenLastTestedSWAPStar = nbMoves;
-				for (int rV : activeRoutes)
+				if (++adjacentMark == INT_MAX)
+				{
+					std::fill(adjacentStamp.begin(), adjacentStamp.end(), 0);
+					adjacentMark = 1;
+				}
+				adjacentStamp[rU] = adjacentMark;
+				adjacentRoutes.clear();
+				for (const Node * u = routeU->root->next; !u->isRoot; u = u->next)
+				{
+					for (int vIdx : params.correlatedVertices[u->cour])
+					{
+						const int rV = terminals[vIdx].route->cour;
+						if (adjacentStamp[rV] != adjacentMark)
+						{
+							adjacentStamp[rV] = adjacentMark;
+							if (rU < rV) adjacentRoutes.push_back(rV);
+						}
+					}
+				}
+				for (int rV : adjacentRoutes)
 				{
 					routeV = &routes[rV];
-					if (routeU->nbTerminals > 0 && routeV->nbTerminals > 0 && routeU->cour < routeV->cour
+					if (routeU->nbTerminals > 0 && routeV->nbTerminals > 0
 						&& (hasCrossings || loopID == 0 || std::max<int>(routeU->whenLastModified, routeV->whenLastModified)
 							> lastTestSWAPStarRouteU))
-						if (CircleSector::overlap(routeU->sector, routeV->sector))
-							swapStar();
+						swapStar();
 				}
 			}
 		}
@@ -994,8 +1013,6 @@ void LocalSearch::updateRouteData(Route * myRoute)
 		if (!mynode->isRoot)
 		{
 			myload += data.inflow[mynode->cour];
-			if (firstIt) myRoute->sector.initialize(data.polarAngle[mynode->cour]);
-			else myRoute->sector.extend(data.polarAngle[mynode->cour]);
 		}
 		mynode->cumulatedLoad = myload;
 		firstIt = false;
@@ -1140,37 +1157,16 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 
 void LocalSearch::exportIndividual(Individual & indiv)
 {
-	const ProblemData & d = params.d();
-	routePolarAngles.clear();
+	int out = 0;
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		if (routes[r].nbTerminals == 0) continue;
-		double cumulatedX = 0., cumulatedY = 0.;
-		for (const Node * node = roots[r].next; !node->isRoot; node = node->next)
-		{
-			cumulatedX += d.coordX[node->cour];
-			cumulatedY += d.coordY[node->cour];
-		}
-		const double angle = atan2(cumulatedY / (double)routes[r].nbTerminals - d.coordY[0], cumulatedX / (double)routes[r].nbTerminals - d.coordX[0]);
-		routePolarAngles.emplace_back(angle, r);
+		indiv.chromR[out].clear();
+		for (Node * node = roots[r].next; !node->isRoot; node = node->next)
+			indiv.chromR[out].push_back(node->cour);
+		out++;
 	}
-	std::sort(routePolarAngles.begin(), routePolarAngles.end());
-
-	int pos = 0;
-	const int nbActive = (int)routePolarAngles.size();
-	for (int r = 0; r < nbActive; r++)
-	{
-		indiv.chromR[r].clear();
-		Node * node = roots[routePolarAngles[r].second].next;
-		while (!node->isRoot)
-		{
-			indiv.chromT[pos] = node->cour;
-			indiv.chromR[r].push_back(node->cour);
-			node = node->next;
-			pos++;
-		}
-	}
-	for (int r = nbActive; r < params.maxGroups; r++)
+	for (int r = out; r < params.maxGroups; r++)
 		indiv.chromR[r].clear();
 
 	indiv.evaluateCompleteCost(params, hasCrossings ? currentCrossings : EvalIndiv::UNKNOWN_CROSSINGS);
@@ -1193,7 +1189,8 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 	stride = params.nbTerminals + 1;
 	costMatrices = std::vector < CostMatrix >(3);
 	activeRoutes.reserve(params.maxGroups);
-	routePolarAngles.reserve(params.maxGroups);
+	adjacentStamp.assign(params.maxGroups, 0);
+	adjacentRoutes.reserve(params.maxGroups);
 
 	for (int i = 0; i <= params.nbTerminals; i++)
 	{

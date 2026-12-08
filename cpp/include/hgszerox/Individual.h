@@ -55,7 +55,6 @@ public:
 
   double discoveryTime = 0.;
   EvalIndiv eval;															// Solution cost parameters
-  std::vector < int > chromT ;												// Giant tour representing the individual
   std::vector < std::vector <int> > chromR ;								// For each group slot, the associated sequence of terminals (complete solution)
   LinkBits linkBits;														// Canonical (E + T)-bit topology encoding (populated iff isSearchFeasible)
   std::vector < int > successors ;											// Infeasible-only adjacency for brokenPairsDistance and deferred ensureCrossings
@@ -76,8 +75,8 @@ public:
   // feeder if both or neither are
   std::vector < std::vector < int > > groups(const Params & params) const;
 
-  // Constructor of a random individual containing only a giant tour with a shuffled visit order
-  Individual(Params & params);
+  // Constructor of an empty individual with allocated route slots
+  Individual(const Params & params);
 
   // Constructor of an individual from groups given as sequences of terminals numbered from 0 (as in
   // Problem and as returned by groups()).

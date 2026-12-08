@@ -101,24 +101,26 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 	return isReached;
 }
 
-void Split::generalSplit(Individual & indiv, int nbMaxGroups, bool evaluate)
+void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand & rng, bool evaluate)
 {
 	const ProblemData & data = params.d();
 	const int T = params.nbTerminals;
 	const int N = T + 1;
 	const double linkPenalty = params.penalties.link;
+	for (int p = 1; p <= T; p++) tour[p] = p;
+	std::shuffle(tour.begin() + 1, tour.end(), rng);
 	prefixLinkCost[0] = 0.;
 	prefixLoad[0] = 0.;
 	for (int p = 1; p <= T; p++)
 	{
-		const int u = indiv.chromT[p - 1];
-		tour[p] = u;
+		const int u = tour[p];
 		prefixLoad[p] = prefixLoad[p - 1] + data.inflow[u];
 		prefixLinkCost[p] = (p > 1) ? (prefixLinkCost[p - 1] + params.pairCost(tour[p - 1], u, linkPenalty)) : 0.;
 		const char avail = data.isFeederAvailable[u];
 		tourFeederAvail[p] = avail;
 		tourFeederCost[p] = data.feederLength[u] + (avail ? 0. : linkPenalty);
 	}
+	if ((int)indiv.chromR.size() != params.maxGroups) indiv.chromR.resize(size_t(params.maxGroups));
 	for (auto & group : indiv.chromR) group.clear();
 
 	auto fill = [&](int k, int end, auto predecessor) {

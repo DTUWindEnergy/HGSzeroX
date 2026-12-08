@@ -137,6 +137,12 @@ auto prepared = prepareProblem(problem);
 SolveResult result = solveProblem(prepared, params);
 ```
 
+## References
+
+- Vidal, T. (2022). *Hybrid genetic search for the CVRP: Open-source implementation and SWAP\* neighborhood*. Computers & Operations Research, 140, 105643.
+- Nagata, Y., & Kobayashi, S. (2010). *A memetic algorithm for the pickup and delivery problem with time windows using selective route exchange crossover*. Parallel Problem Solving from Nature (PPSN XI), LNCS 6238, 536–545.
+- Wouda, N. A., Lan, L., & Kool, W. (2024). *PyVRP: A high-performance VRP solver package*. INFORMS Journal on Computing, 36(4), 943–955.
+
 ## License
 
 MIT — see `LICENSE` (`HGSzeroX`) and `cpp/LICENSE` (`HGS-CVRP`).

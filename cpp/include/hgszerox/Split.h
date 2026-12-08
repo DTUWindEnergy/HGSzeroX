@@ -65,10 +65,10 @@ class Split
 
 public:
 
-  // Fills the groups of indiv from its giant tour, trying first an unconstrained number of groups and,
-  // if that breaks the group count bounds, the best count up to max(nbMaxGroups, the trivial bin packing
-  // bound, groupsMin); then evaluates indiv
-  void generalSplit(Individual & indiv, int nbMaxGroups, bool evaluate = true);
+  // Fills the groups of indiv by cutting a random shuffled giant tour, trying first an unconstrained
+  // number of groups and, if that breaks the group count bounds, the best count up to
+  // max(nbMaxGroups, the trivial bin packing bound, groupsMin); then optionally evaluates indiv
+  void generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand & rng, bool evaluate = true);
 
   // Constructor
   Split(const Params & params);

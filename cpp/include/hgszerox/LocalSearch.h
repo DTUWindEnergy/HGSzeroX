@@ -41,7 +41,6 @@ struct Route
 	double linkCost;					// Sum of the penalized costs of the links
 	double feederCost;					// Penalized cost of the feeders (see groupFeederCost)
 	double penalty;						// Current load penalty
-	CircleSector sector;				// Circle sector associated to the set of terminals
 };
 
 struct Node
@@ -158,7 +157,9 @@ private:
 	int nbMoves;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
 	std::vector < int > orderNodes;				// Randomized order for checking the nodes in the RI local search
 	std::vector < int > activeRoutes;			// Non-empty route indices (reused in SWAP* and shuffled per loop)
-	std::vector < std::pair < double, int > > routePolarAngles; // Scratch buffer for sorting active routes in exportIndividual
+	std::vector < int > adjacentStamp;			// Timestamp per route for granular-neighbor adjacency in SWAP*
+	std::vector < int > adjacentRoutes;			// Scratch list of routes adjacent to routeU in SWAP*
+	int adjacentMark = 0;						// Monotonic stamp for adjacentStamp
 	int nbNonEmpty = 0;							// Number of non-empty routes
 	int firstEmptyRoute = 0;					// Lower bound on the smallest index of an empty route
 	int loopID;									// Current loop index

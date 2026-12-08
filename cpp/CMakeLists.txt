@@ -17,7 +17,6 @@ set(
 set(
         public_headers
         include/hgszerox/AlgorithmParameters.h
-        include/hgszerox/CircleSector.h
         include/hgszerox/Genetic.h
         include/hgszerox/Individual.h
         include/hgszerox/LinkBits.h

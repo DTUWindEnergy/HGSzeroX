@@ -31,7 +31,7 @@ void Population::generatePopulation()
 		if (!isPopulationEmpty && params.ap.timeLimit != 0 && params.elapsedSeconds() >= params.ap.timeLimit) break;
 
 		Individual randomIndiv(params);
-		split.generalSplit(randomIndiv, params.maxGroups, false);
+		split.generalSplit(randomIndiv, params.maxGroups, params.ran, false);
 		localSearch.run(randomIndiv, params.penalties);
 		addIndividual(randomIndiv, true);
 		repairCrossings(randomIndiv);

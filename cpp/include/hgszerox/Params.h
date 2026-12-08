@@ -23,7 +23,6 @@ SOFTWARE.*/
 #ifndef PARAMS_H
 #define PARAMS_H
 
-#include "CircleSector.h"
 #include "AlgorithmParameters.h"
 #include "ThreadCpuTimer.h"
 #include <algorithm>
@@ -40,8 +39,6 @@ SOFTWARE.*/
 #include <sstream>
 #include <string>
 #include <vector>
-
-#define PI 3.14159265359
 
 // Electrical topology of the groups: a radial subtree is a path from the root through its terminals,
 // connected by one feeder at either end; a ring is a cycle through the root, connected by a feeder at
@@ -103,8 +100,6 @@ struct ProblemData
 	bool hasCrossings;									// Whether any two links cross
 
 	std::vector < double > inflow;						// [i] for i in 1..T (inflow[0] = 0)
-	std::vector < double > coordX, coordY;				// [i] for i in 0..T
-	std::vector < int > polarAngle;						// [i] Polar angle around the root, in 1/32768 of half a turn
 	std::vector < double > feederLength;				// [i] Feeder length (straight-line length if unavailable)
 	std::vector < char > isFeederAvailable;				// [i]
 
