@@ -181,7 +181,9 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 	eval.isSearchFeasible = (eval.loadViolation == 0. && eval.groupsShortfall == 0
 		&& eval.rootFeedersViolation == 0 && eval.rootLoadViolation == 0. && eval.nbUnavailable == 0);
 
-	// Maintain LinkBits for search-feasible individuals, and successors/predecessors otherwise
+	// Maintain LinkBits for search-feasible individuals and infeasible ones without unavailable links
+	// (enabling fast XOR+POPCNT brokenPairsDistance in infeasibleSubpop). Keep successors/predecessors
+	// for infeasible individuals as fallback for mixed comparisons and deferred ensureCrossings.
 	if (eval.isSearchFeasible)
 	{
 		linkBits.finalize();
@@ -190,7 +192,8 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 	}
 	else
 	{
-		linkBits.clear();
+		if (eval.nbUnavailable == 0) linkBits.finalize();
+		else linkBits.clear();
 		successors.assign(params.nbTerminals + 1, 0);
 		predecessors.assign(params.nbTerminals + 1, 0);
 		const int R = data.nbRoots;

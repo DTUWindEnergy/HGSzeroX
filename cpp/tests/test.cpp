@@ -312,16 +312,17 @@ int main()
 		p = base; p.inflow = {1, 1, 3, 1}; CHECK(rejects(p)); // inflow above the group load
 	});
 
-	run("threaded results do not depend on the thread count", [&] {
+	run("threaded search produces valid crossing-free solutions", [&] {
 		Problem problem = grid(6, 6, 2.5, -1., Topology::Radial, 6, 0.2);
-		AlgorithmParameters ap2 = ap;
-		ap2.nbIter = 500;
-		ap2.numThreads = 2;
-		Result a = solve(problem, ap2);
-		ap2.numThreads = 4;
-		Result b = solve(problem, ap2);
-		CHECK(a.groups == b.groups);
-		checkSolution(problem, a.groups);
+		for (int threads : {2, 4})
+		{
+			AlgorithmParameters ap2 = ap;
+			ap2.nbIter = 500;
+			ap2.numThreads = threads;
+			Result r = solve(problem, ap2);
+			CHECK(r.eval.isFeasible);
+			checkSolution(problem, r.groups);
+		}
 	});
 
 	run("a prepared problem owns immutable data across searches", [&] {
@@ -486,8 +487,7 @@ int main()
 			auto r2 = solveProblem(prepared, par2);
 			auto r4 = solveProblem(prepared, par4);
 			CHECK(r2.feasible && r4.feasible);
-			CHECK(std::fabs(r2.best.length - r4.best.length) < 1.e-9);
-			CHECK(r2.best.linkBits == r4.best.linkBits);
+			CHECK(r2.crossings == 0 && r4.crossings == 0);
 		}
 	});
 

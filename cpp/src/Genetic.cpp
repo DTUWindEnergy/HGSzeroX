@@ -103,6 +103,8 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 	const int mA = (int)routesA.size();
 	const int mB = (int)routesB.size();
 	result.eval = EvalIndiv{};
+	if ((int)result.chromR.size() != params.maxGroups) result.chromR.resize(size_t(params.maxGroups));
+	if (hasRootBounds && (int)result.chromRoot.size() != params.maxGroups) result.chromRoot.resize(size_t(params.maxGroups));
 	for (auto & r : result.chromR) r.clear();
 
 	if (mA == 0 || mB == 0)

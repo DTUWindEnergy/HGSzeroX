@@ -94,7 +94,7 @@ public:
   EvalIndiv eval;															// Solution cost parameters
   std::vector < std::vector <int> > chromR ;								// For each group slot, the associated sequence of terminals (complete solution)
   std::vector < RootPair > chromRoot ;										// Explicit roots per group slot (used when data.hasRootBounds)
-  LinkBits linkBits;														// Canonical (E + T)-bit topology encoding (populated iff isSearchFeasible)
+  LinkBits linkBits;														// Canonical (E + T * R)-bit topology encoding (populated when nbUnavailable == 0)
   std::vector < int > successors ;											// Infeasible-only adjacency for brokenPairsDistance and deferred ensureCrossings
   std::vector < int > predecessors ;										// Infeasible-only adjacency for brokenPairsDistance
   std::vector < std::pair < double, Individual* > > indivsPerProximity ;	// The other individuals in the population, ordered by increasing proximity (sorted by the natural ordering of the pairs, first by distance)

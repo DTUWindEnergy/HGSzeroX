@@ -411,10 +411,6 @@ private:
 	// Returns whether the result is feasible.
 	bool repairCrossings(Individual & indiv);
 
-	// Restores the identity order of nodes and routes that run() shuffles in place, so that the next
-	// run() depends only on the random generator and not on the previous runs
-	void resetSearchOrder();
-
 	// Loading an initial solution into the local search
 	void loadIndividual(const Individual & indiv);
 

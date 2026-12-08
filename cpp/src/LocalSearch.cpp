@@ -1156,11 +1156,6 @@ double LocalSearch::penalizedCostFromScratch() const
 	return total + penalties.crossing * (crossingEnds / 2);
 }
 
-void LocalSearch::resetSearchOrder()
-{
-	for (int i = 0; i < (int)orderNodes.size(); i++) orderNodes[i] = i + 1;
-}
-
 void LocalSearch::loadIndividual(const Individual & indiv)
 {
 	// Keep nbMoves monotonic across runs so routes[r].whenLastModified = nbMoves invalidates

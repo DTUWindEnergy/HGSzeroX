@@ -51,7 +51,7 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 		entry.length = individual.eval.length;
 		entry.blockage = individual.eval.blockage;
 		entry.problemData = problem;
-		if (!individual.linkBits.empty())
+		if (individual.eval.isSearchFeasible && !individual.linkBits.empty())
 		{
 			entry.linkBits = individual.linkBits.packBigEndian();
 			entry.nbLinkBits = individual.linkBits.nBits;

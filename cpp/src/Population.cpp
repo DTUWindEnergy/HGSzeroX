@@ -49,76 +49,92 @@ void Population::generatePopulation()
 
 bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
 {
-	return addIndividual(indiv, updateFeasible, NULL);
+	Individual * slot = nullptr;
+	if (!freeIndividuals.empty())
+	{
+		slot = freeIndividuals.back();
+		freeIndividuals.pop_back();
+		*slot = indiv;
+	}
+	else
+	{
+		slot = new Individual(indiv);
+	}
+	return addIndividual(slot, updateFeasible);
 }
 
-bool Population::addIndividual(const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > & knownDistances)
+bool Population::addIndividual(Individual && indiv, bool updateFeasible)
 {
-	return addIndividual(indiv, updateFeasible, &knownDistances);
+	Individual * slot = nullptr;
+	if (!freeIndividuals.empty())
+	{
+		slot = freeIndividuals.back();
+		freeIndividuals.pop_back();
+		// Swapping hands the recycled slot's pre-allocated chromR buffers back to the caller
+		std::swap(*slot, indiv);
+	}
+	else
+	{
+		slot = new Individual(std::move(indiv));
+	}
+	return addIndividual(slot, updateFeasible);
 }
 
-bool Population::addIndividual(const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > * knownDistances)
+bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 {
 	if (updateFeasible)
 	{
-		listFeasibilityLoad.push(indiv.eval.loadViolation == 0. && indiv.eval.rootLoadViolation == 0.);
-		listFeasibilityGroups.push(indiv.eval.groupsShortfall == 0 && indiv.eval.rootFeedersViolation == 0);
-		listFeasibilityLinks.push(indiv.eval.nbUnavailable == 0);
+		listFeasibilityLoad.push(myIndividual->eval.loadViolation == 0. && myIndividual->eval.rootLoadViolation == 0.);
+		listFeasibilityGroups.push(myIndividual->eval.groupsShortfall == 0 && myIndividual->eval.rootFeedersViolation == 0);
+		listFeasibilityLinks.push(myIndividual->eval.nbUnavailable == 0);
 	}
 
 	// Find the adequate subpopulation in relation to the individual feasibility
-	SubPopulation & subpop = (indiv.eval.isSearchFeasible) ? feasibleSubpop : infeasibleSubpop;
+	const bool isSearchFeasible = myIndividual->eval.isSearchFeasible;
+	SubPopulation & subpop = isSearchFeasible ? feasibleSubpop : infeasibleSubpop;
 
-	// Create a copy of the individual and update the proximity structures calculating inter-individual distances
-	Individual * myIndividual = new Individual(indiv);
-	if (!indiv.eval.isSearchFeasible) myIndividual->discoveryTime = params.elapsedSeconds();
-	bool hasClone = false;
+	if (!isSearchFeasible) myIndividual->discoveryTime = params.elapsedSeconds();
+	myIndividual->indivsPerProximity.clear();
+	myIndividual->indivsPerProximity.reserve(size_t(params.ap.mu + params.ap.lambda));
 	for (Individual * myIndividual2 : subpop)
 	{
-		double myDistance = -1.;
-		if (knownDistances != NULL)
-		{
-			auto known = std::lower_bound(knownDistances->begin(), knownDistances->end(), (const Individual *)myIndividual2,
-				[](const std::pair < const Individual *, double > & entry, const Individual * key) { return std::less < const Individual * >()(entry.first, key); });
-			if (known != knownDistances->end() && known->first == myIndividual2) myDistance = known->second;
-		}
-		if (myDistance < 0.) myDistance = brokenPairsDistance(*myIndividual,*myIndividual2);
-		if (myDistance < 1.e-9) hasClone = true;
+		const double myDistance = brokenPairsDistance(*myIndividual, *myIndividual2);
 		insertByProximity(myIndividual2->indivsPerProximity, { myDistance, myIndividual });
-		insertByProximity(myIndividual->indivsPerProximity, { myDistance, myIndividual2 });
+		myIndividual->indivsPerProximity.emplace_back(myDistance, myIndividual2);
 	}
-	if (hasClone) nbClonesInserted++;
+	std::sort(myIndividual->indivsPerProximity.begin(), myIndividual->indivsPerProximity.end());
 
 	// Identify the correct location in the subpopulation and insert the individual
 	const double eps = params.d().lengthEps;
 	int place = (int)subpop.size();
-	while (place > 0 && subpop[place - 1]->eval.penalizedCost > indiv.eval.penalizedCost - eps) place--;
+	while (place > 0 && subpop[place - 1]->eval.penalizedCost > myIndividual->eval.penalizedCost - eps) place--;
 	subpop.emplace(subpop.begin() + place, myIndividual);
+
+	// Record outputs and best-of-restart before survivor selection may evict and delete myIndividual
+	if (myIndividual->eval.isFeasible) offerOutput(*myIndividual);
+	else if (isSearchFeasible && !bestSolutionOverall.eval.isFeasible &&
+		(!crossingFallback || std::tie(myIndividual->eval.nbCrossings, myIndividual->eval.length) <
+		std::tie(crossingFallback->eval.nbCrossings, crossingFallback->eval.length)))
+	{
+		crossingFallback = std::make_unique<Individual>(*myIndividual);
+		crossingFallback->discoveryTime = params.elapsedSeconds();
+	}
+
+	bool isNewBest = false;
+	if (isSearchFeasible && myIndividual->eval.penalizedCost < bestSolutionRestart.eval.penalizedCost - eps)
+	{
+		bestSolutionRestart = *myIndividual; // Copy
+		isNewBest = true;
+	}
 
 	// Trigger a survivor selection if the maximum subpopulation size is exceeded
 	if ((int)subpop.size() > params.ap.mu + params.ap.lambda)
 		while ((int)subpop.size() > params.ap.mu)
 			removeWorstBiasedFitness(subpop);
-	if (indiv.eval.isSearchFeasible) feasibleFitnessStale = true;
+	if (isSearchFeasible) feasibleFitnessStale = true;
 	else infeasibleFitnessStale = true;
 
-	if (indiv.eval.isFeasible) offerOutput(indiv);
-	else if (indiv.eval.isSearchFeasible && !bestSolutionOverall.eval.isFeasible &&
-		(!crossingFallback || std::tie(indiv.eval.nbCrossings, indiv.eval.length) <
-		std::tie(crossingFallback->eval.nbCrossings, crossingFallback->eval.length)))
-	{
-		crossingFallback = std::make_unique<Individual>(indiv);
-		crossingFallback->discoveryTime = params.elapsedSeconds();
-	}
-
-	// Track best solution of the search
-	if (indiv.eval.isSearchFeasible && indiv.eval.penalizedCost < bestSolutionRestart.eval.penalizedCost - eps)
-	{
-		bestSolutionRestart = indiv; // Copy
-		return true;
-	}
-	else
-		return false;
+	return isNewBest;
 }
 
 void Population::offerOutput(const Individual & indiv)
@@ -144,31 +160,14 @@ bool Population::needsCrossingRepair(const Individual & indiv) const
 {
 	if (!indiv.eval.isSearchFeasible || indiv.eval.nbCrossings <= 0 || indiv.eval.length >= outputThreshold())
 		return false;
-	if (repairedCrossingHashes &&
-		std::binary_search(repairedCrossingHashes->begin(), repairedCrossingHashes->end(), indiv.linkBits.hash))
-		return false;
-	return true;
+	return !std::binary_search(repairedCrossingHashes.begin(), repairedCrossingHashes.end(), indiv.linkBits.hash);
 }
 
 void Population::recordCrossingRepair(uint64_t linkHash)
 {
-	if (repairedCrossingHashes && std::binary_search(repairedCrossingHashes->begin(), repairedCrossingHashes->end(), linkHash))
-		return;
-	if (!repairedCrossingHashes)
-	{
-		repairedCrossingHashes = std::make_shared<std::vector<uint64_t>>(1, linkHash);
-		return;
-	}
-	if (repairedCrossingHashes.use_count() == 1)
-	{
-		auto pos = std::lower_bound(repairedCrossingHashes->begin(), repairedCrossingHashes->end(), linkHash);
-		repairedCrossingHashes->insert(pos, linkHash);
-		return;
-	}
-	auto updated = std::make_shared<std::vector<uint64_t>>(*repairedCrossingHashes);
-	auto pos = std::lower_bound(updated->begin(), updated->end(), linkHash);
-	updated->insert(pos, linkHash);
-	repairedCrossingHashes = std::move(updated);
+	auto pos = std::lower_bound(repairedCrossingHashes.begin(), repairedCrossingHashes.end(), linkHash);
+	if (pos == repairedCrossingHashes.end() || *pos != linkHash)
+		repairedCrossingHashes.insert(pos, linkHash);
 }
 
 bool Population::repairCrossings(const Individual & indiv)
@@ -240,14 +239,9 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 		proximity.erase(it);
 	}
 
-	// Freeing memory
-	release(worstIndividual);
-}
-
-void Population::release(Individual * indiv)
-{
-	if (retiredIndividuals != NULL) retiredIndividuals->push_back(indiv);
-	else delete indiv;
+	// Recycle the individual slot instead of freeing its internal vectors
+	worstIndividual->indivsPerProximity.clear();
+	freeIndividuals.push_back(worstIndividual);
 }
 
 void Population::restart()
@@ -259,13 +253,13 @@ void Population::restart()
 void Population::reset()
 {
 	if (params.verbose) params.log() << "----- RESET: CREATING A NEW POPULATION -----" << std::endl;
-	for (Individual * indiv : feasibleSubpop) release(indiv);
-	for (Individual * indiv : infeasibleSubpop) release(indiv);
+	for (Individual * indiv : feasibleSubpop) { indiv->indivsPerProximity.clear(); freeIndividuals.push_back(indiv); }
+	for (Individual * indiv : infeasibleSubpop) { indiv->indivsPerProximity.clear(); freeIndividuals.push_back(indiv); }
 	feasibleSubpop.clear();
 	infeasibleSubpop.clear();
 	feasibleFitnessStale = true;
 	infeasibleFitnessStale = true;
-	repairedCrossingHashes.reset();
+	repairedCrossingHashes.clear();
 	bestSolutionRestart = Individual(params);
 }
 
@@ -295,15 +289,11 @@ void Population::managePenalties()
 const Individual & Population::getBinaryTournament ()
 {
 	updateBiasedFitnesses();
-	return getBinaryTournament(params.ran);
-}
 
-const Individual & Population::getBinaryTournament (std::minstd_rand & rng)
-{
 	// Picking two individuals with uniform distribution over the union of the feasible and infeasible subpopulations
 	std::uniform_int_distribution<> distr(0, feasibleSubpop.size() + infeasibleSubpop.size() - 1);
-	int place1 = distr(rng);
-	int place2 = distr(rng);
+	int place1 = distr(params.ran);
+	int place2 = distr(params.ran);
 	Individual * indiv1 = (place1 >= (int)feasibleSubpop.size()) ? infeasibleSubpop[place1 - feasibleSubpop.size()] : feasibleSubpop[place1];
 	Individual * indiv2 = (place2 >= (int)feasibleSubpop.size()) ? infeasibleSubpop[place2 - feasibleSubpop.size()] : feasibleSubpop[place2];
 
@@ -350,16 +340,6 @@ const Individual * Population::getBestFound()
 {
 	if (bestSolutionOverall.eval.isFeasible) return &bestSolutionOverall;
 	else return NULL;
-}
-
-std::vector < const Individual * > Population::getFeasibleSubpop() const
-{
-	return std::vector < const Individual * >(feasibleSubpop.begin(), feasibleSubpop.end());
-}
-
-std::vector < const Individual * > Population::getInfeasibleSubpop() const
-{
-	return std::vector < const Individual * >(infeasibleSubpop.begin(), infeasibleSubpop.end());
 }
 
 const std::vector < PoolRecord > & Population::getFeasiblePool() const
@@ -505,4 +485,5 @@ Population::~Population()
 {
 	for (int i = 0; i < (int)feasibleSubpop.size(); i++) delete feasibleSubpop[i];
 	for (int i = 0; i < (int)infeasibleSubpop.size(); i++) delete infeasibleSubpop[i];
+	for (Individual * indiv : freeIndividuals) delete indiv;
 }

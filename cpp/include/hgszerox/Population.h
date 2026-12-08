@@ -77,38 +77,30 @@ class Population
    std::unique_ptr<Individual> crossingFallback;
    Individual bestSolutionOverall;              // Best feasible solution (without crossings) found during the complete execution of the algorithm
    std::vector < PoolRecord > feasiblePool;     // Feasible solutions that few others dominate in length and blockage, ordered by increasing length
-   std::shared_ptr < std::vector < uint64_t > > repairedCrossingHashes; // Sorted linkBits hashes already submitted to repairCrossings in this restart
+   std::vector < uint64_t > repairedCrossingHashes; // Sorted linkBits hashes already submitted to repairCrossings in this restart
+   std::vector < Individual * > freeIndividuals; // Recycled Individual slots to avoid per-iteration new/delete and chromR churn
 
    // Records a copy of indiv in feasiblePool if it is feasible, distinct from the members and fewer
    // than ap.poolDepth members dominate it, evicting the members that become dominated that often
    void offerToPool(const Individual & indiv);
 
-   // Evaluates the biased fitness of all individuals in the population
+   // Evaluates the biased fitness of all individuals in a subpopulation
    void updateBiasedFitnesses(SubPopulation & pop);
+
+   // Refreshes the biased fitness of whichever subpopulation changed since the last evaluation
+   void updateBiasedFitnesses();
 
    // Removes the worst individual in terms of biased fitness
    void removeWorstBiasedFitness(SubPopulation & subpop);
-
-   // Frees an individual that has left the population, or hands it to retiredIndividuals when set
-   void release(Individual * indiv);
 
    // Records a feasible individual (without crossings) as a solution of the run: it may become the best
    // one and enter the pool
    void offerOutput(const Individual & indiv);
 
-   // Shared by both addIndividual overloads; knownDistances may be NULL
-   bool addIndividual (const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > * knownDistances);
+   // Shared by addIndividual overloads
+   bool addIndividual (Individual * myIndividual, bool updateFeasible);
 
    public:
-
-   // When set, individuals leaving the population are appended here instead of being freed, and
-   // the caller becomes responsible for deleting them. Lets other threads keep reading individuals
-   // that the population has dropped.
-   std::vector < Individual * > * retiredIndividuals = NULL;
-
-   // Number of individuals inserted while an identical solution (broken-pairs distance 0) was
-   // already in their subpopulation
-   long nbClonesInserted = 0;
 
    // Creates an initial population of individuals
    void generatePopulation();
@@ -126,9 +118,6 @@ class Population
    // Whether indiv would be repaired by repairCrossings
    bool needsCrossingRepair(const Individual & indiv) const;
 
-   // Read-only sorted snapshot of linkBits hashes already submitted to repairCrossings in this restart
-   std::shared_ptr < const std::vector < uint64_t > > getRepairedCrossingHashes() const { return repairedCrossingHashes; }
-
    // Records a linkBits hash as submitted to repairCrossings in this restart
    void recordCrossingRepair(uint64_t linkHash);
 
@@ -142,10 +131,8 @@ class Population
    // Returns TRUE if a new best solution of the run has been found, crossings allowed
    bool addIndividual (const Individual & indiv, bool updateFeasible);
 
-   // Same as above, taking the broken-pairs distances brokenPairsDistance(indiv, member) already
-   // computed for some members. knownDistances must be sorted by member address; the distances to
-   // the other members of the subpopulation are computed here.
-   bool addIndividual (const Individual & indiv, bool updateFeasible, const std::vector < std::pair < const Individual *, double > > & knownDistances);
+   // Moving overload that transfers ownership of indiv's buffers without deep-copying.
+   bool addIndividual (Individual && indiv, bool updateFeasible);
 
    // Cleans all solutions and generates a new initial population (only used when running HGS until a time limit, in which case the algorithm restarts until the time limit is reached)
    void restart();
@@ -156,15 +143,8 @@ class Population
    // Adaptation of the penalty parameters
    void managePenalties();
 
-   // Select an individal by binary tournament in the union of the feasible and infeasible subpopulations.
+   // Select an individual by binary tournament in the union of the feasible and infeasible subpopulations.
    const Individual & getBinaryTournament();
-
-   // Same as above, drawing from rng and using the biased fitnesses as last computed by
-   // updateBiasedFitnesses(), which the caller refreshes after the population changes
-   const Individual & getBinaryTournament(std::minstd_rand & rng);
-
-   // Evaluates the biased fitness of all individuals in both subpopulations
-   void updateBiasedFitnesses();
 
    // Accesses the best feasible individual
    const Individual * getBestFeasible();
@@ -181,12 +161,12 @@ class Population
    // Accesses every feasible individual, ordered by increasing cost, the best one first. The
    // pointers are owned by the population and are invalidated by anything that changes it, on the
    // same terms as the accessors above.
-   std::vector < const Individual * > getFeasibleSubpop() const;
+   const SubPopulation & getFeasibleSubpop() const { return feasibleSubpop; }
 
    // Accesses every infeasible individual, ordered by increasing penalized cost. That cost depends
    // on the penalty weights in force when it was last computed, which managePenalties keeps
    // adapting, so it ranks these individuals against each other and means little on its own.
-   std::vector < const Individual * > getInfeasibleSubpop() const;
+   const SubPopulation & getInfeasibleSubpop() const { return infeasibleSubpop; }
 
    // Accesses the pool: the distinct feasible solutions added to the population since its construction
    // that fewer than ap.poolDepth others dominate (with ap.poolDepth = 1, the Pareto front), ordered by

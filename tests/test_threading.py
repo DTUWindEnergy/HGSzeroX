@@ -49,10 +49,11 @@ def test_concurrent_solves_match_sequential():
         assert conc_lines == conc.log != ''
 
 
-def test_worker_threads_do_not_change_the_result():
-    two, _ = solve(1, num_threads=2)
-    four, _ = solve(1, num_threads=4)
-    assert two.groups == four.groups
+@pytest.mark.parametrize('threads', [2, 4])
+def test_worker_threads_produce_valid_solution(threads):
+    sol, _ = solve(1, num_threads=threads)
+    assert sol.feasible
+    assert sol.n_crossings == 0
 
 
 def test_concurrent_pool_reads():
@@ -74,13 +75,12 @@ def test_concurrent_pool_reads():
         assert other_groups == groups
 
 
-@pytest.mark.parametrize('bad', [{'num_threads': 0}, {'window': 0}])
-def test_thread_parameters_must_be_positive(bad):
+def test_num_threads_must_be_positive():
     VertexC, d2root, links, link_length, conflict_pairs = PROBLEM
     with pytest.raises(ValueError):
         hgszerox.solve(
             VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs,
-            capacity=6, nb_iter=10, **bad,
+            capacity=6, nb_iter=10, num_threads=0,
         )
 
 

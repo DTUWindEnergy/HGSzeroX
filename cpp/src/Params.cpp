@@ -333,7 +333,6 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	startWallTime = std::chrono::steady_clock::now();
 
 	if (ap.numThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
-	if (ap.window < 1) throw std::invalid_argument("The window must be at least 1.");
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
 	if (ap.poolDepth < 1) throw std::invalid_argument("The pool depth must be at least 1.");
 

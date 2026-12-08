@@ -117,7 +117,6 @@ NB_MODULE(_core, m) {
         d["time_limit"] = ap.timeLimit;
         d["use_swap_star"] = (bool)ap.useSwapStar;
         d["num_threads"] = ap.numThreads;
-        d["window"] = ap.window;
         d["pool_size"] = ap.poolSize;
         d["pool_depth"] = ap.poolDepth;
         return d;
@@ -168,7 +167,7 @@ NB_MODULE(_core, m) {
                       int mu, int lambda_, int nb_elite, int nb_close,
                       int nb_iter_penalty_management, double target_feasible, double penalty_decrease,
                       double penalty_increase, int seed, int nb_iter, int nb_iter_traces, double time_limit,
-                      bool use_swap_star, int num_threads, int window, int pool_size, int pool_depth,
+                      bool use_swap_star, int num_threads, int pool_size, int pool_depth,
                       bool verbose, nb::handle log_callback,
                       std::vector<std::vector<std::vector<int>>> initial_solutions,
                       std::vector<nb::bytes> initial_linkbits,
@@ -188,7 +187,6 @@ NB_MODULE(_core, m) {
         ap.timeLimit = time_limit;
         ap.useSwapStar = use_swap_star;
         ap.numThreads = num_threads;
-        ap.window = window;
         ap.poolSize = pool_size;
         ap.poolDepth = pool_depth;
 
@@ -216,7 +214,7 @@ NB_MODULE(_core, m) {
     nb::arg("nb_iter_penalty_management"), nb::arg("target_feasible"),
     nb::arg("penalty_decrease"), nb::arg("penalty_increase"), nb::arg("seed"),
     nb::arg("nb_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
-    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("window"), nb::arg("pool_size"), nb::arg("pool_depth"),
+    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_depth"),
     nb::arg("verbose"), nb::arg("log_callback").none() = nb::none(),
     nb::arg("initial_solutions") = std::vector<std::vector<std::vector<int>>>(),
     nb::arg("initial_linkbits") = std::vector<nb::bytes>(),

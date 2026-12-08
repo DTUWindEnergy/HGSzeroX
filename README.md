@@ -81,9 +81,9 @@ solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for see
 
 ### Multi-threaded solves
 
-`num_threads` above `1` runs one solve on several worker threads while the calling thread manages the population. Up to `max(window, num_threads)` offspring are in progress at once, and for a given `seed` the result depends only on that number: any `num_threads` from `2` up to `window` gives the same result. The default, `num_threads=1`, runs the serial algorithm unchanged, so its results differ from those of a threaded solve with the same `seed`. With several threads, `time_limit` is measured in wall-clock time instead of the CPU time of the calling thread. Both parameters must be at least `1` (`ValueError` otherwise).
+`num_threads` above `1` runs one solve on several worker threads while the calling thread manages the population and commits finished offspring and crossing repairs as they complete. The default, `num_threads=1`, runs the deterministic serial algorithm; threaded solves (`num_threads > 1`) commit out of order and therefore depend on thread scheduling. With several threads, `time_limit` is measured in wall-clock time instead of the CPU time of the calling thread. `num_threads` must be at least `1` (`ValueError` otherwise).
 
-Threads beyond the number of physical cores bring no gain, and the calling thread needs some CPU of its own. When running several solves concurrently, keep the number of concurrent solves times `num_threads` within the core count. A `window` of about twice `num_threads` works well.
+Threads beyond the number of physical cores bring no gain, and the calling thread needs some CPU of its own. When running several solves concurrently, keep the number of concurrent solves times `num_threads` within the core count.
 
 ### Algorithm parameters (`DEFAULT_ALGO_PARAMS`)
 
@@ -103,7 +103,6 @@ Threads beyond the number of physical cores bring no gain, and the calling threa
 | `time_limit` | `0.0` | Time limit in seconds (`0.0` disables it) |
 | `use_swap_star` | `True` | Enable SWAP* neighborhood in local search |
 | `num_threads` | `1` | Worker threads per solve (`1` = serial) |
-| `window` | `16` | In-flight offspring window when `num_threads > 1` |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
 | `pool_depth` | `3` | Dominance depth threshold in `(length, blockage)` for `pool` |
 
