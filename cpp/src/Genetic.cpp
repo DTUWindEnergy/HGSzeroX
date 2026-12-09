@@ -19,10 +19,16 @@ void Genetic::run()
 	population.generatePopulation();
 
 	int nbIter;
-	int nbIterNonProd = 1;
+	int nbIterNoImprovement = 1;
 	if (params.verbose) params.log() << "----- STARTING GENETIC ALGORITHM" << std::endl;
-	for (nbIter = 0 ; nbIterNonProd <= params.ap.nbIter && (params.ap.timeLimit == 0 || params.elapsedSeconds() < params.ap.timeLimit) ; nbIter++)
+	for (nbIter = 0;
+		nbIterNoImprovement <= params.ap.nbIterNoImprovement
+		&& (params.ap.maxIter == 0 || nbIter < params.ap.maxIter)
+		&& (params.ap.timeLimit == 0. || params.elapsedSeconds() < params.ap.timeLimit);
+		nbIter++)
 	{	
+		population.iterInRestart++;
+
 		/* SELECTION AND CROSSOVER */
 		crossoverSREX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params);
 
@@ -41,21 +47,28 @@ void Genetic::run()
 		}
 
 		/* TRACKING THE NUMBER OF ITERATIONS SINCE LAST SOLUTION IMPROVEMENT */
-		if (isNewBest) nbIterNonProd = 1;
-		else nbIterNonProd ++ ;
+		if (isNewBest) nbIterNoImprovement = 1;
+		else nbIterNoImprovement++;
 
 		/* DIVERSIFICATION, PENALTY MANAGEMENT AND TRACES */
 		if (nbIter % params.ap.nbIterPenaltyManagement == 0) population.managePenalties();
-		if (nbIter % params.ap.nbIterTraces == 0) population.printState(nbIter, nbIterNonProd);
+		if (nbIter % params.ap.nbIterTraces == 0) population.printState(nbIter, nbIterNoImprovement);
 
-		/* FOR TESTS INVOLVING SUCCESSIVE RUNS UNTIL A TIME LIMIT: WE RESET THE ALGORITHM/POPULATION EACH TIME maxIterNonProd IS ATTAINED*/
-		if (params.ap.timeLimit != 0 && nbIterNonProd == params.ap.nbIter)
+		/* RESTART ON STAGNATION WHILE RESTARTS REMAIN AND ITERATION BUDGET IS NOT EXHAUSTED */
+		if (nbIterNoImprovement > params.ap.nbIterNoImprovement
+			&& (params.ap.maxRestarts < 0 || population.nbRestarts < params.ap.maxRestarts)
+			&& (params.ap.maxIter == 0 || nbIter + 1 < params.ap.maxIter))
 		{
+			population.nbRestarts++;
+			population.iterInRestart = 0;
 			population.restart();
-			nbIterNonProd = 1;
+			nbIterNoImprovement = 1;
 		}
 	}
-	if (nbIterNonProd <= params.ap.nbIter) termination = "time_limit";
+	nbIterations = nbIter;
+	if (params.ap.timeLimit > 0. && params.elapsedSeconds() >= params.ap.timeLimit) termination = "time_limit";
+	else if (params.ap.maxIter > 0 && nbIter >= params.ap.maxIter) termination = "iteration_limit";
+	else termination = "no_improvement";
 	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
 }
 

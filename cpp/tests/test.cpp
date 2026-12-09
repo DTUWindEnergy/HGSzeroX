@@ -174,7 +174,8 @@ static void checkPool(const Result & result, int poolSize, int poolDepth)
 int main()
 {
 	AlgorithmParameters ap = default_algorithm_parameters();
-	ap.nbIter = 2000;
+	ap.nbIterNoImprovement = 2000;
+	ap.maxRestarts = 0;
 	ap.seed = 1;
 
 	run("radial subtrees use only available links and do not cross", [&] {
@@ -271,7 +272,7 @@ int main()
 	run("larger sparse grid with crossings", [&] {
 		Problem problem = grid(10, 12, 5.5, -2., Topology::Radial, 9, 0.15, 3);
 		AlgorithmParameters ap2 = ap;
-		ap2.nbIter = 1000;
+		ap2.nbIterNoImprovement = 1000;
 		Result result = solve(problem, ap2);
 		checkSolution(problem, result.groups);
 		checkPool(result, ap2.poolSize, ap2.poolDepth);
@@ -317,7 +318,7 @@ int main()
 		for (int threads : {2, 4})
 		{
 			AlgorithmParameters ap2 = ap;
-			ap2.nbIter = 500;
+			ap2.nbIterNoImprovement = 500;
 			ap2.numThreads = threads;
 			Result r = solve(problem, ap2);
 			CHECK(r.eval.isFeasible);
@@ -337,10 +338,11 @@ int main()
 		{
 			AlgorithmParameters options = ap;
 			options.numThreads = threads;
-			options.nbIter = 5;
+			options.nbIterNoImprovement = 5;
 			const auto result = solveProblem(prepared, options);
 			CHECK(result.feasible && result.best.groups().size() == 7);
 			CHECK(result.discoveryTime <= result.elapsed);
+			CHECK(result.termination == "no_improvement");
 		}
 	});
 
@@ -369,9 +371,11 @@ int main()
 			Problem problem = grid(3, 4, 1.5, -1., topo, topo == Topology::Ringed ? 3 : 6, 0.1);
 			auto prepared = prepareProblem(problem);
 			AlgorithmParameters options = ap;
-			options.nbIter = 400;
+			options.nbIterNoImprovement = 400;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
+			CHECK(result.nbRestarts == 0 && result.discoveryRestart == 0);
+			CHECK(result.discoveryIter >= 0 && result.discoveryIter <= result.nbIterations);
 			CHECK(!result.best.linkBits.empty());
 			CHECK(result.best.nbLinkBits == prepared->nbLinkBits);
 			const auto decoded = result.best.groups();
@@ -423,7 +427,7 @@ int main()
 	run("scale-free tolerances produce identical relative lengths across coordinate scales", [&] {
 		Problem base = grid(5, 5, 2.0, -1.0, Topology::Radial, 5, 0.2);
 		AlgorithmParameters scAp = ap;
-		scAp.nbIter = 400;
+		scAp.nbIterNoImprovement = 400;
 		scAp.seed = 7;
 		Result ref = solve(base, scAp);
 		CHECK(ref.eval.isFeasible);
@@ -461,9 +465,11 @@ int main()
 			CHECK(prepared->nbRoots == 2);
 			CHECK(prepared->nbLinkBits == (int)problem.links.size() + T * 2);
 			AlgorithmParameters options = ap;
-			options.nbIter = 400;
+			options.nbIterNoImprovement = 400;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
+			CHECK(result.nbRestarts == 0 && result.discoveryRestart == 0);
+			CHECK(result.discoveryIter >= 0 && result.discoveryIter <= result.nbIterations);
 			CHECK(!result.best.linkBits.empty());
 			const auto groups = result.best.groups();
 			const auto roots = result.best.groupRoots();
@@ -514,7 +520,7 @@ int main()
 			auto prepared = prepareProblem(problem);
 			CHECK(prepared->hasRootBounds);
 			AlgorithmParameters options = ap;
-			options.nbIter = 600;
+			options.nbIterNoImprovement = 600;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
 			CHECK(result.rootFeedersViolation == 0);
@@ -557,6 +563,35 @@ int main()
 		// Root 1 with room for 3 only: the rings already leave it as few terminals as they can, with root 0 full
 		problem.rootCapacity = {1, 3, 10};
 		CHECK(computeRingSplits(*prepareProblem(problem), groups, &roots) == std::vector < int >({1, 1}));
+	});
+
+	run("max_iter and max_restarts control stopping and restarts", [&] {
+		Problem problem = grid(5, 5, 2., -1., Topology::Radial, 5, 0.2);
+		auto prepared = prepareProblem(problem);
+		for (int threads : {1, 2})
+		{
+			AlgorithmParameters lim = default_algorithm_parameters();
+			lim.seed = 1;
+			lim.numThreads = threads;
+			lim.nbIterNoImprovement = 50;
+			lim.maxIter = 200;
+			auto r = solveProblem(prepared, lim);
+			CHECK(r.feasible);
+			CHECK(r.termination == "iteration_limit");
+			CHECK(r.nbIterations == 200);
+			CHECK(r.discoveryRestart <= r.nbRestarts);
+		}
+		AlgorithmParameters fin = default_algorithm_parameters();
+		fin.seed = 1;
+		fin.nbIterNoImprovement = 40;
+		fin.maxRestarts = 2;
+		auto r2 = solveProblem(prepared, fin);
+		CHECK(r2.feasible && r2.termination == "no_improvement" && r2.nbRestarts == 2);
+		// Unbounded run (maxRestarts == -1, maxIter == 0, timeLimit == 0) is rejected
+		AlgorithmParameters bad = default_algorithm_parameters();
+		bool thrown = false;
+		try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
+		CHECK(thrown);
 	});
 
 	if (nbFailures > 0)

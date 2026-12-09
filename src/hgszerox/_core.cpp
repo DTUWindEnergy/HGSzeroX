@@ -64,7 +64,6 @@ NB_MODULE(_core, m) {
     nb::class_<SolutionEntry>(m, "_Entry")
         .def_ro("length", &SolutionEntry::length)
         .def_ro("blockage", &SolutionEntry::blockage)
-        .def_ro("n_link_bits", &SolutionEntry::nbLinkBits)
         .def_prop_ro("linkbits", [](const SolutionEntry& self) -> nb::object {
             if (self.linkBits.empty()) return nb::none();
             return nb::bytes(reinterpret_cast<const char*>(self.linkBits.data()), self.linkBits.size());
@@ -95,6 +94,10 @@ NB_MODULE(_core, m) {
         .def_ro("time", &PyResult::elapsed)
         .def_ro("termination", &PyResult::termination)
         .def_ro("discovery_time", &PyResult::discoveryTime)
+        .def_ro("discovery_iter", &PyResult::discoveryIter)
+        .def_ro("discovery_restart", &PyResult::discoveryRestart)
+        .def_ro("n_restarts", &PyResult::nbRestarts)
+        .def_ro("iterations", &PyResult::nbIterations)
         .def_ro("log", &PyResult::log)
         .def_prop_ro("n_pool", [](const PyResult& self) { return self.pool.size(); })
         // reference_internal wraps the member in place and keeps the parent alive
@@ -112,7 +115,10 @@ NB_MODULE(_core, m) {
         d["penalty_decrease"] = ap.penaltyDecrease;
         d["penalty_increase"] = ap.penaltyIncrease;
         d["seed"] = ap.seed;
-        d["nb_iter"] = ap.nbIter;
+        d["nb_iter_no_improvement"] = ap.nbIterNoImprovement;
+        d["min_rel_improvement"] = ap.minRelImprovement;
+        d["max_restarts"] = ap.maxRestarts;
+        d["max_iter"] = ap.maxIter;
         d["nb_iter_traces"] = ap.nbIterTraces;
         d["time_limit"] = ap.timeLimit;
         d["use_swap_star"] = (bool)ap.useSwapStar;
@@ -166,7 +172,8 @@ NB_MODULE(_core, m) {
     m.def("solve", [](const Prepared& prepared,
                       int mu, int lambda_, int nb_elite, int nb_close,
                       int nb_iter_penalty_management, double target_feasible, double penalty_decrease,
-                      double penalty_increase, int seed, int nb_iter, int nb_iter_traces, double time_limit,
+                      double penalty_increase, int seed, int nb_iter_no_improvement, double min_rel_improvement,
+                      int max_restarts, int max_iter, int nb_iter_traces, double time_limit,
                       bool use_swap_star, int num_threads, int pool_size, int pool_depth,
                       bool verbose, nb::handle log_callback,
                       std::vector<std::vector<std::vector<int>>> initial_solutions,
@@ -182,7 +189,10 @@ NB_MODULE(_core, m) {
         ap.penaltyDecrease = penalty_decrease;
         ap.penaltyIncrease = penalty_increase;
         ap.seed = seed;
-        ap.nbIter = nb_iter;
+        ap.nbIterNoImprovement = nb_iter_no_improvement;
+        ap.minRelImprovement = min_rel_improvement;
+        ap.maxRestarts = max_restarts;
+        ap.maxIter = max_iter;
         ap.nbIterTraces = nb_iter_traces;
         ap.timeLimit = time_limit;
         ap.useSwapStar = use_swap_star;
@@ -213,7 +223,8 @@ NB_MODULE(_core, m) {
     nb::arg("mu"), nb::arg("lambda_"), nb::arg("nb_elite"), nb::arg("nb_close"),
     nb::arg("nb_iter_penalty_management"), nb::arg("target_feasible"),
     nb::arg("penalty_decrease"), nb::arg("penalty_increase"), nb::arg("seed"),
-    nb::arg("nb_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
+    nb::arg("nb_iter_no_improvement"), nb::arg("min_rel_improvement"),
+    nb::arg("max_restarts"), nb::arg("max_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
     nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_depth"),
     nb::arg("verbose"), nb::arg("log_callback").none() = nb::none(),
     nb::arg("initial_solutions") = std::vector<std::vector<std::vector<int>>>(),

@@ -97,10 +97,17 @@ class Population
    // one and enter the pool
    void offerOutput(const Individual & indiv);
 
+   // Stamps indiv with the time and search position (nbRestarts, iterInRestart) of its recording
+   void stampDiscovery(Individual & indiv) const;
+
    // Shared by addIndividual overloads
    bool addIndividual (Individual * myIndividual, bool updateFeasible);
 
    public:
+
+   // Position of the search, stamped on the recorded candidates; maintained by Genetic
+   int nbRestarts = 0;							// Restarts performed so far
+   int iterInRestart = 0;						// Iterations of the current restart, counting the one in progress
 
    // Creates an initial population of individuals
    void generatePopulation();

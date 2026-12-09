@@ -35,6 +35,12 @@ struct SolveResult
 	int rootFeedersViolation = 0;
 	double rootLoadViolation = 0.;
 	double elapsed = 0., discoveryTime = 0.;
+	// Search position when the best candidate was recorded: restarts performed, and iterations of that restart counting
+	// the one in progress (0: while building its population, or from the initial solutions)
+	int discoveryRestart = 0, discoveryIter = 0;
+	int nbRestarts = 0, nbIterations = 0;     // Population restarts performed, and iterations across all restarts
+	// Stopping reason: "singleton" (single terminal), "time_limit", "iteration_limit" (maxIter reached),
+	// or "no_improvement" (stagnated after maxRestarts restarts)
 	std::string termination;
 };
 

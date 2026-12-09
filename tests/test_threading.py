@@ -20,12 +20,13 @@ PROBLEM = grid(6, 6, (2.5, -1.0), 0.2)
 
 
 def solve(seed, **kwargs):
-    # nb_iter with the default time_limit of 0 keeps each run deterministic.
+    # nb_iter_no_improvement with max_restarts=0 keeps each run deterministic.
     VertexC, d2root, links, link_length, conflict_pairs = PROBLEM
     lines = []
     solution = hgszerox.solve(
         VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs, capacity=6,
-        seed=seed, nb_iter=300, verbose=True, log_callback=lines.append, **kwargs,
+        seed=seed, nb_iter_no_improvement=300, max_restarts=0,
+        verbose=True, log_callback=lines.append, **kwargs,
     )
     return solution, ''.join(lines)
 
@@ -80,7 +81,7 @@ def test_num_threads_must_be_positive():
     with pytest.raises(ValueError):
         hgszerox.solve(
             VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs,
-            capacity=6, nb_iter=10, num_threads=0,
+            capacity=6, nb_iter_no_improvement=10, max_restarts=0, num_threads=0,
         )
 
 
@@ -89,7 +90,7 @@ def test_threaded_time_limit_is_wall_clock():
     start = time.monotonic()
     hgszerox.solve(
         VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs,
-        capacity=6, seed=1, nb_iter=10**9, time_limit=0.5, num_threads=2,
+        capacity=6, seed=1, nb_iter_no_improvement=10**9, time_limit=0.5, num_threads=2,
     )
     elapsed = time.monotonic() - start
     # Measured as CPU time of the calling thread, which mostly waits on the

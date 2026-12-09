@@ -85,6 +85,10 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.crossings = eval.nbCrossings;
 	result.elapsed = params.elapsedSeconds();
 	result.discoveryTime = best->discoveryTime;
+	result.discoveryIter = best->discoveryIter;
+	result.discoveryRestart = best->discoveryRestart;
+	result.nbRestarts = solver.population.nbRestarts;
+	result.nbIterations = solver.nbIterations;
 	result.termination = solver.termination;
 	const auto & pool = solver.population.getFeasiblePool();
 	result.pool.reserve(pool.size());

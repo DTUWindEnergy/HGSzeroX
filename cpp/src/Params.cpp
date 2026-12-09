@@ -338,9 +338,12 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 
 	if (!data) throw std::invalid_argument("Prepared problem must not be null.");
 	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nbClose < 1 || ap.nbElite < 0 ||
-		ap.nbIter < 0 || ap.nbIterPenaltyManagement < 1 || ap.nbIterTraces < 1 ||
+		ap.nbIterNoImprovement < 1 || ap.maxIter < 0 || ap.maxRestarts < -1 || ap.nbIterPenaltyManagement < 1 || ap.nbIterTraces < 1 ||
+		!std::isfinite(ap.minRelImprovement) || ap.minRelImprovement < 0. || ap.minRelImprovement >= 1. ||
 		!std::isfinite(ap.timeLimit) || ap.timeLimit < 0.)
 		throw std::invalid_argument("Invalid population, iteration or time limit.");
+	if (ap.maxRestarts == -1 && ap.maxIter == 0 && ap.timeLimit == 0.)
+		throw std::invalid_argument("At least one stopping criterion must be active: set timeLimit > 0, maxIter > 0, or maxRestarts >= 0.");
 	if (!(ap.targetFeasible >= 0. && ap.targetFeasible <= 1.) ||
 		!(ap.penaltyDecrease > 0. && ap.penaltyDecrease <= 1.) ||
 		!std::isfinite(ap.penaltyIncrease) || ap.penaltyIncrease < 1.)

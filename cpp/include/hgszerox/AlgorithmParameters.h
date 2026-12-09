@@ -17,7 +17,21 @@ struct AlgorithmParameters {
 	double penaltyIncrease;	      // Multiplier used to increase penalty parameters if there are insufficient feasible individuals
 
 	int seed;				// Random seed. Default value: 0
-	int nbIter;				// Nb iterations without improvement until termination (or restart if a time limit is specified). Default value: 20,000 iterations
+
+	// Stopping and restart criteria:
+	// The search stops as soon as any active limit is reached:
+	//   1. timeLimit > 0 and elapsed time reaches timeLimit ("time_limit"),
+	//   2. maxIter > 0 and total iterations reach maxIter ("iteration_limit"), or
+	//   3. nbIterNoImprovement consecutive iterations pass without a relative cost improvement
+	//      of at least minRelImprovement after maxRestarts restarts have already been performed
+	//      ("no_improvement").
+	// When stagnation occurs before maxRestarts is reached (or whenever maxRestarts == -1), the
+	// population is restarted and the no-improvement counter resets. At least one stopping
+	// criterion must be active (timeLimit > 0, maxIter > 0, or maxRestarts >= 0).
+	int nbIterNoImprovement;// Consecutive iterations without improvement before restarting or stopping. Default value: 20,000
+	double minRelImprovement;// Minimum relative cost improvement required to reset the no-improvement counter (in [0, 1)). Default value: 1e-12
+	int maxRestarts;		// Maximum population restarts on stagnation (-1 = unlimited, 0 = stop on first stagnation). Default value: -1
+	int maxIter;			// Total iteration limit across restarts. Default value: 0 (i.e., inactive)
 	int nbIterTraces;       // Number of iterations between traces display during HGS execution
 	double timeLimit;		// CPU time limit until termination in seconds. Default value: 0 (i.e., inactive)
 	int useSwapStar;		// Use SWAP* local search or not. Default value: 1

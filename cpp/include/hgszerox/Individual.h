@@ -90,7 +90,9 @@ class Individual
 {
 public:
 
-  double discoveryTime = 0.;
+  double discoveryTime = 0.;												// Seconds elapsed when recorded as a candidate solution
+  int discoveryIter = 0;													// Iterations of restart discoveryRestart when recorded, counting the one in progress (0: while building its population)
+  int discoveryRestart = 0;												// Restarts performed when recorded
   EvalIndiv eval;															// Solution cost parameters
   std::vector < std::vector <int> > chromR ;								// For each group slot, the associated sequence of terminals (complete solution)
   std::vector < RootPair > chromRoot ;										// Explicit roots per group slot (used when data.hasRootBounds)

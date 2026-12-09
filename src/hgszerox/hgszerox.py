@@ -62,13 +62,11 @@ class PoolEntry:
         '_ring_splits',
         'blockage',
         'length',
-        'n_link_bits',
     )
 
     def __init__(self, entry):
         self.length = entry.length
         self.blockage = entry.blockage
-        self.n_link_bits = entry.n_link_bits
         self._entry = entry
         self._linkbits = _UNSET
         self._groups = _UNSET
@@ -167,7 +165,15 @@ class Solution:
         ring_splits: number of terminals on the first arm of each ring (see
             :class:`PoolEntry`), matching the orientation of ``groups``.
         discovery_time: seconds elapsed when the returned candidate was recorded.
-        termination: singleton, iteration_limit or time_limit.
+        discovery_iter: iterations of restart ``discovery_restart`` when the
+            returned candidate was recorded (0 for an initial solution or a
+            member of that restart's initial population).
+        discovery_restart: number of population restarts performed when the
+            returned candidate was recorded.
+        iterations: total genetic iterations performed across all restarts.
+        n_restarts: total population restarts performed.
+        termination: ``'singleton'``, ``'time_limit'``, ``'iteration_limit'``,
+            or ``'no_improvement'``.
         log: solver log.
     """
 
@@ -176,7 +182,6 @@ class Solution:
         self._best = best
         self.length = best.length
         self.blockage = best.blockage
-        self.n_link_bits = best.n_link_bits
         self.feasible = result.feasible
         self.n_crossings = result.n_crossings
         self.n_unavailable = result.n_unavailable
@@ -185,6 +190,10 @@ class Solution:
         self.root_feeders_violation = result.root_feeders_violation
         self.root_load_violation = result.root_load_violation
         self.discovery_time = result.discovery_time
+        self.discovery_iter = result.discovery_iter
+        self.discovery_restart = result.discovery_restart
+        self.n_restarts = result.n_restarts
+        self.iterations = result.iterations
         self.termination = result.termination
         self.time = result.time
         self.log = result.log

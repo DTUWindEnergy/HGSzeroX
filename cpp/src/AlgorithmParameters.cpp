@@ -18,7 +18,10 @@ AlgorithmParameters default_algorithm_parameters() {
 	ap.penaltyIncrease = 1.2;
 
 	ap.seed = 0;
-	ap.nbIter = 20000;
+	ap.nbIterNoImprovement = 20000;
+	ap.minRelImprovement = 1e-12;
+	ap.maxRestarts = -1;
+	ap.maxIter = 0;
 	ap.nbIterTraces = 500;
 	ap.timeLimit = 0;
 	ap.useSwapStar = 1;

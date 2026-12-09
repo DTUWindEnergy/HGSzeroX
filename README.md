@@ -98,7 +98,10 @@ Threads beyond the number of physical cores bring no gain, and the calling threa
 | `penalty_decrease` | `0.85` | Penalty multiplier when feasible ratio is above target |
 | `penalty_increase` | `1.2` | Penalty multiplier when feasible ratio is below target |
 | `seed` | `0` | Random seed |
-| `nb_iter` | `20000` | Iterations without improvement before termination/restart |
+| `nb_iter_no_improvement` | `20000` | Consecutive iterations without improvement before restarting or stopping |
+| `min_rel_improvement` | `1e-12` | Minimum relative cost improvement required to reset the no-improvement counter |
+| `max_restarts` | `-1` | Maximum population restarts on stagnation (`-1` = unlimited, `0` = stop on first stagnation) |
+| `max_iter` | `0` | Total iteration limit across restarts (`0` = unlimited) |
 | `nb_iter_traces` | `500` | Iterations between log trace lines |
 | `time_limit` | `0.0` | Time limit in seconds (`0.0` disables it) |
 | `use_swap_star` | `True` | Enable SWAP* neighborhood in local search |

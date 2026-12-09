@@ -93,7 +93,7 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	const bool isSearchFeasible = myIndividual->eval.isSearchFeasible;
 	SubPopulation & subpop = isSearchFeasible ? feasibleSubpop : infeasibleSubpop;
 
-	if (!isSearchFeasible) myIndividual->discoveryTime = params.elapsedSeconds();
+	if (!isSearchFeasible) stampDiscovery(*myIndividual);
 	myIndividual->indivsPerProximity.clear();
 	myIndividual->indivsPerProximity.reserve(size_t(params.ap.mu + params.ap.lambda));
 	for (Individual * myIndividual2 : subpop)
@@ -117,11 +117,12 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 		std::tie(crossingFallback->eval.nbCrossings, crossingFallback->eval.length)))
 	{
 		crossingFallback = std::make_unique<Individual>(*myIndividual);
-		crossingFallback->discoveryTime = params.elapsedSeconds();
+		stampDiscovery(*crossingFallback);
 	}
 
 	bool isNewBest = false;
-	if (isSearchFeasible && myIndividual->eval.penalizedCost < bestSolutionRestart.eval.penalizedCost - eps)
+	if (isSearchFeasible && (!bestSolutionRestart.eval.isSearchFeasible
+		|| myIndividual->eval.penalizedCost < bestSolutionRestart.eval.penalizedCost * (1. - params.ap.minRelImprovement)))
 	{
 		bestSolutionRestart = *myIndividual; // Copy
 		isNewBest = true;
@@ -137,13 +138,20 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	return isNewBest;
 }
 
+void Population::stampDiscovery(Individual & indiv) const
+{
+	indiv.discoveryTime = params.elapsedSeconds();
+	indiv.discoveryIter = iterInRestart;
+	indiv.discoveryRestart = nbRestarts;
+}
+
 void Population::offerOutput(const Individual & indiv)
 {
 	offerToPool(indiv);
-	if (!bestSolutionOverall.eval.isFeasible || indiv.eval.length < bestSolutionOverall.eval.length - params.d().lengthEps)
+	if (!bestSolutionOverall.eval.isFeasible || indiv.eval.length < bestSolutionOverall.eval.length * (1. - 1.e-12))
 	{
 		bestSolutionOverall = indiv;
-		bestSolutionOverall.discoveryTime = params.elapsedSeconds();
+		stampDiscovery(bestSolutionOverall);
 	}
 }
 
