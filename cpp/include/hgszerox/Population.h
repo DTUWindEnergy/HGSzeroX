@@ -79,6 +79,9 @@ class Population
    std::vector < PoolRecord > feasiblePool;     // Feasible solutions that few others dominate in length and blockage, ordered by increasing length
    std::vector < uint64_t > repairedCrossingHashes; // Sorted linkBits hashes already submitted to repairCrossings in this restart
    std::vector < Individual * > freeIndividuals; // Recycled Individual slots to avoid per-iteration new/delete and chromR churn
+   int muGiven = 0;                             // params.ap.mu before autotune may halve it
+   int initialSize = -1;                        // Target initial population size (-1 until decideTuning runs)
+   std::string tuning;                          // Autotune level chosen: "short", "medium", "long", "off", or "pending"
 
    // Records a copy of indiv in feasiblePool if it is feasible, distinct from the members and fewer
    // than ap.poolDepth members dominate it, evicting the members that become dominated that often
@@ -111,6 +114,14 @@ class Population
 
    // Creates an initial population of individuals
    void generatePopulation();
+
+   // Autotune: once probeSize() initial individuals are built, decideTuning() chooses mu, lambda and the initial
+   // population size from the estimated GA iterations left in the budget.
+   int probeSize() const { return std::min(24, 2 * muGiven); }
+   int initialTarget() const { return initialSize; }
+   const std::string & tuningLevel() const { return tuning; }
+   void decideTuning(double perIndividual, int built, double remainingThreadSeconds);
+   bool needsMoreInitial(int built) const;
 
    // The genetic search does not penalize crossings, which lets it move through crossing solutions to
    // better ones, but the solutions of the run (the best one and the pool) must not cross. An individual

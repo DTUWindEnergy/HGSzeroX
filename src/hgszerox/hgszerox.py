@@ -160,11 +160,12 @@ class Solution:
             count its violations.
         pool: feasible solutions that few others dominate in length and blockage,
             shortest first (the first one being ``groups``), up to ``pool_size``.
-        time: [s] run time (CPU time of the calling thread if ``num_threads``
-            is 1, wall-clock time otherwise).
+        time: [s] active solve time: the CPU time of the solve's threads plus
+            the time they spend waiting for each other, averaged over them
+            (equals wall-clock time on an idle machine; bounds ``time_limit``).
         ring_splits: number of terminals on the first arm of each ring (see
             :class:`PoolEntry`), matching the orientation of ``groups``.
-        discovery_time: seconds elapsed when the returned candidate was recorded.
+        discovery_time: active solve time when the returned candidate was recorded.
         discovery_iter: iterations of restart ``discovery_restart`` when the
             returned candidate was recorded (0 for an initial solution or a
             member of that restart's initial population).
@@ -172,6 +173,8 @@ class Solution:
             returned candidate was recorded.
         iterations: total genetic iterations performed across all restarts.
         n_restarts: total population restarts performed.
+        tuning_level: population sizing chosen by ``autotune`` (``'short'``,
+            ``'medium'``, ``'long'``, or ``'off'``).
         termination: ``'singleton'``, ``'time_limit'``, ``'iteration_limit'``,
             or ``'no_improvement'``.
         log: solver log.
@@ -194,6 +197,7 @@ class Solution:
         self.discovery_restart = result.discovery_restart
         self.n_restarts = result.n_restarts
         self.iterations = result.iterations
+        self.tuning_level = result.tuning_level
         self.termination = result.termination
         self.time = result.time
         self.log = result.log

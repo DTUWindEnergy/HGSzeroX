@@ -20,7 +20,7 @@ struct AlgorithmParameters {
 
 	// Stopping and restart criteria:
 	// The search stops as soon as any active limit is reached:
-	//   1. timeLimit > 0 and elapsed time reaches timeLimit ("time_limit"),
+	//   1. timeLimit > 0 and the active solve time of the solve reaches timeLimit ("time_limit"; see Params::activeSeconds),
 	//   2. maxIter > 0 and total iterations reach maxIter ("iteration_limit"), or
 	//   3. nbIterNoImprovement consecutive iterations pass without a relative cost improvement
 	//      of at least minRelImprovement after maxRestarts restarts have already been performed
@@ -33,11 +33,12 @@ struct AlgorithmParameters {
 	int maxRestarts;		// Maximum population restarts on stagnation (-1 = unlimited, 0 = stop on first stagnation). Default value: -1
 	int maxIter;			// Total iteration limit across restarts. Default value: 0 (i.e., inactive)
 	int nbIterTraces;       // Number of iterations between traces display during HGS execution
-	double timeLimit;		// CPU time limit until termination in seconds. Default value: 0 (i.e., inactive)
+	double timeLimit;		// Limit on the active solve time in seconds: its CPU time plus the time its threads wait for each other, which matches the wall-clock time on an idle machine (see Params::activeSeconds). Default value: 0 (i.e., inactive)
 	int useSwapStar;		// Use SWAP* local search or not. Default value: 1
-	int numThreads;			// Number of worker threads breeding and improving offspring. Default value: 1 (the serial algorithm). Above 1, the time limit is measured in wall-clock time instead of CPU time
+	int numThreads;			// Number of worker threads breeding and improving offspring. Default value: 1 (the serial algorithm)
 	int poolSize;			// Maximum number of solutions in the pool of feasible solutions (see Population::getFeasiblePool). Default value: 65
 	int poolDepth;			// Number of solutions that must dominate a solution in length and blockage to keep it out of the pool: 1 keeps only the Pareto front. Default value: 3
+	int autotune;			// Size mu, lambda and the initial population for the time or iteration budget. Default value: 1
 };
 
 AlgorithmParameters default_algorithm_parameters();

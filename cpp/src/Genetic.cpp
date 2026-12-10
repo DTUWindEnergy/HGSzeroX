@@ -7,6 +7,7 @@ void Genetic::run()
 	{
 		population.addIndividual(Individual(params, {{0}}, true), false);
 		termination = "singleton";
+		activeTime = params.activeSeconds();
 		return;
 	}
 	if (params.ap.numThreads > 1)
@@ -24,7 +25,7 @@ void Genetic::run()
 	for (nbIter = 0;
 		nbIterNoImprovement <= params.ap.nbIterNoImprovement
 		&& (params.ap.maxIter == 0 || nbIter < params.ap.maxIter)
-		&& (params.ap.timeLimit == 0. || params.elapsedSeconds() < params.ap.timeLimit);
+		&& !params.isTimeUp();
 		nbIter++)
 	{	
 		population.iterInRestart++;
@@ -66,10 +67,11 @@ void Genetic::run()
 		}
 	}
 	nbIterations = nbIter;
-	if (params.ap.timeLimit > 0. && params.elapsedSeconds() >= params.ap.timeLimit) termination = "time_limit";
+	activeTime = params.activeSeconds();
+	if (params.ap.timeLimit > 0. && activeTime >= params.ap.timeLimit) termination = "time_limit";
 	else if (params.ap.maxIter > 0 && nbIter >= params.ap.maxIter) termination = "iteration_limit";
 	else termination = "no_improvement";
-	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << params.elapsedSeconds() << std::endl;
+	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << activeTime << std::endl;
 }
 
 // Selective Route Exchange (SREX) crossover (Nagata & Kobayashi 2010; Wouda, Lan & Kool 2024 / PyVRP):

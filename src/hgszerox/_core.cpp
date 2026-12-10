@@ -91,8 +91,9 @@ NB_MODULE(_core, m) {
         .def_ro("root_load_violation", &PyResult::rootLoadViolation)
         .def_ro("n_unavailable", &PyResult::unavailable)
         .def_ro("n_crossings", &PyResult::crossings)
-        .def_ro("time", &PyResult::elapsed)
+        .def_ro("time", &PyResult::activeTime)
         .def_ro("termination", &PyResult::termination)
+        .def_ro("tuning_level", &PyResult::tuning)
         .def_ro("discovery_time", &PyResult::discoveryTime)
         .def_ro("discovery_iter", &PyResult::discoveryIter)
         .def_ro("discovery_restart", &PyResult::discoveryRestart)
@@ -125,6 +126,7 @@ NB_MODULE(_core, m) {
         d["num_threads"] = ap.numThreads;
         d["pool_size"] = ap.poolSize;
         d["pool_depth"] = ap.poolDepth;
+        d["autotune"] = (bool)ap.autotune;
         return d;
     });
 
@@ -174,7 +176,7 @@ NB_MODULE(_core, m) {
                       int nb_iter_penalty_management, double target_feasible, double penalty_decrease,
                       double penalty_increase, int seed, int nb_iter_no_improvement, double min_rel_improvement,
                       int max_restarts, int max_iter, int nb_iter_traces, double time_limit,
-                      bool use_swap_star, int num_threads, int pool_size, int pool_depth,
+                      bool use_swap_star, int num_threads, int pool_size, int pool_depth, bool autotune,
                       bool verbose, nb::handle log_callback,
                       std::vector<std::vector<std::vector<int>>> initial_solutions,
                       std::vector<nb::bytes> initial_linkbits,
@@ -199,6 +201,7 @@ NB_MODULE(_core, m) {
         ap.numThreads = num_threads;
         ap.poolSize = pool_size;
         ap.poolDepth = pool_depth;
+        ap.autotune = autotune;
 
         std::vector<std::vector<uint8_t>> seed_link_bits;
         seed_link_bits.reserve(initial_linkbits.size());
@@ -225,7 +228,7 @@ NB_MODULE(_core, m) {
     nb::arg("penalty_decrease"), nb::arg("penalty_increase"), nb::arg("seed"),
     nb::arg("nb_iter_no_improvement"), nb::arg("min_rel_improvement"),
     nb::arg("max_restarts"), nb::arg("max_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
-    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_depth"),
+    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_depth"), nb::arg("autotune"),
     nb::arg("verbose"), nb::arg("log_callback").none() = nb::none(),
     nb::arg("initial_solutions") = std::vector<std::vector<std::vector<int>>>(),
     nb::arg("initial_linkbits") = std::vector<nb::bytes>(),

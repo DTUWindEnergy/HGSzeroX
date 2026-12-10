@@ -33,6 +33,7 @@ public:
 	Params & params;				// Problem parameters
 	std::string termination = "no_improvement";
 	int nbIterations = 0;			// Iterations performed across all restarts (restarts are counted by population.nbRestarts)
+	double activeTime = 0.;			// Active solve time at the end of run() (see Params::activeSeconds)
 	Split split;					// Split algorithm
 	LocalSearch localSearch;		// Local Search structure
 	Population population;			// Population (public for now to give access to the solutions, but should be be improved later on)

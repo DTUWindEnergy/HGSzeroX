@@ -24,8 +24,7 @@ set(
         include/hgszerox/Params.h
         include/hgszerox/Population.h
         include/hgszerox/Split.h
-        include/hgszerox/Solve.h
-        include/hgszerox/ThreadCpuTimer.h)
+        include/hgszerox/Solve.h)
 
 if (MSVC)
 	set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)

@@ -81,7 +81,7 @@ solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for see
 
 ### Multi-threaded solves
 
-`num_threads` above `1` runs one solve on several worker threads while the calling thread manages the population and commits finished offspring and crossing repairs as they complete. The default, `num_threads=1`, runs the deterministic serial algorithm; threaded solves (`num_threads > 1`) commit out of order and therefore depend on thread scheduling. With several threads, `time_limit` is measured in wall-clock time instead of the CPU time of the calling thread. `num_threads` must be at least `1` (`ValueError` otherwise).
+`num_threads` above `1` runs one solve on several worker threads while the calling thread manages the population and commits finished offspring and crossing repairs as they complete. The default, `num_threads=1`, runs the deterministic serial algorithm; threaded solves (`num_threads > 1`) commit out of order and therefore depend on thread scheduling. `num_threads` must be at least `1` (`ValueError` otherwise).
 
 Threads beyond the number of physical cores bring no gain, and the calling thread needs some CPU of its own. When running several solves concurrently, keep the number of concurrent solves times `num_threads` within the core count.
 
@@ -103,11 +103,12 @@ Threads beyond the number of physical cores bring no gain, and the calling threa
 | `max_restarts` | `-1` | Maximum population restarts on stagnation (`-1` = unlimited, `0` = stop on first stagnation) |
 | `max_iter` | `0` | Total iteration limit across restarts (`0` = unlimited) |
 | `nb_iter_traces` | `500` | Iterations between log trace lines |
-| `time_limit` | `0.0` | Time limit in seconds (`0.0` disables it) |
+| `time_limit` | `0.0` | Active solve time limit in seconds (`0.0` disables it) |
 | `use_swap_star` | `True` | Enable SWAP* neighborhood in local search |
 | `num_threads` | `1` | Worker threads per solve (`1` = serial) |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
 | `pool_depth` | `3` | Dominance depth threshold in `(length, blockage)` for `pool` |
+| `autotune` | `True` | Size `mu`, `lambda_`, and the initial population for the time or iteration budget |
 
 ### Running Python tests
 

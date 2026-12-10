@@ -341,7 +341,7 @@ int main()
 			options.nbIterNoImprovement = 5;
 			const auto result = solveProblem(prepared, options);
 			CHECK(result.feasible && result.best.groups().size() == 7);
-			CHECK(result.discoveryTime <= result.elapsed);
+			CHECK(result.discoveryTime <= result.activeTime);
 			CHECK(result.termination == "no_improvement");
 		}
 	});
@@ -592,6 +592,35 @@ int main()
 		bool thrown = false;
 		try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown);
+	});
+
+	run("autotune sizes the population for the budget and time_limit bounds active solve time", [&] {
+		Problem problem = grid(5, 5, 2., -1., Topology::Radial, 5, 0.2);
+		auto prepared = prepareProblem(problem);
+		auto tuning = [&](int maxIter, bool autotune) {
+			AlgorithmParameters opts = default_algorithm_parameters();
+			opts.seed = 1;
+			opts.maxIter = maxIter;
+			opts.autotune = autotune;
+			return solveProblem(prepared, opts).tuning;
+		};
+		CHECK(tuning(300, true) == "short");
+		CHECK(tuning(1500, true) == "medium");
+		CHECK(tuning(3000, true) == "long");
+		CHECK(tuning(300, false) == "off");
+		for (int threads : {1, 2})
+		{
+			AlgorithmParameters opts = default_algorithm_parameters();
+			opts.seed = 1;
+			opts.numThreads = threads;
+			opts.timeLimit = 0.2;
+			auto r = solveProblem(prepared, opts);
+			CHECK(r.feasible);
+			CHECK(r.termination == "time_limit");
+			CHECK(r.discoveryTime <= r.activeTime);
+			CHECK(r.activeTime >= 0.15 && r.activeTime < 2.);
+			CHECK(r.tuning != "off" && r.tuning != "pending");
+		}
 	});
 
 	if (nbFailures > 0)

@@ -23,12 +23,22 @@ void Population::generatePopulation()
 		params.log() << std::endl;
 	}
 
-	for (int i = nbGiven; i < 4*params.ap.mu ; i++)
+	// Autotune decides after the probe, unless the budget is a number of iterations only
+	if (initialSize < 0 && (!params.ap.autotune || params.ap.timeLimit <= 0.)) decideTuning(0., nbGiven, 0.);
+	const double probeStart = params.activeSeconds();
+	int nbBuilt = 0;
+
+	for (int i = nbGiven; ; i++)
 	{
+		if (initialSize < 0 && i >= probeSize())
+			decideTuning(nbBuilt > 0 ? (params.activeSeconds() - probeStart) / nbBuilt : 0., i, params.ap.timeLimit - params.activeSeconds());
+		if (initialSize >= 0 && i >= initialSize && !needsMoreInitial(i)) break;
+
 		// One individual is always generated when there is nothing to select from yet, even if the
 		// time limit is already spent, so that the genetic algorithm never starts on an empty population
 		const bool isPopulationEmpty = feasibleSubpop.empty() && infeasibleSubpop.empty();
-		if (!isPopulationEmpty && params.ap.timeLimit != 0 && params.elapsedSeconds() >= params.ap.timeLimit) break;
+		if (!isPopulationEmpty && params.isTimeUp()) break;
+		nbBuilt++;
 
 		Individual randomIndiv(params);
 		split.generalSplit(randomIndiv, params.maxGroups, params.ran, false);
@@ -45,6 +55,62 @@ void Population::generatePopulation()
 			}
 		}
 	}
+
+	// A budget spent before the probe ends leaves no time for the genetic algorithm: the smallest level
+	if (initialSize < 0) decideTuning(0., 0, 0.);
+}
+
+void Population::decideTuning(double perIndividual, int built, double remainingThreadSeconds)
+{
+	if (!params.ap.autotune)
+	{
+		tuning = "off";
+		initialSize = 4 * muGiven;
+		return;
+	}
+
+	// Active solve time of a GA iteration relative to an initial individual, whose local search starts from a
+	// random solution (median 0.46, 0.34 to 0.60 by size band; the decision tolerates errors of 3x either way)
+	constexpr double kIterationCostRatio = 0.45;
+	constexpr double kShortIterations = 1000.;
+	constexpr double kLongIterations = 2500.;
+
+	// GA iterations of the budget left if the population started from 4 * mu individuals
+	double iterations = -1.;
+	if (params.ap.timeLimit > 0. && perIndividual > 0.)
+		iterations = std::max(0., remainingThreadSeconds - std::max(0, 4 * muGiven - built) * perIndividual)
+			/ (kIterationCostRatio * perIndividual);
+	else if (params.ap.timeLimit > 0. && built == 0)
+		iterations = 0.;
+	if (params.ap.maxIter > 0) iterations = (iterations < 0.) ? params.ap.maxIter : std::min<double>(iterations, params.ap.maxIter);
+
+	if (iterations < 0. || iterations >= kLongIterations)
+	{
+		tuning = "long";
+		initialSize = 4 * muGiven;
+	}
+	else if (iterations >= kShortIterations)
+	{
+		tuning = "medium";
+		initialSize = 2 * muGiven;
+	}
+	else
+	{
+		tuning = "short";
+		params.ap.mu = std::max(2, muGiven / 2);
+		params.ap.lambda = std::max(1, params.ap.lambda / 2);
+		initialSize = 2 * params.ap.mu;
+	}
+	if (params.verbose)
+		params.log() << "----- AUTOTUNE: " << tuning << " (about " << std::max(0., iterations) << " iterations): mu " << params.ap.mu
+			<< ", lambda " << params.ap.lambda << ", " << initialSize << " initial individuals" << std::endl;
+}
+
+bool Population::needsMoreInitial(int built) const
+{
+	if (!params.ap.autotune || built >= 4 * muGiven) return false;
+	if (feasibleSubpop.size() >= 2 || bestSolutionOverall.eval.isFeasible) return false;
+	return params.ap.timeLimit <= 0. || params.activeSeconds() < 0.25 * params.ap.timeLimit;
 }
 
 bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
@@ -140,7 +206,7 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 
 void Population::stampDiscovery(Individual & indiv) const
 {
-	indiv.discoveryTime = params.elapsedSeconds();
+	indiv.discoveryTime = params.activeSeconds();
 	indiv.discoveryIter = iterInRestart;
 	indiv.discoveryRestart = nbRestarts;
 }
@@ -420,7 +486,7 @@ void Population::printState(int nbIter, int nbIterNoImprovement)
 		trace << "It " << std::setw(6) << nbIter
 			<< " " << std::setw(6) << nbIterNoImprovement
 			<< " | T(s) " << std::fixed << std::setprecision(2)
-			<< params.elapsedSeconds();
+			<< params.activeSeconds();
 
 		if (getBestFeasible() != NULL) trace << " | Feas " << feasibleSubpop.size() << " " << getBestFeasible()->eval.penalizedCost << " " << getAverageCost(feasibleSubpop);
 		else trace << " | NO-FEASIBLE";
@@ -487,6 +553,8 @@ Population::Population(Params & params, Split & split, LocalSearch & localSearch
 	  listFeasibilityLinks(params.ap.nbIterPenaltyManagement),
 	  bestSolutionRestart(params), bestSolutionOverall(params)
 {
+	muGiven = params.ap.mu;
+	tuning = params.ap.autotune ? "pending" : "off";
 }
 
 Population::~Population()

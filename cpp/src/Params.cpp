@@ -3,6 +3,12 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 {
@@ -329,8 +335,7 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	: verbose(verbose), ap(ap), logStream(&logStream), data(std::move(prepared))
 {
 	// This marks the starting time of the algorithm
-	startTime = ThreadCpuTimer::now();
-	startWallTime = std::chrono::steady_clock::now();
+	cpuStart = threadCpuSeconds();
 
 	if (ap.numThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
@@ -373,9 +378,21 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 			<< data->conflicts.size() / 2 << " CROSSING PAIRS AND UP TO " << maxGroups << " GROUPS" << std::endl;
 }
 
-double Params::elapsedSeconds() const
+double threadCpuSeconds()
 {
-	if (ap.numThreads > 1)
-		return std::chrono::duration<double>(std::chrono::steady_clock::now() - startWallTime).count();
-	return ThreadCpuTimer::elapsedSeconds(startTime);
+#if defined(_WIN32)
+	FILETIME creation, exit, kernel, user;
+	if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user)) return 0.;
+	const auto ticks = [](const FILETIME & t) { return (unsigned long long)t.dwHighDateTime << 32 | t.dwLowDateTime; };
+	return 1.e-7 * (double)(ticks(kernel) + ticks(user)); // 100 ns units
+#else
+	timespec ts;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+	return (double)ts.tv_sec + 1.e-9 * (double)ts.tv_nsec;
+#endif
+}
+
+double Params::activeSeconds() const
+{
+	return parallelClock ? parallelClock() : (threadCpuSeconds() - cpuStart);
 }

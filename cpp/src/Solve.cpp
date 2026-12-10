@@ -83,12 +83,13 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.rootLoadViolation = eval.rootLoadViolation;
 	result.unavailable = eval.nbUnavailable;
 	result.crossings = eval.nbCrossings;
-	result.elapsed = params.elapsedSeconds();
+	result.activeTime = solver.activeTime;
 	result.discoveryTime = best->discoveryTime;
 	result.discoveryIter = best->discoveryIter;
 	result.discoveryRestart = best->discoveryRestart;
 	result.nbRestarts = solver.population.nbRestarts;
 	result.nbIterations = solver.nbIterations;
+	result.tuning = solver.population.tuningLevel();
 	result.termination = solver.termination;
 	const auto & pool = solver.population.getFeasiblePool();
 	result.pool.reserve(pool.size());

@@ -28,6 +28,7 @@ AlgorithmParameters default_algorithm_parameters() {
 	ap.numThreads = 1;
 	ap.poolSize = 65;
 	ap.poolDepth = 3;
+	ap.autotune = 1;
 
 	return ap;
 }

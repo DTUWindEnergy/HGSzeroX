@@ -24,13 +24,12 @@ SOFTWARE.*/
 #define PARAMS_H
 
 #include "AlgorithmParameters.h"
-#include "ThreadCpuTimer.h"
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -142,6 +141,9 @@ struct ProblemData
 
 std::shared_ptr<const ProblemData> prepareProblem(const Problem & problem);
 
+// CPU time of the calling thread in seconds (monotonic within a thread)
+double threadCpuSeconds();
+
 class Params
 {
 public:
@@ -161,8 +163,8 @@ public:
 	Penalties penaltiesMax;
 
 	/* START TIME OF THE ALGORITHM */
-	ThreadCpuTimer::TimePoint startTime; // Start CPU time of the optimization (current thread)
-	std::chrono::steady_clock::time_point startWallTime; // Start wall-clock time of the optimization, which measures the time limit when ap.numThreads > 1
+	double cpuStart;					// CPU time of the constructing thread, which runs the solve, at construction
+	std::function < double() > parallelClock; // Active solve time of a parallel solve, installed while it runs (see Genetic::runParallel)
 
 	/* RANDOM NUMBER GENERATOR */
 	std::minstd_rand ran;               // Using the fastest and simplest LCG. The quality of random numbers is not critical for the LS, but speed is
@@ -203,10 +205,13 @@ public:
 		return repair;
 	}
 
-	// Time elapsed since construction: the calling thread's CPU time when ap.numThreads == 1, so that
-	// solves running concurrently in one process each get their own budget, and wall-clock time
-	// otherwise, since the work then happens on other threads than the caller's
-	double elapsedSeconds() const;
+	// Active solve time of the solve since construction, which ap.timeLimit bounds: the CPU time of its threads
+	// plus the time they spend waiting for each other, averaged over them. On an idle machine each thread is either
+	// running or waiting for another, so active solve time equals wall-clock time; under load, the time other
+	// processes take is not counted. A serial solve has a single thread and no waits: its active solve time is its
+	// thread's CPU time.
+	double activeSeconds() const;
+	bool isTimeUp() const { return ap.timeLimit > 0. && activeSeconds() >= ap.timeLimit; }
 
 	std::ostream & log() const { return *logStream; }
 
