@@ -27,7 +27,7 @@ void LocalSearch::selectCostMatrix()
 	bestFeederPenalized = matrix->bestFeeder.data();
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty, bool ignoreWhenLastModified)
 {
 	for (int uIdx : nodeList)
@@ -43,26 +43,26 @@ void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty
 			{
 				if (!uLoaded) { setLocalVariablesRouteU<HasCrossings>(); uLoaded = true; }
 				setLocalVariablesRouteV<HasCrossings>();
-				if (move1<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
-				if (move2<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
-				if (move3<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
-				if (nodeUIndex <= nodeVIndex && move4<HasCrossings>()) { uLoaded = false; continue; } // SWAP
-				if (move5<HasCrossings>()) { uLoaded = false; continue; } // SWAP
-				if (nodeUIndex <= nodeVIndex && move6<HasCrossings>()) { uLoaded = false; continue; } // SWAP
-				if (intraRouteMove && move7<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT
-				if (!intraRouteMove && nodeUIndex <= nodeVIndex && move8<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
-				if (!intraRouteMove && nodeUIndex <= nodeVIndex && move9<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
+				if (move1<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // RELOCATE
+				if (move2<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // RELOCATE
+				if (move3<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // RELOCATE
+				if (nodeUIndex <= nodeVIndex && move4<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // SWAP
+				if (move5<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // SWAP
+				if (nodeUIndex <= nodeVIndex && move6<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // SWAP
+				if (intraRouteMove && move7<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // 2-OPT
+				if (!intraRouteMove && nodeUIndex <= nodeVIndex && move8<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // 2-OPT*
+				if (!intraRouteMove && nodeUIndex <= nodeVIndex && move9<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // 2-OPT*
 
 				// Trying moves that insert nodeU directly after the root
 				if (nodeV->prev->isRoot)
 				{
 					nodeV = nodeV->prev;
 					setLocalVariablesRouteV<HasCrossings>();
-					if (move1<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
-					if (move2<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
-					if (move3<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
-					if (!intraRouteMove && move8<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
-					if (!intraRouteMove && move9<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
+					if (move1<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // RELOCATE
+					if (move2<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // RELOCATE
+					if (move3<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // RELOCATE
+					if (!intraRouteMove && move8<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // 2-OPT*
+					if (!intraRouteMove && move9<HasCrossings, ArmPriced>()) { uLoaded = false; continue; } // 2-OPT*
 				}
 			}
 		}
@@ -87,15 +87,15 @@ void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty
 					for (int rIdx = 0; rIdx < nbRoots && !applied; rIdx++)
 					{
 						routes[emptyIdx].rootIds = {rIdx, rIdx};
-						if (move1<HasCrossings>() || move2<HasCrossings>() || move9<HasCrossings>()) applied = true;
+						if (move1<HasCrossings, ArmPriced>() || move2<HasCrossings, ArmPriced>() || move9<HasCrossings, ArmPriced>()) applied = true;
 					}
 					if (applied) continue;
 				}
 				else
 				{
-					if (move1<HasCrossings>()) continue; // RELOCATE
-					if (move2<HasCrossings>()) continue; // RELOCATE
-					if (move9<HasCrossings>()) continue; // 2-OPT*
+					if (move1<HasCrossings, ArmPriced>()) continue; // RELOCATE
+					if (move2<HasCrossings, ArmPriced>()) continue; // RELOCATE
+					if (move9<HasCrossings, ArmPriced>()) continue; // 2-OPT*
 				}
 			}
 		}
@@ -144,11 +144,13 @@ void LocalSearch::runSwapStarSweep(const std::vector < int > & routeList, bool i
 
 void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 {
+	ArmScope armScope(*this, data->armCapacity > 0, data->armCapacity > 0);
 	this->penalties = penalties;
 	updateMoveEps();
 	hasCrossings = params.d().hasCrossings && penalties.crossing > 0.;
 	selectCostMatrix();
-	// Move pricing relaxes the weighted arm split. Keep a feasible split if a move loses it.
+	// The arm overflow is priced at penalties.load, which may be low enough to trade it for length: keep a
+	// feasible individual if the search loses its feasibility
 	std::unique_ptr<Individual> before;
 	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
 	loadIndividual(indiv);
@@ -191,6 +193,7 @@ void LocalSearch::runFullSearch()
 
 		/* CLASSICAL ROUTE IMPROVEMENT (RI) MOVES SUBJECT TO A PROXIMITY RESTRICTION */
 		if (hasCrossings) runRISweep<true>(orderNodes, loopID > 0, loopID == 0);
+		else if (armPriced) runRISweep<false, true>(orderNodes, loopID > 0, loopID == 0);
 		else runRISweep<false>(orderNodes, loopID > 0, loopID == 0);
 
 		if (hasRootBounds)
@@ -254,6 +257,7 @@ void LocalSearch::collectRepairNodes()
 bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairPenalties)
 {
 	if (indiv.eval.isSearchFeasible) return true;
+	ArmScope armScope(*this, data->armCapacity > 0, data->armCapacity > 0);
 
 	this->penalties = repairPenalties;
 	updateMoveEps();
@@ -335,7 +339,8 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 	for (loopID = 0; !searchCompleted; loopID++)
 	{
 		if (loopID >= 1) searchCompleted = true;
-		runRISweep<false>(repairNodes, loopID > 0, loopID == 0);
+		if (armPriced) runRISweep<false, true>(repairNodes, loopID > 0, loopID == 0);
+		else runRISweep<false>(repairNodes, loopID > 0, loopID == 0);
 		if (hasRootBounds)
 		{
 			for (int r : repairRoutes)
@@ -372,6 +377,7 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 	this->penalties = params.crossingRepairPenalties();
 	hasCrossings = true;
 	selectCostMatrix();
+	ArmScope armScope(*this, data->armCapacity > 0, false);
 
 	std::unique_ptr<Individual> before;
 	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
@@ -638,12 +644,28 @@ void LocalSearch::applyLinkChange(const LinkChange & change)
 }
 
 template < bool HasCrossings >
-void LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
+bool LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 {
 	nbMoves++; // Increment move counter before updating route data
-	searchCompleted = false;
 	updateRouteData(routeU);
 	if (!intraRouteMove) updateRouteData(routeV);
+	// Arm overflows are whole numbers of inflow units (see armOverflow), so the guard compares them exactly
+	const double armDelta = armGuard ? armRouteU->armOver + (armRouteV ? armRouteV->armOver : 0.) - armOverflowBefore : 0.;
+	if (armGuard && (armPriced ? expectedDelta + penalties.load * armDelta > -moveEps : armDelta > 0.))
+	{
+		// The routes go back to their sequences, and to their modification times since they are unchanged
+		restoreRoute(armRouteU, armSequenceU, armModifiedU);
+		if (armRouteV) restoreRoute(armRouteV, armSequenceV, armModifiedV);
+#ifdef HGS_CHECK_MOVES
+		{
+			const double actual = penalizedCostFromScratch();
+			if (std::fabs(actual - runningCost) > 1.e-6 * (1. + std::fabs(actual)))
+				throw std::logic_error("A reverted move left the cost changed by " + std::to_string(actual - runningCost));
+		}
+#endif
+		return false;
+	}
+	searchCompleted = false;
 	if constexpr (HasCrossings) applyLinkChange(change);
 #ifdef HGS_CHECK_MOVES
 	runningCost += expectedDelta;
@@ -659,16 +681,70 @@ void LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 	(void)expectedDelta;
 	if constexpr (!HasCrossings) (void)change;
 #endif
+	return true;
 }
 
-template < bool HasCrossings >
+double LocalSearch::armOverflow(const Route * route) const
+{
+	if (route->nbTerminals == 0) return 0.;
+	// The imbalance of the arms is unimodal along the route (see optimalRingSplit in Individual.cpp). With
+	// integer inflows it has the parity of the load, so the larger arm and the overflow are whole numbers.
+	const double load = route->load;
+	double imbalance = load;
+	for (const Node * u = route->root->next; !u->isRoot; u = u->next)
+	{
+		const double difference = std::abs(2. * u->cumulatedLoad - load);
+		if (difference > imbalance) break;
+		imbalance = difference;
+	}
+	return std::max(0., (load + imbalance) / 2. - data->armCapacity);
+}
+
+void LocalSearch::armSnapshot(Route * rU, Route * rV)
+{
+	if (rV == rU) rV = NULL;
+	armRouteU = rU;
+	armRouteV = rV;
+	armSequenceU.clear();
+	for (const Node * u = rU->root->next; !u->isRoot; u = u->next) armSequenceU.push_back(u->cour);
+	armModifiedU = rU->whenLastModified;
+	armOverflowBefore = armOverflow(rU);
+	if (rV)
+	{
+		armSequenceV.clear();
+		for (const Node * u = rV->root->next; !u->isRoot; u = u->next) armSequenceV.push_back(u->cour);
+		armModifiedV = rV->whenLastModified;
+		armOverflowBefore += armOverflow(rV);
+	}
+}
+
+void LocalSearch::restoreRoute(Route * route, const std::vector < int > & sequence, int whenLastModified)
+{
+	Node * pred = route->root;
+	for (int t : sequence)
+	{
+		Node * node = &terminals[t];
+		node->route = route;
+		node->prev = pred;
+		pred->next = node;
+		pred = node;
+	}
+	Node * rootEnd = route->root->prev;
+	pred->next = rootEnd;
+	rootEnd->prev = pred;
+	updateRouteData(route);
+	route->whenLastModified = whenLastModified;
+}
+
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move1()
 {
 	if (nodeUIndex == nodeYIndex) return false; // V precedes U: nothing changes
 
 	double delta = cost(nodeUPrevIndex, nodeXIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeUIndex, nodeXIndex)
 		+ cost(nodeVIndex, nodeUIndex) + cost(nodeUIndex, nodeYIndex) - cost(nodeVIndex, nodeYIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextU + crossNextV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossPrevU + crossNextU + crossNextV) : 0.) + armGain;
 
 	// The ends of the routes change only if U is an end of its route or V is the start or the end of its
 	// route (see the class comment); the conditions of moves 2 to 6 follow the same reasoning
@@ -691,24 +767,25 @@ bool LocalSearch::move1()
 		delta += deltaInterRouteLoads(routeU->load - loadU, routeV->load + loadU);
 	}
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUPrevIndex, nodeXIndex); c.add(nodeVIndex, nodeUIndex); c.add(nodeUIndex, nodeYIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	insertNode(nodeU, nodeV);
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move2()
 {
 	if (nodeU == nodeY || nodeV == nodeX || nodeX->isRoot) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVIndex, nodeUIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeVIndex, nodeYIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossNextV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossNextV) : 0.) + armGain;
 
 	if (nodeU->prev->isRoot || nodeX->next->isRoot || nodeV->isRoot || nodeY->isRoot)
 	{
@@ -728,25 +805,26 @@ bool LocalSearch::move2()
 		delta += deltaInterRouteLoads(routeU->load - loadU - loadX, routeV->load + loadU + loadX);
 	}
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUPrevIndex, nodeXNextIndex); c.add(nodeVIndex, nodeUIndex); c.add(nodeXIndex, nodeYIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	insertNode(nodeU, nodeV);
 	insertNode(nodeX, nodeU);
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move3()
 {
 	if (nodeU == nodeY || nodeX == nodeV || nodeX->isRoot) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVIndex, nodeXIndex) + cost(nodeUIndex, nodeYIndex) - cost(nodeVIndex, nodeYIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossNextV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossNextV) : 0.) + armGain;
 
 	if (nodeU->prev->isRoot || nodeX->next->isRoot || nodeV->isRoot || nodeY->isRoot)
 	{
@@ -766,25 +844,26 @@ bool LocalSearch::move3()
 		delta += deltaInterRouteLoads(routeU->load - loadU - loadX, routeV->load + loadU + loadX);
 	}
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUPrevIndex, nodeXNextIndex); c.add(nodeVIndex, nodeXIndex); c.add(nodeUIndex, nodeYIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	insertNode(nodeX, nodeV);
 	insertNode(nodeU, nodeX);
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move4()
 {
 	if (nodeUIndex == nodeVPrevIndex || nodeUIndex == nodeYIndex) return false; // U and V are adjacent
 
 	double delta = cost(nodeUPrevIndex, nodeVIndex) + cost(nodeVIndex, nodeXIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeUIndex, nodeXIndex)
 		+ cost(nodeVPrevIndex, nodeUIndex) + cost(nodeUIndex, nodeYIndex) - cost(nodeVPrevIndex, nodeVIndex) - cost(nodeVIndex, nodeYIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextU + crossPrevV + crossNextV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossPrevU + crossNextU + crossPrevV + crossNextV) : 0.) + armGain;
 
 	auto swapped = [&](RouteEnds ends) {
 		ends.first = (ends.first == nodeUIndex) ? nodeVIndex : (ends.first == nodeVIndex) ? nodeUIndex : ends.first;
@@ -805,24 +884,25 @@ bool LocalSearch::move4()
 		delta += deltaInterRouteLoads(routeU->load + loadV - loadU, routeV->load + loadU - loadV);
 	}
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVPrevIndex, nodeVIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUPrevIndex, nodeVIndex); c.add(nodeVIndex, nodeXIndex); c.add(nodeVPrevIndex, nodeUIndex); c.add(nodeUIndex, nodeYIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	swapNode(nodeU, nodeV);
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move5()
 {
 	if (nodeU == nodeV->prev || nodeX == nodeV->prev || nodeU == nodeY || nodeX->isRoot) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeVIndex) + cost(nodeVIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVPrevIndex, nodeUIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeVPrevIndex, nodeVIndex) - cost(nodeVIndex, nodeYIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossPrevV + crossNextV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossPrevV + crossNextV) : 0.) + armGain;
 
 	auto swapped = [&](RouteEnds ends, int dCount) {
 		ends.first = (ends.first == nodeUIndex) ? nodeVIndex : (ends.first == nodeVIndex) ? nodeUIndex : ends.first;
@@ -845,25 +925,26 @@ bool LocalSearch::move5()
 		delta += deltaInterRouteLoads(routeU->load + loadV - loadU - loadX, routeV->load + loadU + loadX - loadV);
 	}
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVPrevIndex, nodeVIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUPrevIndex, nodeVIndex); c.add(nodeVIndex, nodeXNextIndex); c.add(nodeVPrevIndex, nodeUIndex); c.add(nodeXIndex, nodeYIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	swapNode(nodeU, nodeV);
 	insertNode(nodeX, nodeU);
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move6()
 {
 	if (nodeX->isRoot || nodeY->isRoot || nodeY == nodeU->prev || nodeU == nodeY || nodeX == nodeV || nodeV == nodeX->next) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeVIndex) + cost(nodeYIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVPrevIndex, nodeUIndex) + cost(nodeXIndex, nodeYNextIndex) - cost(nodeVPrevIndex, nodeVIndex) - cost(nodeYIndex, nodeYNextIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossPrevV + crossNextYV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossPrevV + crossNextYV) : 0.) + armGain;
 
 	auto swapped = [&](RouteEnds ends) {
 		ends.first = (ends.first == nodeUIndex) ? nodeVIndex : (ends.first == nodeVIndex) ? nodeUIndex : ends.first;
@@ -884,31 +965,36 @@ bool LocalSearch::move6()
 		delta += deltaInterRouteLoads(routeU->load + loadV + loadY - loadU - loadX, routeV->load + loadU + loadX - loadV - loadY);
 	}
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVPrevIndex, nodeVIndex); c.remove(nodeYIndex, nodeYNextIndex);
 		c.add(nodeUPrevIndex, nodeVIndex); c.add(nodeYIndex, nodeXNextIndex); c.add(nodeVPrevIndex, nodeUIndex); c.add(nodeXIndex, nodeYNextIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	swapNode(nodeU, nodeV);
 	swapNode(nodeX, nodeY);
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move7()
 {
 	if (nodeU->position >= nodeV->position) return false;
-	if (moveReverseSegment<HasCrossings>(nodeU, nodeV)) return true;
+	if (moveReverseSegment<HasCrossings, ArmPriced>(nodeU, nodeV)) return true;
 	// U first: reversing U to the node before V links U to V
-	return nodeU->prev->isRoot && nodeV->prev != nodeU && moveReverseSegment<HasCrossings>(nodeU->prev, nodeV->prev);
+	return nodeU->prev->isRoot && nodeV->prev != nodeU && moveReverseSegment<HasCrossings, ArmPriced>(nodeU->prev, nodeV->prev);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move8()
 {
+	// With U last in its route and V the start of its route, the routes would not change (the move is never
+	// improving, but it reaches commitMove when arm overflow is priced)
+	if (nodeX->isRoot && nodeV->isRoot) return false;
+
 	double delta = cost(nodeUIndex, nodeVIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.) + armGain;
 
 	if (!hasRootBounds && routeV->nbTerminals > 0
 		&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
@@ -930,10 +1016,11 @@ bool LocalSearch::move8()
 	delta += deltaInterRouteLoads(nodeU->cumulatedLoad + nodeV->cumulatedLoad,
 		routeU->load + routeV->load - nodeU->cumulatedLoad - nodeV->cumulatedLoad);
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUIndex, nodeVIndex); c.add(nodeXIndex, nodeYIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	Node * rootU = routeU->root;
 	Node * rootV = routeV->root;
@@ -992,15 +1079,18 @@ bool LocalSearch::move8()
 		rootUEnd->prev->next = rootUEnd;
 	}
 
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::move9()
 {
+	// With U and V both last in their routes, the routes would not change (as in move8)
+	if (nodeX->isRoot && nodeY->isRoot) return false;
+
 	double delta = cost(nodeUIndex, nodeYIndex) + cost(nodeVIndex, nodeXIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
-	const double gain = HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double gain = (HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.) + armGain;
 
 	if (!hasRootBounds && routeV->nbTerminals > 0
 		&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
@@ -1022,10 +1112,11 @@ bool LocalSearch::move9()
 	delta += deltaInterRouteLoads(nodeU->cumulatedLoad + routeV->load - nodeV->cumulatedLoad,
 		nodeV->cumulatedLoad + routeU->load - nodeU->cumulatedLoad);
 	LinkChange change;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUIndex, nodeYIndex); c.add(nodeVIndex, nodeXIndex);
 	})) return false;
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
 
 	Node * rootU = routeU->root;
 	Node * rootV = routeV->root;
@@ -1067,11 +1158,10 @@ bool LocalSearch::move9()
 		rootVEnd->prev->next = rootVEnd;
 	}
 
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
-template < bool HasCrossings >
+template < bool HasCrossings, bool ArmPriced >
 bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 {
 	Node * X = A->next;
@@ -1089,18 +1179,19 @@ bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 	}
 
 	LinkChange change;
-	const double gain = (HasCrossings && currentCrossings > 0)
-		? penalties.crossing * (edgeCrossCount(A->cour, X->cour) + edgeCrossCount(B->cour, Y->cour)) : 0.;
-	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+	const double armGain = ArmPriced ? armSlack(route, NULL) : 0.;
+	const double gain = ((HasCrossings && currentCrossings > 0)
+		? penalties.crossing * (edgeCrossCount(A->cour, X->cour) + edgeCrossCount(B->cour, Y->cour)) : 0.) + armGain;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(A->cour, X->cour); c.remove(B->cour, Y->cour);
 		c.add(A->cour, B->cour); c.add(X->cour, Y->cour);
 	})) return false;
+	if (armGuard) armSnapshot(route, NULL);
 
 	reverseSegment(X, B);
 	routeU = route;
 	intraRouteMove = true;
-	commitMove<HasCrossings>(change, delta);
-	return true;
+	return commitMove<HasCrossings>(change, delta);
 }
 
 // Multi-depot route reassignment (Vidal et al., 2012, Operations Research 60(3):611-624): tests reassigning
@@ -1339,12 +1430,12 @@ bool LocalSearch::swapStar()
 	if (delta > -moveEps) return false;
 
 	// Applying the best move in case of improvement
+	if (armGuard) armSnapshot(routeU, routeV);
 	if (myBestSwapStar.bestPositionU != NULL) insertNode(myBestSwapStar.U, myBestSwapStar.bestPositionU);
 	if (myBestSwapStar.bestPositionV != NULL) insertNode(myBestSwapStar.V, myBestSwapStar.bestPositionV);
 	intraRouteMove = false;
-	if (hasCrossings) commitMove<true>(change, delta);
-	else commitMove<false>(change, delta);
-	return true;
+	if (hasCrossings) return commitMove<true>(change, delta);
+	return commitMove<false>(change, delta);
 }
 
 void LocalSearch::ensureDeltaRemoval(Route * R1)
@@ -1611,6 +1702,7 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	myRoute->first = myRoute->root->next->cour;
 	myRoute->last = myRoute->root->prev->prev->cour;
 	myRoute->feederCost = feederCost(endsOf(myRoute), myRoute->rootIds);
+	myRoute->armOver = data.armCapacity ? armOverflow(myRoute) : 0.;
 	// Remember "when" this route has been last modified (will be used to filter unnecessary move evaluations)
 	myRoute->whenLastModified = nbMoves;
 
@@ -1734,6 +1826,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 			myRoute->first = 0;
 			myRoute->last = 0;
 			myRoute->feederCost = 0.;
+			myRoute->armOver = 0.;
 			myRoute->whenLastModified = nbMoves;
 			if (r < firstEmptyRoute) firstEmptyRoute = r;
 		}

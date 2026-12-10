@@ -43,6 +43,7 @@ struct Route
 	double linkCost;					// Sum of the penalized costs of the links
 	double feederCost;					// Penalized cost of the feeders (see groupFeederCost)
 	double penalty;						// Current load penalty
+	double armOver = 0.;				// Load of the larger arm of the optimal split of the ring above armCapacity (see LocalSearch::armOverflow)
 };
 
 struct Node
@@ -142,8 +143,10 @@ struct SwapStarElement
 //   empty (or, for a ring, its count), so moves 1 to 6 skip this step unless a node they move or
 //   relink is next to a sentinel of the root;
 // - early pruning against the load penalties of the routes, allowing for the largest gain the
-//   crossings could bring (maxCrossingGain);
-// - the change of the load penalties, then that of the crossings (finishEvaluation).
+//   crossings and the arm overflows could bring;
+// - the change of the load penalties, then that of the crossings (finishEvaluation);
+// - on rings with non-unit inflows, the change of the arm overflows, once the move is applied (commitMove,
+//   see armGuard).
 //
 // Crossings are priced only in the runs whose crossing penalty is positive. The genetic search runs
 // with no crossing penalty (see Population::repairCrossings); repairCrossings raises it to remove the
@@ -357,24 +360,28 @@ private:
 	int crossingDelta(const LinkChange & change) const;	// Change of nbCrossings if the move is applied (see LocalSearch.cpp)
 	void applyLinkChange(const LinkChange & change);	// Updates the crossing state for an applied move
 	void activateLink(int e, int sign, bool markAffected = true); // Adds (sign = 1) or removes (sign = -1) link e from the solution
-	// Completes the evaluation of a move priced at delta without its crossings, whose largest gain is
-	// crossingGain: populates change lazily via buildChange only if the move can still improve.
+	// Completes the evaluation of a move priced at delta without its crossings and arm overflows, whose largest
+	// gain is crossingGain (the arm penalty included): populates change lazily via buildChange only if the move
+	// can still improve. A move that can only improve through the arm penalty it may remove, at most armGain,
+	// passes, and commitMove prices its arm overflow exactly.
 	template < bool HasCrossings, class BuildChange >
-	inline bool finishEvaluation(double & delta, LinkChange & change, double crossingGain, BuildChange && buildChange) const
+	inline bool finishEvaluation(double & delta, LinkChange & change, double crossingGain, double armGain, BuildChange && buildChange) const
 	{
 		if constexpr (!HasCrossings)
-			return delta < -moveEps;
+			return delta - armGain < -moveEps;
 		if (delta - crossingGain > -moveEps) return false;
 		buildChange(change);
 		delta += penalties.crossing * crossingDelta(change);
-		return delta < -moveEps;
+		return delta - armGain < -moveEps;
 	}
 
 	// Prepares the cost matrix for the current penalties.link
 	void selectCostMatrix();
 
 	// Runs one RI sweep over nodeList (and optional empty-route moves when tryEmpty is true)
-	template < bool HasCrossings >
+	// ArmPriced: whether the moves price arm overflow (see armPriced), a template parameter so that the
+	// searches without it compile as if it did not exist
+	template < bool HasCrossings, bool ArmPriced = false >
 	void runRISweep(const std::vector < int > & nodeList, bool tryEmpty, bool ignoreWhenLastModified);
 
 	// Runs SWAP* over routeList (restricted to pairs where at least one route was modified after minModified)
@@ -393,26 +400,57 @@ private:
 	// Fills repairNodes with the terminals of the routes in repairRoutes, in random order
 	void collectRepairNodes();
 
-	// Records an applied move and updates the routes
+	// Records an applied move and updates the routes. Returns false if the arm guard undid the move.
 	template < bool HasCrossings >
-	void commitMove(const LinkChange & change, double expectedDelta);
+	bool commitMove(const LinkChange & change, double expectedDelta);
+
+	/* ARM OVERFLOW */
+	// Rings with non-unit inflows are evaluated with the overflow of the larger arm of their optimal split
+	// (see Individual::evaluateCompleteCost), but the load of a ring does not tell how a move changes its split.
+	// Under armGuard, each move records the sequences of the routes it changes before it is applied
+	// (armSnapshot), and commitMove prices the change of their arm overflow and restores them, undoing the
+	// move, if it does not pay:
+	// - under armPriced (run and repairInfeasible), the arm overflow costs penalties.load per unit, as the load
+	//   above the capacity does, and the moves allow in their largest gain for the arm penalty of the routes
+	//   they change, so that the moves that reduce it are not pruned before commitMove prices them;
+	// - otherwise (repairCrossings, whose input is search-feasible), no move may raise the arm overflow.
+	bool armGuard = false;
+	bool armPriced = false;						// Price arm overflow at penalties.load instead of forbidding its increase (with armGuard)
+	// Arm penalty of routes a and b (b NULL for a move within a), the most a move changing them can remove
+	inline double armSlack(const Route * a, const Route * b) const { return armPriced ? penalties.load * (a->armOver + (b ? b->armOver : 0.)) : 0.; }
+	// Sets armGuard and armPriced for the lifetime of a search, and restores them after it
+	struct ArmScope
+	{
+		LocalSearch & ls; bool guard, priced;
+		ArmScope(LocalSearch & ls, bool newGuard, bool newPriced) : ls(ls), guard(ls.armGuard), priced(ls.armPriced) { ls.armGuard = newGuard; ls.armPriced = newPriced; }
+		~ArmScope() { ls.armGuard = guard; ls.armPriced = priced; }
+	};
+	Route * armRouteU = NULL;					// Routes recorded by armSnapshot (armRouteV is NULL for a move within one route)
+	Route * armRouteV = NULL;
+	std::vector < int > armSequenceU;			// Terminals of armRouteU and armRouteV before the move
+	std::vector < int > armSequenceV;
+	int armModifiedU = 0, armModifiedV = 0;		// Their whenLastModified before the move
+	double armOverflowBefore = 0.;				// Their arm overflow before the move
+	double armOverflow(const Route * route) const; // Load of the larger arm of the optimal split of a route above armCapacity
+	void armSnapshot(Route * rU, Route * rV);	// Records routes rU and rV (rV NULL or rU for a move within one route)
+	void restoreRoute(Route * route, const std::vector < int > & sequence, int whenLastModified);
 
 	/* RELOCATE MOVES */
 	// (Legacy notations: move1...move9 from Prins 2004)
-	template < bool HasCrossings > bool move1(); // If U is a terminal node, remove U and insert it after V
-	template < bool HasCrossings > bool move2(); // If U and X are terminal nodes, remove them and insert (U,X) after V
-	template < bool HasCrossings > bool move3(); // If U and X are terminal nodes, remove them and insert (X,U) after V
+	template < bool HasCrossings, bool ArmPriced > bool move1(); // If U is a terminal node, remove U and insert it after V
+	template < bool HasCrossings, bool ArmPriced > bool move2(); // If U and X are terminal nodes, remove them and insert (U,X) after V
+	template < bool HasCrossings, bool ArmPriced > bool move3(); // If U and X are terminal nodes, remove them and insert (X,U) after V
 
 	/* SWAP MOVES */
-	template < bool HasCrossings > bool move4(); // If U and V are terminal nodes, swap U and V
-	template < bool HasCrossings > bool move5(); // If U, X and V are terminal nodes, swap (U,X) and V
-	template < bool HasCrossings > bool move6(); // If (U,X) and (V,Y) are terminal nodes, swap (U,X) and (V,Y)
+	template < bool HasCrossings, bool ArmPriced > bool move4(); // If U and V are terminal nodes, swap U and V
+	template < bool HasCrossings, bool ArmPriced > bool move5(); // If U, X and V are terminal nodes, swap (U,X) and V
+	template < bool HasCrossings, bool ArmPriced > bool move6(); // If (U,X) and (V,Y) are terminal nodes, swap (U,X) and (V,Y)
 
 	/* 2-OPT and 2-OPT* MOVES */
-	template < bool HasCrossings > bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y), or, if U is the start of the route, reverse the part of the route from U to the node before V so that U and V become linked
-	template < bool HasCrossings > bool move8(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y)
-	template < bool HasCrossings > bool move9(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,Y) and (V,X)
-	template < bool HasCrossings > bool moveReverseSegment(Node * A, Node * B); // Reverse the nodes after A up to B (same route, A visited before B, A possibly the start of the route)
+	template < bool HasCrossings, bool ArmPriced > bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y), or, if U is the start of the route, reverse the part of the route from U to the node before V so that U and V become linked
+	template < bool HasCrossings, bool ArmPriced > bool move8(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y)
+	template < bool HasCrossings, bool ArmPriced > bool move9(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,Y) and (V,X)
+	template < bool HasCrossings, bool ArmPriced > bool moveReverseSegment(Node * A, Node * B); // Reverse the nodes after A up to B (same route, A visited before B, A possibly the start of the route)
 
 	/* SUB-ROUTINES FOR EFFICIENT SWAP* EVALUATIONS */
 	bool swapStar(); // Calculates all SWAP* between routeU and routeV and apply the best improving move
@@ -447,7 +485,8 @@ private:
 	// Removes the crossings of an individual with local searches whose crossing penalty starts at a tenth
 	// of the longest connection and triples while crossings remain, so that the crossings go with the
 	// moves that lengthen the solution least, then polishes the routes it changed; the other penalties are
-	// those of Params::crossingRepairPenalties. Returns whether the result is feasible.
+	// those of Params::crossingRepairPenalties. On rings with non-unit inflows, no move may raise the arm
+	// overflow (see armGuard). Returns whether the result is feasible.
 	bool repairCrossings(Individual & indiv);
 
 	// Loading an initial solution into the local search
