@@ -195,13 +195,23 @@ public:
 
 	Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParameters & ap, bool verbose = false, std::ostream & logStream = std::cout);
 
-	// Penalty weights of a step of the repair of the crossings of an individual (see
-	// LocalSearch::repairCrossings): ten times the current ones, with a crossing penalty of crossingFactor
-	// times the longest connection
-	Penalties crossingRepairPenalties(double crossingFactor) const
+	// Penalty weights of the repair of an infeasible individual (LocalSearch::repairInfeasible): ten times the
+	// current ones, keeping the link penalty at least the longest connection so the repair does not ignore
+	// unavailable connections when the adaptive penalty has decayed to its floor
+	Penalties infeasibleRepairPenalties(const Penalties & base) const
+	{
+		Penalties repair = base.scaled(10.);
+		repair.link = std::max(repair.link, data->maxLength);
+		return repair;
+	}
+
+	// Penalty weights of the repair of the crossings of an individual (LocalSearch::repairCrossings): ten times
+	// the current ones, keeping the link penalty at least 100 times the longest connection so the repair does not
+	// trade crossings for an unavailable link as the crossing penalty escalates up to about 24 times maxLength
+	Penalties crossingRepairPenalties() const
 	{
 		Penalties repair = penalties.scaled(10.);
-		repair.crossing = crossingFactor * data->maxLength;
+		repair.link = std::max(repair.link, 100. * data->maxLength);
 		return repair;
 	}
 

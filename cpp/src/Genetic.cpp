@@ -6,6 +6,7 @@ void Genetic::run()
 	if (params.nbTerminals == 1)
 	{
 		population.addIndividual(Individual(params, {{0}}, true), false);
+		population.decideTuning(0., 1, 0.);
 		termination = "singleton";
 		activeTime = params.activeSeconds();
 		return;
@@ -31,7 +32,7 @@ void Genetic::run()
 		population.iterInRestart++;
 
 		/* SELECTION AND CROSSOVER */
-		crossoverSREX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params);
+		crossoverSREX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params, srexScratch);
 
 		/* LOCAL SEARCH */
 		localSearch.run(offspring, params.penalties);
@@ -39,8 +40,7 @@ void Genetic::run()
 		isNewBest = (population.repairCrossings(offspring) || isNewBest);
 		if (!offspring.eval.isSearchFeasible && params.ran()%2 == 0) // Repair half of the solutions in case of infeasibility
 		{
-			localSearch.run(offspring, params.penalties.scaled(10.));
-			if (offspring.eval.isSearchFeasible)
+			if (localSearch.repairInfeasible(offspring, params.infeasibleRepairPenalties(params.penalties)))
 			{
 				isNewBest = (population.addIndividual(offspring,false) || isNewBest);
 				isNewBest = (population.repairCrossings(offspring) || isNewBest);
@@ -68,7 +68,7 @@ void Genetic::run()
 	}
 	nbIterations = nbIter;
 	activeTime = params.activeSeconds();
-	if (params.ap.timeLimit > 0. && activeTime >= params.ap.timeLimit) termination = "time_limit";
+	if (params.isTimeUp()) termination = "time_limit";
 	else if (params.ap.maxIter > 0 && nbIter >= params.ap.maxIter) termination = "iteration_limit";
 	else termination = "no_improvement";
 	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << activeTime << std::endl;
@@ -78,6 +78,12 @@ void Genetic::run()
 // exchanges overlapping route subsets between parent1 and parent2 and repairs unvisited terminals by
 // greedy cheapest insertion, avoiding any single-origin giant-tour ordering across routes.
 void Genetic::crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params)
+{
+	SREXScratch scratch;
+	crossoverSREX(result, parent1, parent2, params, scratch);
+}
+
+void Genetic::crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, SREXScratch & scratch)
 {
 	const ProblemData & data = params.d();
 	const int T = params.nbTerminals;
@@ -95,21 +101,22 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			? groupFeederCostForRoots(data, first, last, len, roots, linkPenalty)
 			: groupFeederCost(data, first, last, len, linkPenalty);
 	};
-	RootLoads rootLoads;
+	RootLoads & rootLoads = scratch.rootLoads;
 	auto rootPenalty = [&] { return params.penalties.groups * rootLoads.feederViolation(data) + loadPenaltyW * rootLoads.overflow(data); };
 	// Change of the root penalties, from rootBefore, if a route at roots went from oldLoad to newLoad (0 when empty)
 	auto rootPenaltyDelta = [&](double rootBefore, RootPair roots, double oldLoad, double newLoad) {
 		if (oldLoad > 0.) rootLoads.add(data, roots, oldLoad, -1);
 		rootLoads.add(data, roots, newLoad, 1);
-		const double after = rootPenalty();
+		const double delta = rootPenalty() - rootBefore;
 		rootLoads.add(data, roots, newLoad, -1);
 		if (oldLoad > 0.) rootLoads.add(data, roots, oldLoad, 1);
-		return after - rootBefore;
+		return delta;
 	};
 
-	std::vector<int> routesA, routesB;
-	routesA.reserve(params.maxGroups);
-	routesB.reserve(params.maxGroups);
+	auto & routesA = scratch.routesA;
+	auto & routesB = scratch.routesB;
+	routesA.clear();
+	routesB.clear();
 	for (int r = 0; r < (int)parent1.chromR.size(); r++)
 		if (!parent1.chromR[r].empty()) routesA.push_back(r);
 	for (int r = 0; r < (int)parent2.chromR.size(); r++)
@@ -117,10 +124,10 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 
 	const int mA = (int)routesA.size();
 	const int mB = (int)routesB.size();
-	result.eval = EvalIndiv{};
 	if ((int)result.chromR.size() != params.maxGroups) result.chromR.resize(size_t(params.maxGroups));
-	if (hasRootBounds && (int)result.chromRoot.size() != params.maxGroups) result.chromRoot.resize(size_t(params.maxGroups));
 	for (auto & r : result.chromR) r.clear();
+	if (hasRootBounds && (int)result.chromRoot.size() != params.maxGroups) result.chromRoot.resize(size_t(params.maxGroups));
+	result.eval = EvalIndiv();
 
 	if (mA == 0 || mB == 0)
 	{
@@ -136,7 +143,8 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 		const auto & seqA = parent1.chromR[routesA[0]];
 		const auto & seqB = parent2.chromR[routesB[0]];
 		if (hasRootBounds) result.chromRoot[0] = parent1.chromRoot[routesA[0]];
-		std::vector<uint8_t> used(size_t(T + 1), 0);
+		auto & used = scratch.visited;
+		used.assign(size_t(T + 1), 0);
 		std::uniform_int_distribution<> distr(0, T - 1);
 		int start = distr(params.ran);
 		int end = distr(params.ran);
@@ -170,8 +178,14 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 	const int minM = std::min(mA, mB);
 	const int k = (minM > 1) ? (1 + int(params.ran() % unsigned(minM - 1))) : 1;
 
-	std::vector<uint8_t> inSA(size_t(mA), 0), inSB(size_t(mB), 0);
-	std::vector<uint8_t> termInSA(size_t(T + 1), 0), termInSB(size_t(T + 1), 0);
+	auto & inSA = scratch.inSA;
+	auto & inSB = scratch.inSB;
+	auto & termInSA = scratch.termInSA;
+	auto & termInSB = scratch.termInSB;
+	inSA.assign(size_t(mA), 0);
+	inSB.assign(size_t(mB), 0);
+	termInSA.assign(size_t(T + 1), 0);
+	termInSB.assign(size_t(T + 1), 0);
 
 	auto markTerms = [](const std::vector<int> & seq, std::vector<uint8_t> & mask) {
 		for (int t : seq) mask[size_t(t)] = 1;
@@ -215,33 +229,40 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 		}
 	}
 
-	auto buildCandidate = [&](bool keepSBIntact) {
-		std::vector<std::vector<int>> cand;
-		std::vector<RootPair> candRoot;
-		cand.reserve(size_t(params.maxGroups));
-		candRoot.reserve(size_t(params.maxGroups));
-		std::vector<uint8_t> visited(size_t(T + 1), 0);
+	auto buildCandidate = [&](int slot, bool keepSBIntact) -> double {
+		auto & cand = scratch.cand[slot];
+		auto & candRoot = scratch.candRoot[slot];
+		int nCand = 0;
+		auto ensureSlot = [&]() -> std::vector<int> & {
+			if (nCand == (int)cand.size()) cand.emplace_back();
+			cand[size_t(nCand)].clear();
+			return cand[size_t(nCand)];
+		};
+		candRoot.clear();
+		auto & visited = scratch.visited;
+		visited.assign(size_t(T + 1), 0);
 
 		auto addIntact = [&](const std::vector<int> & seq, RootPair rootId) {
-			cand.push_back(seq);
+			auto & dst = ensureSlot();
+			dst.assign(seq.begin(), seq.end());
 			candRoot.push_back(rootId);
+			nCand++;
 			for (int t : seq) visited[size_t(t)] = 1;
 		};
 		auto addFiltered = [&](const std::vector<int> & seq, RootPair rootId) {
-			std::vector<int> filtered;
-			filtered.reserve(seq.size());
+			auto & dst = ensureSlot();
 			for (int t : seq)
 			{
 				if (!visited[size_t(t)])
 				{
-					filtered.push_back(t);
+					dst.push_back(t);
 					visited[size_t(t)] = 1;
 				}
 			}
-			if (!filtered.empty())
+			if (!dst.empty())
 			{
-				cand.push_back(std::move(filtered));
 				candRoot.push_back(rootId);
+				nCand++;
 			}
 		};
 
@@ -277,31 +298,39 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 		}
 
 		// Respect maxGroups by releasing the shortest excess routes back into the repair pool
-		while ((int)cand.size() > params.maxGroups)
+		while (nCand > params.maxGroups)
 		{
 			int smallest = 0;
-			for (int r = 1; r < (int)cand.size(); r++)
+			for (int r = 1; r < nCand; r++)
 				if (cand[size_t(r)].size() < cand[size_t(smallest)].size()) smallest = r;
 			for (int t : cand[size_t(smallest)]) visited[size_t(t)] = 0;
-			cand.erase(cand.begin() + smallest);
-			candRoot.erase(candRoot.begin() + smallest);
+			if (smallest != nCand - 1)
+			{
+				std::swap(cand[size_t(smallest)], cand[size_t(nCand - 1)]);
+				std::swap(candRoot[size_t(smallest)], candRoot[size_t(nCand - 1)]);
+			}
+			candRoot.pop_back();
+			nCand--;
 		}
 
-		std::vector<int> unvisited;
+		auto & unvisited = scratch.unvisited;
+		unvisited.clear();
 		for (int t = 1; t <= T; t++)
 			if (!visited[size_t(t)]) unvisited.push_back(t);
 		std::shuffle(unvisited.begin(), unvisited.end(), params.ran);
 
-		std::vector<double> candLoad(cand.size(), 0.);
-		std::vector<double> candFeeder(cand.size(), 0.);
+		auto & candLoad = scratch.candLoad;
+		auto & candFeeder = scratch.candFeeder;
+		candLoad.resize(size_t(nCand));
+		candFeeder.resize(size_t(nCand));
 		if (hasRootBounds) rootLoads.reset(R);
-		for (size_t r = 0; r < cand.size(); r++)
+		for (int r = 0; r < nCand; r++)
 		{
 			double ld = 0.;
-			for (int t : cand[r]) ld += data.inflow[size_t(t)];
-			candLoad[r] = ld;
-			candFeeder[r] = routeFeeder(cand[r].front(), cand[r].back(), (int)cand[r].size(), candRoot[r]);
-			if (hasRootBounds) rootLoads.add(data, candRoot[r], ld, 1);
+			for (int t : cand[size_t(r)]) ld += data.inflow[size_t(t)];
+			candLoad[size_t(r)] = ld;
+			candFeeder[size_t(r)] = routeFeeder(cand[size_t(r)].front(), cand[size_t(r)].back(), (int)cand[size_t(r)].size(), candRoot[size_t(r)]);
+			if (hasRootBounds) rootLoads.add(data, candRoot[size_t(r)], ld, 1);
 		}
 
 		// Greedy cheapest insertion of unvisited terminals
@@ -314,7 +343,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			int bestNewRoot = 0;
 			const double rootBefore = hasRootBounds ? rootPenalty() : 0.;
 
-			for (int r = 0; r < (int)cand.size(); r++)
+			for (int r = 0; r < nCand; r++)
 			{
 				const auto & seq = cand[size_t(r)];
 				const int len = (int)seq.size();
@@ -343,30 +372,32 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 				}
 			}
 
-			if ((int)cand.size() < params.maxGroups)
+			if (nCand < params.maxGroups)
 			{
 				const int nRootsTry = hasRootBounds ? R : 1;
 				for (int rIdx = 0; rIdx < nRootsTry; rIdx++)
 				{
 					double newDelta = routeFeeder(u, u, 1, {rIdx, rIdx}) + loadPenalty(uInflow);
-					if ((int)cand.size() < data.groupsMin) newDelta -= params.penalties.groups;
+					if (nCand < data.groupsMin) newDelta -= params.penalties.groups;
 					if (hasRootBounds) newDelta += rootPenaltyDelta(rootBefore, {rIdx, rIdx}, 0., uInflow);
 					if (newDelta < bestDelta)
 					{
 						bestDelta = newDelta;
-						bestRoute = (int)cand.size();
+						bestRoute = nCand;
 						bestPos = 0;
 						bestNewRoot = rIdx;
 					}
 				}
 			}
 
-			if (bestRoute == (int)cand.size())
+			if (bestRoute == nCand)
 			{
-				cand.push_back({u});
+				auto & dst = ensureSlot();
+				dst.push_back(u);
 				candRoot.push_back({bestNewRoot, bestNewRoot});
 				candLoad.push_back(uInflow);
 				candFeeder.push_back(routeFeeder(u, u, 1, candRoot.back()));
+				nCand++;
 				if (hasRootBounds) rootLoads.add(data, candRoot.back(), uInflow, 1);
 			}
 			else
@@ -384,26 +415,26 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			}
 		}
 
-		double totalCost = std::max<int>(0, data.groupsMin - (int)cand.size()) * params.penalties.groups;
+		double totalCost = std::max<int>(0, data.groupsMin - nCand) * params.penalties.groups;
 		if (hasRootBounds) totalCost += rootPenalty();
-		for (size_t r = 0; r < cand.size(); r++)
+		for (int r = 0; r < nCand; r++)
 		{
-			const auto & seq = cand[r];
-			totalCost += candFeeder[r] + loadPenalty(candLoad[r]);
+			const auto & seq = cand[size_t(r)];
+			totalCost += candFeeder[size_t(r)] + loadPenalty(candLoad[size_t(r)]);
 			for (size_t i = 1; i < seq.size(); i++)
 				totalCost += params.pairCost(seq[i - 1], seq[i], linkPenalty);
 		}
-		return std::make_tuple(totalCost, std::move(cand), std::move(candRoot));
+		return totalCost;
 	};
 
-	auto cand1 = buildCandidate(true);
-	auto cand2 = buildCandidate(false);
-	auto & winner = (std::get<0>(cand1) <= std::get<0>(cand2)) ? cand1 : cand2;
-	auto & winRoutes = std::get<1>(winner);
-	auto & winRoots = std::get<2>(winner);
-	for (size_t r = 0; r < winRoutes.size(); r++)
+	const double cost0 = buildCandidate(0, true);
+	const double cost1 = buildCandidate(1, false);
+	const int win = (cost0 <= cost1) ? 0 : 1;
+	const auto & winRoutes = scratch.cand[win];
+	const auto & winRoots = scratch.candRoot[win];
+	for (size_t r = 0; r < winRoots.size(); r++)
 	{
-		result.chromR[r] = std::move(winRoutes[r]);
+		result.chromR[r].assign(winRoutes[r].begin(), winRoutes[r].end());
 		if (hasRootBounds) result.chromRoot[r] = winRoots[r];
 	}
 }

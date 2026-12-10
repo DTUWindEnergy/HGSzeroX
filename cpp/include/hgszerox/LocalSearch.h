@@ -37,6 +37,7 @@ struct Route
 	int last;							// Last terminal (0 if empty)
 	int whenLastModified;				// "When" this route has been last modified
 	int whenLastTestedSWAPStar;			// "When" the SWAP* moves for this route have been last tested
+	int whenLastDeltaRemoval;			// "When" deltaRemoval of nodes in this route was last computed
 	Node * root;						// Sentinel of the root at the start of the route (root->prev is the sentinel at its end)
 	double load;						// Total load of the route
 	double linkCost;					// Sum of the penalized costs of the links
@@ -106,9 +107,10 @@ struct ThreeBestInsert
 	// Resets the structure (no insertion calculated)
 	void reset()
 	{
-		bestCost[0] = std::numeric_limits<double>::infinity(); bestLocation[0] = NULL;
-		bestCost[1] = std::numeric_limits<double>::infinity(); bestLocation[1] = NULL;
-		bestCost[2] = std::numeric_limits<double>::infinity(); bestLocation[2] = NULL;
+		constexpr double inf = std::numeric_limits<double>::infinity();
+		bestCost[0] = inf; bestLocation[0] = NULL;
+		bestCost[1] = inf; bestLocation[1] = NULL;
+		bestCost[2] = inf; bestLocation[2] = NULL;
 	}
 
 	ThreeBestInsert() { reset(); };
@@ -161,8 +163,13 @@ private:
 	std::vector < int > adjacentStamp;			// Timestamp per route for granular-neighbor adjacency in SWAP*
 	std::vector < int > adjacentRoutes;			// Scratch list of routes adjacent to routeU in SWAP*
 	int adjacentMark = 0;						// Monotonic stamp for adjacentStamp
+	std::vector < int > repairRouteStamp;		// Timestamp per route for scoped crossing repair
+	std::vector < int > repairRoutes;			// Scratch list of routes active in scoped crossing repair
+	std::vector < int > repairNodes;			// Scratch list of terminals active in scoped crossing repair
+	int repairMark = 0;							// Monotonic stamp for repairRouteStamp
 	int nbNonEmpty = 0;							// Number of non-empty routes
 	int firstEmptyRoute = 0;					// Lower bound on the smallest index of an empty route
+	int lastEmptyCreatedMove = 0;				// nbMoves when a route last became empty
 	int loopID;									// Current loop index
 
 	/* THE SOLUTION IS REPRESENTED AS A LINKED LIST OF ELEMENTS */
@@ -189,9 +196,13 @@ private:
 	int nodeUPrevIndex, nodeUIndex, nodeXIndex, nodeXNextIndex ;
 	int nodeVPrevIndex, nodeVIndex, nodeYIndex, nodeYNextIndex ;
 	double loadU, loadX, loadV, loadY;
+	int crossPrevU = 0, crossNextU = 0, crossNextXU = 0;
+	int crossPrevV = 0, crossNextV = 0, crossNextYV = 0;
 	bool intraRouteMove ;
 
+	template < bool HasCrossings >
 	void setLocalVariablesRouteU(); // Initializes some local variables and distances associated to routeU to avoid always querying the same values in the distance matrix
+	template < bool HasCrossings >
 	void setLocalVariablesRouteV(); // Initializes some local variables and distances associated to routeV to avoid always querying the same values in the distance matrix
 
 	/* COST COMPONENTS */
@@ -319,10 +330,12 @@ private:
 	// given ends (a single route when intraRouteMove); the root penalties are those of deltaInterRouteLoads
 	inline double deltaFeedersAndGroups(const RouteEnds & endsU, const RouteEnds & endsV) const
 	{
-		double delta = feederCost(endsU, routeU->rootIds) - routeU->feederCost;
+		double delta = (endsU.first != routeU->first || endsU.last != routeU->last || endsU.count != routeU->nbTerminals)
+			? (feederCost(endsU, routeU->rootIds) - routeU->feederCost) : 0.;
 		if (!intraRouteMove)
 		{
-			delta += feederCost(endsV, routeV->rootIds) - routeV->feederCost;
+			if (endsV.first != routeV->first || endsV.last != routeV->last || endsV.count != routeV->nbTerminals)
+				delta += feederCost(endsV, routeV->rootIds) - routeV->feederCost;
 			const int dCountU = (endsU.count > 0) - (routeU->nbTerminals > 0);
 			const int dCountV = (endsV.count > 0) - (routeV->nbTerminals > 0);
 			if (data->groupsMin > 0 && (dCountU + dCountV) != 0)
@@ -336,56 +349,77 @@ private:
 
 	/* CROSSINGS */
 	inline int linkOf(int a, int b) const { return params.pairLink(a, b); }
+	inline int edgeCrossCount(int a, int b) const
+	{
+		const int e = linkOf(a, b);
+		return e >= 0 ? crossCount[e] : 0;
+	}
 	int crossingDelta(const LinkChange & change) const;	// Change of nbCrossings if the move is applied (see LocalSearch.cpp)
 	void applyLinkChange(const LinkChange & change);	// Updates the crossing state for an applied move
-	void activateLink(int e, int sign);					// Adds (sign = 1) or removes (sign = -1) link e from the solution
-	// Largest decrease of the crossing penalty that the change can bring (that of all crossings of the removed links)
-	inline double maxCrossingGain(const LinkChange & change) const
-	{
-		if (!hasCrossings) return 0.;
-		int gain = 0;
-		for (int k = 0; k < change.nbRemoved; k++)
-		{
-			const int e = linkOf(change.removed[k][0], change.removed[k][1]);
-			if (e >= 0) gain += crossCount[e];
-		}
-		return penalties.crossing * gain;
-	}
+	void activateLink(int e, int sign, bool markAffected = true); // Adds (sign = 1) or removes (sign = -1) link e from the solution
 	// Completes the evaluation of a move priced at delta without its crossings, whose largest gain is
-	// crossingGain: adds the crossing penalty unless the move cannot improve anyway; returns whether it improves
-	inline bool finishEvaluation(double & delta, const LinkChange & change, double crossingGain) const
+	// crossingGain: populates change lazily via buildChange only if the move can still improve.
+	template < bool HasCrossings, class BuildChange >
+	inline bool finishEvaluation(double & delta, LinkChange & change, double crossingGain, BuildChange && buildChange) const
 	{
+		if constexpr (!HasCrossings)
+			return delta < -moveEps;
 		if (delta - crossingGain > -moveEps) return false;
-		if (hasCrossings) delta += penalties.crossing * crossingDelta(change);
+		buildChange(change);
+		delta += penalties.crossing * crossingDelta(change);
 		return delta < -moveEps;
 	}
 
+	// Prepares the cost matrix for the current penalties.link
+	void selectCostMatrix();
+
+	// Runs one RI sweep over nodeList (and optional empty-route moves when tryEmpty is true)
+	template < bool HasCrossings >
+	void runRISweep(const std::vector < int > & nodeList, bool tryEmpty, bool ignoreWhenLastModified);
+
+	// Runs SWAP* over routeList (restricted to pairs where at least one route was modified after minModified)
+	void runSwapStarSweep(const std::vector < int > & routeList, bool ignoreWhenLastModified);
+
+	// Runs RI sweeps over orderNodes, root changes and SWAP* over the whole solution until no move improves
+	void runFullSearch();
+
+	// Advances mark, clearing stamps when it would overflow, and returns it
+	static int nextStamp(std::vector < int > & stamps, int & mark);
+
+	// Appends to repairRoutes the non-empty routes of the granular neighbors of the terminals of its first
+	// nbBase routes that do not carry the stamp mark in repairRouteStamp, and stamps them
+	void addNeighborRoutes(int nbBase, int mark);
+
+	// Fills repairNodes with the terminals of the routes in repairRoutes, in random order
+	void collectRepairNodes();
+
 	// Records an applied move and updates the routes
+	template < bool HasCrossings >
 	void commitMove(const LinkChange & change, double expectedDelta);
 
 	/* RELOCATE MOVES */
 	// (Legacy notations: move1...move9 from Prins 2004)
-	bool move1(); // If U is a terminal node, remove U and insert it after V
-	bool move2(); // If U and X are terminal nodes, remove them and insert (U,X) after V
-	bool move3(); // If U and X are terminal nodes, remove them and insert (X,U) after V
+	template < bool HasCrossings > bool move1(); // If U is a terminal node, remove U and insert it after V
+	template < bool HasCrossings > bool move2(); // If U and X are terminal nodes, remove them and insert (U,X) after V
+	template < bool HasCrossings > bool move3(); // If U and X are terminal nodes, remove them and insert (X,U) after V
 
 	/* SWAP MOVES */
-	bool move4(); // If U and V are terminal nodes, swap U and V
-	bool move5(); // If U, X and V are terminal nodes, swap (U,X) and V
-	bool move6(); // If (U,X) and (V,Y) are terminal nodes, swap (U,X) and (V,Y)
+	template < bool HasCrossings > bool move4(); // If U and V are terminal nodes, swap U and V
+	template < bool HasCrossings > bool move5(); // If U, X and V are terminal nodes, swap (U,X) and V
+	template < bool HasCrossings > bool move6(); // If (U,X) and (V,Y) are terminal nodes, swap (U,X) and (V,Y)
 
 	/* 2-OPT and 2-OPT* MOVES */
-	bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y), or, if U is the start of the route, reverse the part of the route from U to the node before V so that U and V become linked
-	bool move8(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y)
-	bool move9(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,Y) and (V,X)
-	bool moveReverseSegment(Node * A, Node * B); // Reverse the nodes after A up to B (same route, A visited before B, A possibly the start of the route)
+	template < bool HasCrossings > bool move7(); // If route(U) == route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y), or, if U is the start of the route, reverse the part of the route from U to the node before V so that U and V become linked
+	template < bool HasCrossings > bool move8(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,V) and (X,Y)
+	template < bool HasCrossings > bool move9(); // If route(U) != route(V), replace (U,X) and (V,Y) by (U,Y) and (V,X)
+	template < bool HasCrossings > bool moveReverseSegment(Node * A, Node * B); // Reverse the nodes after A up to B (same route, A visited before B, A possibly the start of the route)
 
 	/* SUB-ROUTINES FOR EFFICIENT SWAP* EVALUATIONS */
 	bool swapStar(); // Calculates all SWAP* between routeU and routeV and apply the best improving move
-	// Reassign a non-empty route to another root when hasRootBounds (multi-depot route reassignment,
+	// Reassign a non-empty route to other roots when hasRootBounds (multi-depot route reassignment,
 	// following Vidal, Crainic, Gendreau, Lahrichi & Rei, 2012, Operations Research 60(3):611-624)
 	bool moveChangeRoot(Route * route);
-	double getCheapestInsertSimultRemoval(Node * U, Node * V, Node *& bestPosition); // Calculates the insertion cost and position in the route of V, where V is omitted
+	void ensureDeltaRemoval(Route * R1); // Computes deltaRemoval for nodes of R1 once per route modification
 	void preprocessInsertions(Route * R1, Route * R2); // Preprocess all insertion costs of nodes of route R1 in route R2
 	double exactSwapStarCost(const SwapStarElement & move, LinkChange & change); // Exact penalized change of a SWAP* move (the evaluation that selects it is approximate at the ends of the routes and ignores crossings)
 	double sequenceCost(const std::vector < int > & sequence, RootPair roots) const; // Penalized cost of a route visiting the given terminals, without the root penalties
@@ -405,10 +439,15 @@ private:
 	// Run the local search with the specified penalty values
 	void run(Individual & indiv, const Penalties & penalties);
 
+	// Scoped infeasibility repair under elevated penalties: focuses search on routes with load,
+	// link, feeder, or root-bound violations and their 1-hop granular neighbors, falling back to
+	// a full sweep only if violations remain. Returns whether the result is search-feasible.
+	bool repairInfeasible(Individual & indiv, const Penalties & repairPenalties);
+
 	// Removes the crossings of an individual with local searches whose crossing penalty starts at a tenth
 	// of the longest connection and triples while crossings remain, so that the crossings go with the
-	// moves that lengthen the solution least; the other penalties are ten times those of params.
-	// Returns whether the result is feasible.
+	// moves that lengthen the solution least, then polishes the routes it changed; the other penalties are
+	// those of Params::crossingRepairPenalties. Returns whether the result is feasible.
 	bool repairCrossings(Individual & indiv);
 
 	// Loading an initial solution into the local search

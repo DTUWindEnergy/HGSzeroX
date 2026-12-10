@@ -2,11 +2,8 @@
 #include <iterator>
 #include <stdexcept>
 
-void LocalSearch::run(Individual & indiv, const Penalties & penalties)
+void LocalSearch::selectCostMatrix()
 {
-	this->penalties = penalties;
-	updateMoveEps();
-	hasCrossings = params.d().hasCrossings && penalties.crossing > 0.;
 	nbRuns++;
 	CostMatrix * matrix = NULL;
 	for (CostMatrix & candidate : costMatrices)
@@ -28,6 +25,129 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	costMatrix = matrix->cost.data();
 	feederPenalized = matrix->feeder.data();
 	bestFeederPenalized = matrix->bestFeeder.data();
+}
+
+template < bool HasCrossings >
+void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty, bool ignoreWhenLastModified)
+{
+	for (int uIdx : nodeList)
+	{
+		nodeU = &terminals[uIdx];
+		const int lastTestRINodeU = nodeU->whenLastTestedRI;
+		nodeU->whenLastTestedRI = nbMoves;
+		bool uLoaded = false;
+		for (int posV = 0; posV < (int)params.correlatedVertices[uIdx].size(); posV++)
+		{
+			nodeV = &terminals[params.correlatedVertices[uIdx][posV]];
+			if (ignoreWhenLastModified || std::max<int>(nodeU->route->whenLastModified, nodeV->route->whenLastModified) > lastTestRINodeU)
+			{
+				if (!uLoaded) { setLocalVariablesRouteU<HasCrossings>(); uLoaded = true; }
+				setLocalVariablesRouteV<HasCrossings>();
+				if (move1<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
+				if (move2<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
+				if (move3<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
+				if (nodeUIndex <= nodeVIndex && move4<HasCrossings>()) { uLoaded = false; continue; } // SWAP
+				if (move5<HasCrossings>()) { uLoaded = false; continue; } // SWAP
+				if (nodeUIndex <= nodeVIndex && move6<HasCrossings>()) { uLoaded = false; continue; } // SWAP
+				if (intraRouteMove && move7<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT
+				if (!intraRouteMove && nodeUIndex <= nodeVIndex && move8<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
+				if (!intraRouteMove && nodeUIndex <= nodeVIndex && move9<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
+
+				// Trying moves that insert nodeU directly after the root
+				if (nodeV->prev->isRoot)
+				{
+					nodeV = nodeV->prev;
+					setLocalVariablesRouteV<HasCrossings>();
+					if (move1<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
+					if (move2<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
+					if (move3<HasCrossings>()) { uLoaded = false; continue; } // RELOCATE
+					if (!intraRouteMove && move8<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
+					if (!intraRouteMove && move9<HasCrossings>()) { uLoaded = false; continue; } // 2-OPT*
+				}
+			}
+		}
+
+		/* MOVES INVOLVING AN EMPTY ROUTE -- NOT TESTED IN THE FIRST LOOP TO AVOID INCREASING TOO MUCH THE NUMBER OF GROUPS */
+		if (tryEmpty)
+		{
+			const Route * rU = nodeU->route;
+			if (!hasRootBounds && (rU->nbTerminals <= 1
+				|| (loopID >= 2 && data->groupsMin == 0 && rU->whenLastModified <= lastTestRINodeU
+					&& lastEmptyCreatedMove <= lastTestRINodeU)))
+				continue;
+			const int emptyIdx = findFirstEmptyRoute();
+			if (emptyIdx >= 0)
+			{
+				if (!uLoaded) { setLocalVariablesRouteU<HasCrossings>(); uLoaded = true; }
+				nodeV = routes[emptyIdx].root;
+				setLocalVariablesRouteV<HasCrossings>();
+				if (hasRootBounds)
+				{
+					bool applied = false;
+					for (int rIdx = 0; rIdx < nbRoots && !applied; rIdx++)
+					{
+						routes[emptyIdx].rootIds = {rIdx, rIdx};
+						if (move1<HasCrossings>() || move2<HasCrossings>() || move9<HasCrossings>()) applied = true;
+					}
+					if (applied) continue;
+				}
+				else
+				{
+					if (move1<HasCrossings>()) continue; // RELOCATE
+					if (move2<HasCrossings>()) continue; // RELOCATE
+					if (move9<HasCrossings>()) continue; // 2-OPT*
+				}
+			}
+		}
+	}
+}
+
+void LocalSearch::runSwapStarSweep(const std::vector < int > & routeList, bool ignoreWhenLastModified)
+{
+	// Mark routes in routeList so pairs (rU, rV) with both in routeList are tested once (rU < rV),
+	// while pairs with only rU in routeList are still tested.
+	const int inListMark = nextStamp(repairRouteStamp, repairMark);
+	for (int r : routeList) repairRouteStamp[r] = inListMark;
+
+	for (int rU : routeList)
+	{
+		routeU = &routes[rU];
+		if (routeU->nbTerminals == 0) continue;
+		const int lastTestSWAPStarRouteU = routeU->whenLastTestedSWAPStar;
+		routeU->whenLastTestedSWAPStar = nbMoves;
+		nextStamp(adjacentStamp, adjacentMark);
+		adjacentStamp[rU] = adjacentMark;
+		adjacentRoutes.clear();
+		for (const Node * u = routeU->root->next; !u->isRoot; u = u->next)
+		{
+			for (int vIdx : params.correlatedVertices[u->cour])
+			{
+				const int rV = terminals[vIdx].route->cour;
+				if (adjacentStamp[rV] != adjacentMark)
+				{
+					adjacentStamp[rV] = adjacentMark;
+					if (repairRouteStamp[rV] != inListMark || rU < rV)
+						adjacentRoutes.push_back(rV);
+				}
+			}
+		}
+		for (int rV : adjacentRoutes)
+		{
+			routeV = &routes[rV];
+			if (routeU->nbTerminals > 0 && routeV->nbTerminals > 0
+				&& (ignoreWhenLastModified || std::max<int>(routeU->whenLastModified, routeV->whenLastModified)
+					> lastTestSWAPStarRouteU))
+				swapStar();
+		}
+	}
+}
+
+void LocalSearch::run(Individual & indiv, const Penalties & penalties)
+{
+	this->penalties = penalties;
+	updateMoveEps();
+	hasCrossings = params.d().hasCrossings && penalties.crossing > 0.;
+	selectCostMatrix();
 	// Move pricing relaxes the weighted arm split. Keep a feasible split if a move loses it.
 	std::unique_ptr<Individual> before;
 	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
@@ -54,78 +174,24 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 		});
 	}
 
+	runFullSearch();
+
+	// Register the solution produced by the LS in the individual
+	exportIndividual(indiv);
+	if (before && !indiv.eval.isFeasible) indiv = std::move(*before);
+}
+
+void LocalSearch::runFullSearch()
+{
 	searchCompleted = false;
 	for (loopID = 0; !searchCompleted; loopID++)
 	{
-		if (loopID > 1) // Allows at least two loops since some moves involving empty routes are not checked at the first loop
+		if (loopID >= 1) // Allows at least two loops since some moves involving empty routes are not checked at the first loop
 			searchCompleted = true;
 
 		/* CLASSICAL ROUTE IMPROVEMENT (RI) MOVES SUBJECT TO A PROXIMITY RESTRICTION */
-		for (int posU = 0; posU < params.nbTerminals; posU++)
-		{
-			nodeU = &terminals[orderNodes[posU]];
-			int lastTestRINodeU = nodeU->whenLastTestedRI;
-			nodeU->whenLastTestedRI = nbMoves;
-			for (int posV = 0; posV < (int)params.correlatedVertices[nodeU->cour].size(); posV++)
-			{
-				nodeV = &terminals[params.correlatedVertices[nodeU->cour][posV]];
-				if (hasCrossings || loopID == 0 || std::max<int>(nodeU->route->whenLastModified, nodeV->route->whenLastModified) > lastTestRINodeU) // only evaluate moves involving routes that have been modified since last move evaluations for nodeU
-				{
-					// Randomizing the order of the neighborhoods within this loop does not matter much as we are already randomizing the order of the node pairs (and it's not very common to find improving moves of different types for the same node pair)
-					setLocalVariablesRouteU();
-					setLocalVariablesRouteV();
-					if (move1()) continue; // RELOCATE
-					if (move2()) continue; // RELOCATE
-					if (move3()) continue; // RELOCATE
-					if (nodeUIndex <= nodeVIndex && move4()) continue; // SWAP
-					if (move5()) continue; // SWAP
-					if (nodeUIndex <= nodeVIndex && move6()) continue; // SWAP
-					if (intraRouteMove && move7()) continue; // 2-OPT
-					if (!intraRouteMove && nodeUIndex <= nodeVIndex && move8()) continue; // 2-OPT*
-					if (!intraRouteMove && nodeUIndex <= nodeVIndex && move9()) continue; // 2-OPT*
-
-					// Trying moves that insert nodeU directly after the root
-					if (nodeV->prev->isRoot)
-					{
-						nodeV = nodeV->prev;
-						setLocalVariablesRouteV();
-						if (move1()) continue; // RELOCATE
-						if (move2()) continue; // RELOCATE
-						if (move3()) continue; // RELOCATE
-						if (!intraRouteMove && move8()) continue; // 2-OPT*
-						if (!intraRouteMove && move9()) continue; // 2-OPT*
-					}
-				}
-			}
-
-			/* MOVES INVOLVING AN EMPTY ROUTE -- NOT TESTED IN THE FIRST LOOP TO AVOID INCREASING TOO MUCH THE NUMBER OF GROUPS */
-			if (loopID > 0)
-			{
-				const int emptyIdx = findFirstEmptyRoute();
-				if (emptyIdx >= 0)
-				{
-					nodeV = routes[emptyIdx].root;
-					setLocalVariablesRouteU();
-					setLocalVariablesRouteV();
-					if (hasRootBounds)
-					{
-						bool applied = false;
-						for (int rIdx = 0; rIdx < nbRoots && !applied; rIdx++)
-						{
-							routes[emptyIdx].rootIds = {rIdx, rIdx};
-							if (move1() || move2() || move9()) applied = true;
-						}
-						if (applied) continue;
-					}
-					else
-					{
-						if (move1()) continue; // RELOCATE
-						if (move2()) continue; // RELOCATE
-						if (move9()) continue; // 2-OPT*
-					}
-				}
-			}
-		}
+		if (hasCrossings) runRISweep<true>(orderNodes, loopID > 0, loopID == 0);
+		else runRISweep<false>(orderNodes, loopID > 0, loopID == 0);
 
 		if (hasRootBounds)
 		{
@@ -134,62 +200,288 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 					moveChangeRoot(&routes[r]);
 		}
 
-		if (params.ap.useSwapStar == 1)
+		if (params.ap.useSwapStar == 1 && (!hasCrossings || currentCrossings == 0))
 		{
 			/* (SWAP*) MOVES (Vidal 2022) FILTERED BY GRANULAR-NEIGHBOR ROUTE ADJACENCY (as in PyVRP, Wouda et al. 2024) */
 			activeRoutes.clear();
 			for (int r = 0; r < params.maxGroups; r++)
 				if (routes[r].nbTerminals > 0) activeRoutes.push_back(r);
 			std::shuffle(activeRoutes.begin(), activeRoutes.end(), params.ran);
-			for (int rU : activeRoutes)
+			runSwapStarSweep(activeRoutes, loopID == 0);
+		}
+	}
+}
+
+int LocalSearch::nextStamp(std::vector < int > & stamps, int & mark)
+{
+	if (++mark == INT_MAX)
+	{
+		std::fill(stamps.begin(), stamps.end(), 0);
+		mark = 1;
+	}
+	return mark;
+}
+
+void LocalSearch::addNeighborRoutes(int nbBase, int mark)
+{
+	for (int i = 0; i < nbBase; i++)
+	{
+		const Route & rt = routes[repairRoutes[i]];
+		for (const Node * u = rt.root->next; !u->isRoot; u = u->next)
+		{
+			for (int vIdx : params.correlatedVertices[u->cour])
 			{
-				routeU = &routes[rU];
-				if (routeU->nbTerminals == 0) continue;
-				int lastTestSWAPStarRouteU = routeU->whenLastTestedSWAPStar;
-				routeU->whenLastTestedSWAPStar = nbMoves;
-				if (++adjacentMark == INT_MAX)
+				const int rV = terminals[vIdx].route->cour;
+				if (repairRouteStamp[rV] != mark && routes[rV].nbTerminals > 0)
 				{
-					std::fill(adjacentStamp.begin(), adjacentStamp.end(), 0);
-					adjacentMark = 1;
-				}
-				adjacentStamp[rU] = adjacentMark;
-				adjacentRoutes.clear();
-				for (const Node * u = routeU->root->next; !u->isRoot; u = u->next)
-				{
-					for (int vIdx : params.correlatedVertices[u->cour])
-					{
-						const int rV = terminals[vIdx].route->cour;
-						if (adjacentStamp[rV] != adjacentMark)
-						{
-							adjacentStamp[rV] = adjacentMark;
-							if (rU < rV) adjacentRoutes.push_back(rV);
-						}
-					}
-				}
-				for (int rV : adjacentRoutes)
-				{
-					routeV = &routes[rV];
-					if (routeU->nbTerminals > 0 && routeV->nbTerminals > 0
-						&& (hasCrossings || loopID == 0 || std::max<int>(routeU->whenLastModified, routeV->whenLastModified)
-							> lastTestSWAPStarRouteU))
-						swapStar();
+					repairRouteStamp[rV] = mark;
+					repairRoutes.push_back(rV);
 				}
 			}
 		}
 	}
+}
 
-	// Register the solution produced by the LS in the individual
+void LocalSearch::collectRepairNodes()
+{
+	repairNodes.clear();
+	for (int r : repairRoutes)
+		for (const Node * u = routes[r].root->next; !u->isRoot; u = u->next)
+			repairNodes.push_back(u->cour);
+	std::shuffle(repairNodes.begin(), repairNodes.end(), params.ran);
+}
+
+bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairPenalties)
+{
+	if (indiv.eval.isSearchFeasible) return true;
+
+	this->penalties = repairPenalties;
+	updateMoveEps();
+	hasCrossings = false;
+	selectCostMatrix();
+
+	std::unique_ptr<Individual> before;
+	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
+	loadIndividual(indiv);
+
+	// Groups shortfall can be fixed by splitting any route, so run full LS directly
+	if (nbNonEmpty < data->groupsMin)
+	{
+		run(indiv, repairPenalties);
+		return indiv.eval.isSearchFeasible;
+	}
+
+	auto isRouteViolated = [&](int r) -> bool {
+		const Route & rt = routes[r];
+		if (rt.nbTerminals == 0) return false;
+		if (rt.penalty > 0.) return true;
+		// A root whose feeders are out of bounds, or that may take more load than its capacity
+		auto isRootViolated = [&](int r) {
+			double load = rootLoads.fixedLoad[r];
+			for (int s = 0; s < nbRoots; s++) load += rootLoads.freeLoad[size_t(std::min(r, s)) * nbRoots + std::max(r, s)];
+			return load > data->rootCapacity[r] || rootLoads.feeders[r] < data->rootFeedersMin[r] || rootLoads.feeders[r] > data->rootFeedersMax[r];
+		};
+		if (hasRootBounds && rootPenaltyNow > 0. && (isRootViolated(rt.rootIds.first) || isRootViolated(rt.rootIds.last)))
+			return true;
+		// Check feeder availability
+		auto isAvailable = [&](int end, int root) { return data->isFeederAvailable[size_t(end) * size_t(nbRoots) + size_t(root)] != 0; };
+		if (isRinged)
+		{
+			if (hasRootBounds ? !isAvailable(rt.first, rt.rootIds.first) || !isAvailable(rt.last, rt.rootIds.last)
+				: !data->hasAvailableFeeder[rt.first] || !data->hasAvailableFeeder[rt.last])
+				return true;
+		}
+		else if (hasRootBounds)
+		{
+			if (!isAvailable(rt.first, rt.rootIds.first) && !isAvailable(rt.last, rt.rootIds.first))
+				return true;
+		}
+		else if (!data->hasAvailableFeeder[rt.first] && !data->hasAvailableFeeder[rt.last])
+			return true;
+
+		// Check internal link availability
+		for (const Node * u = rt.root->next; !u->next->isRoot; u = u->next)
+			if (linkOf(u->cour, u->next->cour) == -1) return true;
+		return false;
+	};
+
+	const int startMoves = nbMoves;
+	for (int r = 0; r < params.maxGroups; r++)
+		routes[r].whenLastTestedSWAPStar = startMoves;
+
+	const int mark = nextStamp(repairRouteStamp, repairMark);
+	repairRoutes.clear();
+	for (int r = 0; r < params.maxGroups; r++)
+	{
+		if (isRouteViolated(r))
+		{
+			repairRouteStamp[r] = mark;
+			repairRoutes.push_back(r);
+		}
+	}
+
+	// If no route violation was detected (e.g. only weighted-ring armCapacity), fall back to full LS
+	if (repairRoutes.empty())
+	{
+		run(indiv, repairPenalties);
+		return indiv.eval.isSearchFeasible;
+	}
+
+	// Expand scope by 1-hop granular neighbor routes
+	addNeighborRoutes((int)repairRoutes.size(), mark);
+	collectRepairNodes();
+
+	searchCompleted = false;
+	for (loopID = 0; !searchCompleted; loopID++)
+	{
+		if (loopID >= 1) searchCompleted = true;
+		runRISweep<false>(repairNodes, loopID > 0, loopID == 0);
+		if (hasRootBounds)
+		{
+			for (int r : repairRoutes)
+				if (routes[r].nbTerminals > 0)
+					moveChangeRoot(&routes[r]);
+		}
+		if (params.ap.useSwapStar == 1)
+			runSwapStarSweep(repairRoutes, loopID == 0);
+	}
+
+	// Rare fallback: if any violation remains (e.g. multi-hop capacity cascade), run full-graph sweep
+	bool stillViolated = (nbNonEmpty < data->groupsMin);
+	if (!stillViolated)
+	{
+		for (int r = 0; r < params.maxGroups; r++)
+			if (isRouteViolated(r)) { stillViolated = true; break; }
+	}
+	if (stillViolated)
+	{
+		std::shuffle(orderNodes.begin(), orderNodes.end(), params.ran);
+		runFullSearch();
+	}
+
 	exportIndividual(indiv);
 	if (before && !indiv.eval.isFeasible) indiv = std::move(*before);
+	return indiv.eval.isSearchFeasible;
 }
 
 bool LocalSearch::repairCrossings(Individual & indiv)
 {
-	for (double factor = 0.1; indiv.eval.nbCrossings > 0 && factor < 30.; factor *= 3.)
-		run(indiv, params.crossingRepairPenalties(factor));
+	if (!params.d().hasCrossings || indiv.eval.nbCrossings <= 0)
+		return indiv.eval.isFeasible;
+
+	this->penalties = params.crossingRepairPenalties();
+	hasCrossings = true;
+	selectCostMatrix();
+
+	std::unique_ptr<Individual> before;
+	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
+	loadIndividual(indiv);
+
+	const int startMoves = nbMoves;
+	for (int r = 0; r < params.maxGroups; r++)
+		routes[r].whenLastTestedSWAPStar = startMoves;
+
+	// Collect routes currently containing a crossing link (plus optional 1-hop granular neighbor routes)
+	// and populate repairNodes with crossing-link endpoints first.
+	auto collectCrossingScope = [&](bool includeNeighbors) {
+		const int mark = nextStamp(repairRouteStamp, repairMark);
+		repairRoutes.clear();
+		for (int r = 0; r < params.maxGroups; r++)
+		{
+			if (routes[r].nbTerminals < 2) continue;
+			for (const Node * u = routes[r].root->next; !u->next->isRoot; u = u->next)
+			{
+				const int e = linkOf(u->cour, u->next->cour);
+				if (e >= 0 && crossCount[e] > 0)
+				{
+					repairRouteStamp[r] = mark;
+					repairRoutes.push_back(r);
+					break;
+				}
+			}
+		}
+		if (includeNeighbors) addNeighborRoutes((int)repairRoutes.size(), mark);
+		collectRepairNodes();
+		std::stable_partition(repairNodes.begin(), repairNodes.end(), [&](int i) {
+			const Node & node = terminals[i];
+			return edgeCrossCount(node.prev->cour, i) > 0 || edgeCrossCount(i, node.next->cour) > 0;
+		});
+	};
+
+	// Phase A: in-place crossing-scoped escalation (no reload/export between factors)
+	for (double factor = 0.1; currentCrossings > 0 && factor < 30.; factor *= 3.)
+	{
+		this->penalties.crossing = factor * data->maxLength;
+		updateMoveEps();
+#ifdef HGS_CHECK_MOVES
+		runningCost = penalizedCostFromScratch();
+#endif
+		// From the third step on, the scope also takes the routes next to the crossing ones, whose
+		// terminals may make room for the moves that remove the crossings
+		const bool wide = (factor >= 0.85);
+		collectCrossingScope(wide);
+		if (repairNodes.empty()) break;
+
+		searchCompleted = false;
+		for (loopID = 0; !searchCompleted && currentCrossings > 0; loopID++)
+		{
+			if (loopID >= 1) searchCompleted = true;
+			const int movesBefore = nbMoves;
+			runRISweep<true>(repairNodes, loopID > 0, loopID == 0);
+			if (hasRootBounds && currentCrossings > 0)
+			{
+				for (int r : repairRoutes)
+					if (routes[r].nbTerminals > 0)
+						moveChangeRoot(&routes[r]);
+			}
+
+			if (nbMoves != movesBefore && currentCrossings > 0)
+			{
+				// Refresh scope to include any newly modified / crossing routes
+				collectCrossingScope(wide);
+			}
+		}
+	}
+
+	// Phase B: dirty-route crossing-guarded polish (only routes modified during Phase A and their neighbors)
+	if (nbMoves > startMoves)
+	{
+		const int mark = nextStamp(repairRouteStamp, repairMark);
+		repairRoutes.clear();
+		for (int r = 0; r < params.maxGroups; r++)
+		{
+			if (routes[r].nbTerminals > 0 && routes[r].whenLastModified > startMoves)
+			{
+				repairRouteStamp[r] = mark;
+				repairRoutes.push_back(r);
+			}
+		}
+		addNeighborRoutes((int)repairRoutes.size(), mark);
+		collectRepairNodes();
+		for (int i : repairNodes) terminals[i].whenLastTestedRI = startMoves;
+
+		searchCompleted = false;
+		for (loopID = 0; !searchCompleted; loopID++)
+		{
+			if (loopID >= 1) searchCompleted = true;
+			runRISweep<true>(repairNodes, loopID > 0, false);
+			if (hasRootBounds)
+			{
+				for (int r : repairRoutes)
+					if (routes[r].nbTerminals > 0 && routes[r].whenLastModified > startMoves)
+						moveChangeRoot(&routes[r]);
+			}
+			if (params.ap.useSwapStar == 1 && currentCrossings == 0)
+				runSwapStarSweep(repairRoutes, false);
+		}
+	}
+
+	exportIndividual(indiv);
+	if (before && !indiv.eval.isFeasible) indiv = std::move(*before);
 	return indiv.eval.isFeasible;
 }
 
+template < bool HasCrossings >
 void LocalSearch::setLocalVariablesRouteU()
 {
 	routeU = nodeU->route;
@@ -200,8 +492,22 @@ void LocalSearch::setLocalVariablesRouteU()
 	nodeXIndex = nodeX->cour;
 	loadU = params.d().inflow[nodeUIndex];
 	loadX = params.d().inflow[nodeXIndex];
+	if constexpr (HasCrossings)
+	{
+		if (currentCrossings > 0)
+		{
+			crossPrevU = edgeCrossCount(nodeUPrevIndex, nodeUIndex);
+			crossNextU = edgeCrossCount(nodeUIndex, nodeXIndex);
+			crossNextXU = edgeCrossCount(nodeXIndex, nodeXNextIndex);
+		}
+		else
+		{
+			crossPrevU = crossNextU = crossNextXU = 0;
+		}
+	}
 }
 
+template < bool HasCrossings >
 void LocalSearch::setLocalVariablesRouteV()
 {
 	routeV = nodeV->route;
@@ -213,6 +519,19 @@ void LocalSearch::setLocalVariablesRouteV()
 	loadV = params.d().inflow[nodeVIndex];
 	loadY = params.d().inflow[nodeYIndex];
 	intraRouteMove = (routeU == routeV);
+	if constexpr (HasCrossings)
+	{
+		if (currentCrossings > 0)
+		{
+			crossPrevV = edgeCrossCount(nodeVPrevIndex, nodeVIndex);
+			crossNextV = edgeCrossCount(nodeVIndex, nodeYIndex);
+			crossNextYV = edgeCrossCount(nodeYIndex, nodeYNextIndex);
+		}
+		else
+		{
+			crossPrevV = crossNextV = crossNextYV = 0;
+		}
+	}
 }
 
 namespace
@@ -261,31 +580,52 @@ int LocalSearch::crossingDelta(const LinkChange & change) const
 	int removed[8], added[8], nbRemoved, nbAdded;
 	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nbRemoved, added, nbAdded);
 	auto isCrossing = [&](int e, int f) {
-		return std::binary_search(data.conflicts.begin() + data.conflictStart[e], data.conflicts.begin() + data.conflictStart[e + 1], f);
+		const int beg = data.conflictStart[e], end = data.conflictStart[e + 1];
+		if (beg == end) return false;
+		return std::binary_search(data.conflicts.begin() + beg, data.conflicts.begin() + end, f);
 	};
 	int delta = 0;
-	for (int r = 0; r < nbRemoved; r++)
+	if (currentCrossings > 0)
 	{
-		delta -= crossCount[removed[r]];
-		for (int s = r + 1; s < nbRemoved; s++)
-			if (isCrossing(removed[r], removed[s])) delta++; // Counted once by each of the two
+		for (int r = 0; r < nbRemoved; r++)
+		{
+			const int er = removed[r];
+			const int cr = crossCount[er];
+			if (cr == 0) continue;
+			delta -= cr;
+			for (int s = r + 1; s < nbRemoved; s++)
+				if (crossCount[removed[s]] > 0 && isCrossing(er, removed[s])) delta++; // Counted once by each of the two
+		}
 	}
 	for (int a = 0; a < nbAdded; a++)
 	{
-		delta += crossCount[added[a]];
-		for (int r = 0; r < nbRemoved; r++)
-			if (isCrossing(added[a], removed[r])) delta--;
+		const int ea = added[a];
+		if (data.conflictStart[ea] == data.conflictStart[ea + 1]) continue;
+		delta += crossCount[ea];
+		if (crossCount[ea] > 0)
+		{
+			for (int r = 0; r < nbRemoved; r++)
+				if (isCrossing(ea, removed[r])) delta--;
+		}
 		for (int b = a + 1; b < nbAdded; b++)
-			if (isCrossing(added[a], added[b])) delta++;
+			if (isCrossing(ea, added[b])) delta++;
 	}
 	return delta;
 }
 
-void LocalSearch::activateLink(int e, int sign)
+void LocalSearch::activateLink(int e, int sign, bool markAffected)
 {
 	const ProblemData & data = params.d();
 	for (int k = data.conflictStart[e]; k < data.conflictStart[e + 1]; k++)
-		crossCount[data.conflicts[k]] += sign;
+	{
+		const int f = data.conflicts[k];
+		crossCount[f] += sign;
+		if (markAffected)
+		{
+			terminals[data.linkU[f]].route->whenLastModified = nbMoves;
+			terminals[data.linkV[f]].route->whenLastModified = nbMoves;
+		}
+	}
 }
 
 void LocalSearch::applyLinkChange(const LinkChange & change)
@@ -297,13 +637,14 @@ void LocalSearch::applyLinkChange(const LinkChange & change)
 	for (int a = 0; a < nbAdded; a++) { currentCrossings += crossCount[added[a]]; activateLink(added[a], 1); }
 }
 
+template < bool HasCrossings >
 void LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 {
 	nbMoves++; // Increment move counter before updating route data
 	searchCompleted = false;
 	updateRouteData(routeU);
 	if (!intraRouteMove) updateRouteData(routeV);
-	applyLinkChange(change);
+	if constexpr (HasCrossings) applyLinkChange(change);
 #ifdef HGS_CHECK_MOVES
 	runningCost += expectedDelta;
 	const double actual = penalizedCostFromScratch();
@@ -316,19 +657,26 @@ void LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 	runningCost = actual;
 #else
 	(void)expectedDelta;
+	if constexpr (!HasCrossings) (void)change;
 #endif
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move1()
 {
 	if (nodeUIndex == nodeYIndex) return false; // V precedes U: nothing changes
 
 	double delta = cost(nodeUPrevIndex, nodeXIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeUIndex, nodeXIndex)
 		+ cost(nodeVIndex, nodeUIndex) + cost(nodeUIndex, nodeYIndex) - cost(nodeVIndex, nodeYIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextU + crossNextV) : 0.;
+
 	// The ends of the routes change only if U is an end of its route or V is the start or the end of its
 	// route (see the class comment); the conditions of moves 2 to 6 follow the same reasoning
 	if (nodeU->prev->isRoot || nodeX->isRoot || nodeV->isRoot || nodeY->isRoot)
 	{
+		if (!intraRouteMove && !hasRootBounds && routeV->nbTerminals > 0
+			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+			return false;
 		RouteEnds endsU = afterRemoval(endsOf(routeU), nodeU, nodeU, 1);
 		RouteEnds endsV;
 		if (intraRouteMove) endsU = afterInsertion(endsU, nodeV, nodeUIndex, nodeUIndex, 1);
@@ -336,35 +684,37 @@ bool LocalSearch::move1()
 		delta += deltaFeedersAndGroups(endsU, endsV);
 	}
 
-	LinkChange change;
-	if (hasCrossings)
-	{
-		change.remove(nodeUPrevIndex, nodeUIndex); change.remove(nodeUIndex, nodeXIndex); change.remove(nodeVIndex, nodeYIndex);
-		change.add(nodeUPrevIndex, nodeXIndex); change.add(nodeVIndex, nodeUIndex); change.add(nodeUIndex, nodeYIndex);
-	}
-	const double gain = maxCrossingGain(change);
-
 	if (!intraRouteMove)
 	{
 		// Early move pruning to save CPU time. Guarantees that this move cannot improve without checking additional (load...) constraints
 		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 		delta += deltaInterRouteLoads(routeU->load - loadU, routeV->load + loadU);
 	}
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
+		c.add(nodeUPrevIndex, nodeXIndex); c.add(nodeVIndex, nodeUIndex); c.add(nodeUIndex, nodeYIndex);
+	})) return false;
 
 	insertNode(nodeU, nodeV);
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move2()
 {
 	if (nodeU == nodeY || nodeV == nodeX || nodeX->isRoot) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVIndex, nodeUIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeVIndex, nodeYIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossNextV) : 0.;
+
 	if (nodeU->prev->isRoot || nodeX->next->isRoot || nodeV->isRoot || nodeY->isRoot)
 	{
+		if (!intraRouteMove && !hasRootBounds && routeV->nbTerminals > 0
+			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+			return false;
 		RouteEnds endsU = afterRemoval(endsOf(routeU), nodeU, nodeX, 2);
 		RouteEnds endsV;
 		if (intraRouteMove) endsU = afterInsertion(endsU, nodeV, nodeUIndex, nodeXIndex, 2);
@@ -372,35 +722,37 @@ bool LocalSearch::move2()
 		delta += deltaFeedersAndGroups(endsU, endsV);
 	}
 
-	LinkChange change;
-	if (hasCrossings)
-	{
-		change.remove(nodeUPrevIndex, nodeUIndex); change.remove(nodeXIndex, nodeXNextIndex); change.remove(nodeVIndex, nodeYIndex);
-		change.add(nodeUPrevIndex, nodeXNextIndex); change.add(nodeVIndex, nodeUIndex); change.add(nodeXIndex, nodeYIndex);
-	}
-	const double gain = maxCrossingGain(change);
-
 	if (!intraRouteMove)
 	{
 		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 		delta += deltaInterRouteLoads(routeU->load - loadU - loadX, routeV->load + loadU + loadX);
 	}
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVIndex, nodeYIndex);
+		c.add(nodeUPrevIndex, nodeXNextIndex); c.add(nodeVIndex, nodeUIndex); c.add(nodeXIndex, nodeYIndex);
+	})) return false;
 
 	insertNode(nodeU, nodeV);
 	insertNode(nodeX, nodeU);
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move3()
 {
 	if (nodeU == nodeY || nodeX == nodeV || nodeX->isRoot) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVIndex, nodeXIndex) + cost(nodeUIndex, nodeYIndex) - cost(nodeVIndex, nodeYIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossNextV) : 0.;
+
 	if (nodeU->prev->isRoot || nodeX->next->isRoot || nodeV->isRoot || nodeY->isRoot)
 	{
+		if (!intraRouteMove && !hasRootBounds && routeV->nbTerminals > 0
+			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+			return false;
 		RouteEnds endsU = afterRemoval(endsOf(routeU), nodeU, nodeX, 2);
 		RouteEnds endsV;
 		if (intraRouteMove) endsU = afterInsertion(endsU, nodeV, nodeXIndex, nodeUIndex, 2);
@@ -408,67 +760,70 @@ bool LocalSearch::move3()
 		delta += deltaFeedersAndGroups(endsU, endsV);
 	}
 
-	LinkChange change;
-	if (hasCrossings)
-	{
-		change.remove(nodeUPrevIndex, nodeUIndex); change.remove(nodeXIndex, nodeXNextIndex); change.remove(nodeVIndex, nodeYIndex);
-		change.add(nodeUPrevIndex, nodeXNextIndex); change.add(nodeVIndex, nodeXIndex); change.add(nodeUIndex, nodeYIndex);
-	}
-	const double gain = maxCrossingGain(change);
-
 	if (!intraRouteMove)
 	{
 		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 		delta += deltaInterRouteLoads(routeU->load - loadU - loadX, routeV->load + loadU + loadX);
 	}
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVIndex, nodeYIndex);
+		c.add(nodeUPrevIndex, nodeXNextIndex); c.add(nodeVIndex, nodeXIndex); c.add(nodeUIndex, nodeYIndex);
+	})) return false;
 
 	insertNode(nodeX, nodeV);
 	insertNode(nodeU, nodeX);
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move4()
 {
 	if (nodeUIndex == nodeVPrevIndex || nodeUIndex == nodeYIndex) return false; // U and V are adjacent
 
 	double delta = cost(nodeUPrevIndex, nodeVIndex) + cost(nodeVIndex, nodeXIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeUIndex, nodeXIndex)
 		+ cost(nodeVPrevIndex, nodeUIndex) + cost(nodeUIndex, nodeYIndex) - cost(nodeVPrevIndex, nodeVIndex) - cost(nodeVIndex, nodeYIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextU + crossPrevV + crossNextV) : 0.;
+
 	auto swapped = [&](RouteEnds ends) {
 		ends.first = (ends.first == nodeUIndex) ? nodeVIndex : (ends.first == nodeVIndex) ? nodeUIndex : ends.first;
 		ends.last = (ends.last == nodeUIndex) ? nodeVIndex : (ends.last == nodeVIndex) ? nodeUIndex : ends.last;
 		return ends;
 	};
 	if (nodeU->prev->isRoot || nodeX->isRoot || nodeV->prev->isRoot || nodeY->isRoot)
-		delta += deltaFeedersAndGroups(swapped(endsOf(routeU)), swapped(endsOf(routeV)));
-
-	LinkChange change;
-	if (hasCrossings)
 	{
-		change.remove(nodeUPrevIndex, nodeUIndex); change.remove(nodeUIndex, nodeXIndex); change.remove(nodeVPrevIndex, nodeVIndex); change.remove(nodeVIndex, nodeYIndex);
-		change.add(nodeUPrevIndex, nodeVIndex); change.add(nodeVIndex, nodeXIndex); change.add(nodeVPrevIndex, nodeUIndex); change.add(nodeUIndex, nodeYIndex);
+		if (!intraRouteMove && !hasRootBounds && routeV->nbTerminals > 0
+			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+			return false;
+		delta += deltaFeedersAndGroups(swapped(endsOf(routeU)), swapped(endsOf(routeV)));
 	}
-	const double gain = maxCrossingGain(change);
 
 	if (!intraRouteMove)
 	{
 		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 		delta += deltaInterRouteLoads(routeU->load + loadV - loadU, routeV->load + loadU - loadV);
 	}
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVPrevIndex, nodeVIndex); c.remove(nodeVIndex, nodeYIndex);
+		c.add(nodeUPrevIndex, nodeVIndex); c.add(nodeVIndex, nodeXIndex); c.add(nodeVPrevIndex, nodeUIndex); c.add(nodeUIndex, nodeYIndex);
+	})) return false;
 
 	swapNode(nodeU, nodeV);
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move5()
 {
 	if (nodeU == nodeV->prev || nodeX == nodeV->prev || nodeU == nodeY || nodeX->isRoot) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeVIndex) + cost(nodeVIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVPrevIndex, nodeUIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeVPrevIndex, nodeVIndex) - cost(nodeVIndex, nodeYIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossPrevV + crossNextV) : 0.;
+
 	auto swapped = [&](RouteEnds ends, int dCount) {
 		ends.first = (ends.first == nodeUIndex) ? nodeVIndex : (ends.first == nodeVIndex) ? nodeUIndex : ends.first;
 		ends.last = (ends.last == nodeXIndex) ? nodeVIndex : (ends.last == nodeVIndex) ? nodeXIndex : ends.last;
@@ -477,79 +832,90 @@ bool LocalSearch::move5()
 	};
 	if (nodeU->prev->isRoot || nodeX->next->isRoot || nodeV->prev->isRoot || nodeY->isRoot)
 	{
+		if (!intraRouteMove && !hasRootBounds && routeV->nbTerminals > 0
+			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+			return false;
 		if (intraRouteMove) delta += deltaFeedersAndGroups(swapped(endsOf(routeU), 0), RouteEnds());
 		else delta += deltaFeedersAndGroups(swapped(endsOf(routeU), -1), swapped(endsOf(routeV), 1));
 	}
-
-	LinkChange change;
-	if (hasCrossings)
-	{
-		change.remove(nodeUPrevIndex, nodeUIndex); change.remove(nodeXIndex, nodeXNextIndex); change.remove(nodeVPrevIndex, nodeVIndex); change.remove(nodeVIndex, nodeYIndex);
-		change.add(nodeUPrevIndex, nodeVIndex); change.add(nodeVIndex, nodeXNextIndex); change.add(nodeVPrevIndex, nodeUIndex); change.add(nodeXIndex, nodeYIndex);
-	}
-	const double gain = maxCrossingGain(change);
 
 	if (!intraRouteMove)
 	{
 		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 		delta += deltaInterRouteLoads(routeU->load + loadV - loadU - loadX, routeV->load + loadU + loadX - loadV);
 	}
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVPrevIndex, nodeVIndex); c.remove(nodeVIndex, nodeYIndex);
+		c.add(nodeUPrevIndex, nodeVIndex); c.add(nodeVIndex, nodeXNextIndex); c.add(nodeVPrevIndex, nodeUIndex); c.add(nodeXIndex, nodeYIndex);
+	})) return false;
 
 	swapNode(nodeU, nodeV);
 	insertNode(nodeX, nodeU);
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move6()
 {
 	if (nodeX->isRoot || nodeY->isRoot || nodeY == nodeU->prev || nodeU == nodeY || nodeX == nodeV || nodeV == nodeX->next) return false;
 
 	double delta = cost(nodeUPrevIndex, nodeVIndex) + cost(nodeYIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex)
 		+ cost(nodeVPrevIndex, nodeUIndex) + cost(nodeXIndex, nodeYNextIndex) - cost(nodeVPrevIndex, nodeVIndex) - cost(nodeYIndex, nodeYNextIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossPrevV + crossNextYV) : 0.;
+
 	auto swapped = [&](RouteEnds ends) {
 		ends.first = (ends.first == nodeUIndex) ? nodeVIndex : (ends.first == nodeVIndex) ? nodeUIndex : ends.first;
 		ends.last = (ends.last == nodeXIndex) ? nodeYIndex : (ends.last == nodeYIndex) ? nodeXIndex : ends.last;
 		return ends;
 	};
 	if (nodeU->prev->isRoot || nodeX->next->isRoot || nodeV->prev->isRoot || nodeY->next->isRoot)
-		delta += deltaFeedersAndGroups(swapped(endsOf(routeU)), swapped(endsOf(routeV)));
-
-	LinkChange change;
-	if (hasCrossings)
 	{
-		change.remove(nodeUPrevIndex, nodeUIndex); change.remove(nodeXIndex, nodeXNextIndex); change.remove(nodeVPrevIndex, nodeVIndex); change.remove(nodeYIndex, nodeYNextIndex);
-		change.add(nodeUPrevIndex, nodeVIndex); change.add(nodeYIndex, nodeXNextIndex); change.add(nodeVPrevIndex, nodeUIndex); change.add(nodeXIndex, nodeYNextIndex);
+		if (!intraRouteMove && !hasRootBounds && routeV->nbTerminals > 0
+			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+			return false;
+		delta += deltaFeedersAndGroups(swapped(endsOf(routeU)), swapped(endsOf(routeV)));
 	}
-	const double gain = maxCrossingGain(change);
 
 	if (!intraRouteMove)
 	{
 		if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 		delta += deltaInterRouteLoads(routeU->load + loadV + loadY - loadU - loadX, routeV->load + loadU + loadX - loadV - loadY);
 	}
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVPrevIndex, nodeVIndex); c.remove(nodeYIndex, nodeYNextIndex);
+		c.add(nodeUPrevIndex, nodeVIndex); c.add(nodeYIndex, nodeXNextIndex); c.add(nodeVPrevIndex, nodeUIndex); c.add(nodeXIndex, nodeYNextIndex);
+	})) return false;
 
 	swapNode(nodeU, nodeV);
 	swapNode(nodeX, nodeY);
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move7()
 {
 	if (nodeU->position >= nodeV->position) return false;
-	if (moveReverseSegment(nodeU, nodeV)) return true;
+	if (moveReverseSegment<HasCrossings>(nodeU, nodeV)) return true;
 	// U first: reversing U to the node before V links U to V
-	return nodeU->prev->isRoot && nodeV->prev != nodeU && moveReverseSegment(nodeU->prev, nodeV->prev);
+	return nodeU->prev->isRoot && nodeV->prev != nodeU && moveReverseSegment<HasCrossings>(nodeU->prev, nodeV->prev);
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move8()
 {
+	double delta = cost(nodeUIndex, nodeVIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.;
+
+	if (!hasRootBounds && routeV->nbTerminals > 0
+		&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+		return false;
+
 	const RouteEnds oldU = endsOf(routeU), oldV = endsOf(routeV);
 	const int posU = nodeU->position, posV = nodeV->position;
-	double delta = cost(nodeUIndex, nodeVIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
 
 	// Route U becomes its part up to U followed by the reversed part of route V up to V, and route V the
 	// reversed part of route U after U followed by the part of route V after V
@@ -559,19 +925,15 @@ bool LocalSearch::move8()
 		: RouteEnds{nodeX->isRoot ? nodeYIndex : oldU.last, nodeY->isRoot ? nodeXIndex : oldV.last, countV};
 	delta += deltaFeedersAndGroups(endsU, endsV);
 
-	LinkChange change;
-	if (hasCrossings)
-	{
-		change.remove(nodeUIndex, nodeXIndex); change.remove(nodeVIndex, nodeYIndex);
-		change.add(nodeUIndex, nodeVIndex); change.add(nodeXIndex, nodeYIndex);
-	}
-	const double gain = maxCrossingGain(change);
-
 	// Early move pruning to save CPU time. Guarantees that this move cannot improve without checking additional (load...) constraints
 	if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 	delta += deltaInterRouteLoads(nodeU->cumulatedLoad + nodeV->cumulatedLoad,
 		routeU->load + routeV->load - nodeU->cumulatedLoad - nodeV->cumulatedLoad);
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
+		c.add(nodeUIndex, nodeVIndex); c.add(nodeXIndex, nodeYIndex);
+	})) return false;
 
 	Node * rootU = routeU->root;
 	Node * rootV = routeV->root;
@@ -630,15 +992,22 @@ bool LocalSearch::move8()
 		rootUEnd->prev->next = rootUEnd;
 	}
 
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::move9()
 {
+	double delta = cost(nodeUIndex, nodeYIndex) + cost(nodeVIndex, nodeXIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
+	const double gain = HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.;
+
+	if (!hasRootBounds && routeV->nbTerminals > 0
+		&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty)
+		return false;
+
 	const RouteEnds oldU = endsOf(routeU), oldV = endsOf(routeV);
 	const int posU = nodeU->position, posV = nodeV->position;
-	double delta = cost(nodeUIndex, nodeYIndex) + cost(nodeVIndex, nodeXIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
 
 	// Route U becomes its part up to U followed by the part of route V after V, and route V its part up to
 	// V followed by the part of route U after U
@@ -648,19 +1017,15 @@ bool LocalSearch::move9()
 		: RouteEnds{nodeV->isRoot ? nodeXIndex : oldV.first, nodeX->isRoot ? nodeVIndex : oldU.last, countV};
 	delta += deltaFeedersAndGroups(endsU, endsV);
 
-	LinkChange change;
-	if (hasCrossings)
-	{
-		change.remove(nodeUIndex, nodeXIndex); change.remove(nodeVIndex, nodeYIndex);
-		change.add(nodeUIndex, nodeYIndex); change.add(nodeVIndex, nodeXIndex);
-	}
-	const double gain = maxCrossingGain(change);
-
 	// Early move pruning to save CPU time. Guarantees that this move cannot improve without checking additional (load...) constraints
 	if (delta - gain >= maxInterRoutePenaltyGain()) return false;
 	delta += deltaInterRouteLoads(nodeU->cumulatedLoad + routeV->load - nodeV->cumulatedLoad,
 		nodeV->cumulatedLoad + routeU->load - nodeU->cumulatedLoad);
-	if (!finishEvaluation(delta, change, gain)) return false;
+	LinkChange change;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
+		c.add(nodeUIndex, nodeYIndex); c.add(nodeVIndex, nodeXIndex);
+	})) return false;
 
 	Node * rootU = routeU->root;
 	Node * rootV = routeV->root;
@@ -702,10 +1067,11 @@ bool LocalSearch::move9()
 		rootVEnd->prev->next = rootVEnd;
 	}
 
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
+template < bool HasCrossings >
 bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 {
 	Node * X = A->next;
@@ -723,17 +1089,17 @@ bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 	}
 
 	LinkChange change;
-	if (hasCrossings)
-	{
-		change.remove(A->cour, X->cour); change.remove(B->cour, Y->cour);
-		change.add(A->cour, B->cour); change.add(X->cour, Y->cour);
-	}
-	if (!finishEvaluation(delta, change, maxCrossingGain(change))) return false;
+	const double gain = (HasCrossings && currentCrossings > 0)
+		? penalties.crossing * (edgeCrossCount(A->cour, X->cour) + edgeCrossCount(B->cour, Y->cour)) : 0.;
+	if (!finishEvaluation<HasCrossings>(delta, change, gain, [&](LinkChange & c) {
+		c.remove(A->cour, X->cour); c.remove(B->cour, Y->cour);
+		c.add(A->cour, B->cour); c.add(X->cour, Y->cour);
+	})) return false;
 
 	reverseSegment(X, B);
 	routeU = route;
 	intraRouteMove = true;
-	commitMove(change, delta);
+	commitMove<HasCrossings>(change, delta);
 	return true;
 }
 
@@ -784,71 +1150,187 @@ bool LocalSearch::moveChangeRoot(Route * route)
 bool LocalSearch::swapStar()
 {
 	SwapStarElement myBestSwapStar;
+	myBestSwapStar.moveCost = -moveEps;
 
 	// Preprocessing insertion costs
 	preprocessInsertions(routeU, routeV);
 	preprocessInsertions(routeV, routeU);
 
-	// Evaluating the moves
 	const ProblemData & data = params.d();
-	for (nodeU = routeU->root->next; !nodeU->isRoot; nodeU = nodeU->next)
+	const int nU = routeU->nbTerminals;
+	const int nV = routeV->nbTerminals;
+	const RootPair rURoot = routeU->rootIds;
+	const RootPair rVRoot = routeV->rootIds;
+	const RouteEnds endsU = endsOf(routeU);
+	const RouteEnds endsV = endsOf(routeV);
+	const ThreeBestInsert * bestInV = bestInsertTerminal[routeV->cour].data();
+	const ThreeBestInsert * bestInU = bestInsertTerminal[routeU->cour].data();
+
+	struct SwapNode
 	{
-		for (nodeV = routeV->root->next; !nodeV->isRoot; nodeV = nodeV->next)
+		Node * node;
+		Node * prev;
+		int cour, prevCour, nextCour;
+		bool isEnd;
+		double inflow, deltaRemoval, costPrevNext, feederWithout;
+		RouteEnds endsWithout;
+		const ThreeBestInsert * bestInsertOther;
+	};
+
+	SwapNode stackU[64], stackV[64];
+	std::vector<SwapNode> heapU, heapV;
+	SwapNode * arrU = stackU;
+	SwapNode * arrV = stackV;
+	if (nU > 64) { heapU.resize(size_t(nU)); arrU = heapU.data(); }
+	if (nV > 64) { heapV.resize(size_t(nV)); arrV = heapV.data(); }
+
+	auto packRoute = [&](const Route * rt, const RouteEnds & ends, RootPair rtRoot, const ThreeBestInsert * bestOther, SwapNode * out) {
+		int idx = 0;
+		for (Node * nd = rt->root->next; !nd->isRoot; nd = nd->next)
 		{
-			const double newLoadU = routeU->load + data.inflow[nodeV->cour] - data.inflow[nodeU->cour];
-			const double newLoadV = routeV->load + data.inflow[nodeU->cour] - data.inflow[nodeV->cour];
-			const double deltaPen = deltaInterRouteLoads(newLoadU, newLoadV);
+			SwapNode & s = out[idx++];
+			s.node = nd;
+			s.prev = nd->prev;
+			s.cour = nd->cour;
+			s.prevCour = nd->prev->cour;
+			s.nextCour = nd->next->cour;
+			s.inflow = data.inflow[s.cour];
+			s.deltaRemoval = nd->deltaRemoval;
+			s.costPrevNext = cost(s.prevCour, s.nextCour);
+			s.isEnd = (nd->prev->isRoot || nd->next->isRoot);
+			if (s.isEnd)
+			{
+				s.endsWithout = afterRemoval(ends, nd, nd, 1);
+				s.feederWithout = feederCost(s.endsWithout, rtRoot);
+			}
+			s.bestInsertOther = &bestOther[s.cour];
+		}
+	};
+	packRoute(routeU, endsU, rURoot, bestInV, arrU);
+	packRoute(routeV, endsV, rVRoot, bestInU, arrV);
+
+	// Evaluating the moves
+	for (int i = 0; i < nU; i++)
+	{
+		const SwapNode & u = arrU[i];
+		const double * rowU = costMatrix + size_t(u.cour) * size_t(stride);
+		const double * rowUprev = costMatrix + size_t(u.prevCour) * size_t(stride);
+		const double * rowUnext = costMatrix + size_t(u.nextCour) * size_t(stride);
+		const ThreeBestInsert * insUinV = u.bestInsertOther;
+		Node * const uLoc0 = insUinV->bestLocation[0];
+		Node * const uLoc1 = insUinV->bestLocation[1];
+		Node * const uLoc2 = insUinV->bestLocation[2];
+		const double uCost0 = insUinV->bestCost[0];
+		const double uCost1 = insUinV->bestCost[1];
+		const double uCost2 = insUinV->bestCost[2];
+
+		for (int j = 0; j < nV; j++)
+		{
+			const SwapNode & v = arrV[j];
+			const double deltaPen = (u.inflow == v.inflow) ? 0.
+				: deltaInterRouteLoads(routeU->load + v.inflow - u.inflow, routeV->load + u.inflow - v.inflow);
 
 			// Quick filter: possibly early elimination of many SWAP* due to the load penalties and bounds on insertion costs
-			if (deltaPen + nodeU->deltaRemoval + nodeV->deltaRemoval <= 0)
+			const double base = deltaPen + u.deltaRemoval + v.deltaRemoval;
+			if (base <= 0.)
 			{
-				SwapStarElement mySwapStar;
-				mySwapStar.U = nodeU;
-				mySwapStar.V = nodeV;
+				// Evaluate best reinsertion cost of U in routeV where V has been removed
+				Node * bestPosU = uLoc0;
+				double extraV = uCost0;
+				bool foundU = (bestPosU != v.node && bestPosU != v.prev);
+				if (!foundU && uLoc1 != NULL)
+				{
+					bestPosU = uLoc1;
+					extraV = uCost1;
+					foundU = (bestPosU != v.node && bestPosU != v.prev);
+					if (!foundU && uLoc2 != NULL)
+					{
+						bestPosU = uLoc2;
+						extraV = uCost2;
+						foundU = true;
+					}
+				}
+				double costInPlaceU = rowU[v.prevCour] + rowU[v.nextCour] - v.costPrevNext;
+				if (v.isEnd)
+					costInPlaceU += feederCost(afterInsertion(v.endsWithout, v.prev, u.cour, u.cour, 1), rVRoot) - v.feederWithout;
+				if (!foundU || costInPlaceU < extraV)
+				{
+					bestPosU = v.prev;
+					extraV = costInPlaceU;
+				}
 
-				// Evaluate best reinsertion cost of U in the route of V where V has been removed
-				double extraV = getCheapestInsertSimultRemoval(nodeU, nodeV, mySwapStar.bestPositionU);
+				// Evaluate best reinsertion cost of V in routeU where U has been removed
+				const ThreeBestInsert * insVinU = v.bestInsertOther;
+				Node * bestPosV = insVinU->bestLocation[0];
+				double extraU = insVinU->bestCost[0];
+				bool foundV = (bestPosV != u.node && bestPosV != u.prev);
+				if (!foundV && insVinU->bestLocation[1] != NULL)
+				{
+					bestPosV = insVinU->bestLocation[1];
+					extraU = insVinU->bestCost[1];
+					foundV = (bestPosV != u.node && bestPosV != u.prev);
+					if (!foundV && insVinU->bestLocation[2] != NULL)
+					{
+						bestPosV = insVinU->bestLocation[2];
+						extraU = insVinU->bestCost[2];
+						foundV = true;
+					}
+				}
+				double costInPlaceV = rowUprev[v.cour] + rowUnext[v.cour] - u.costPrevNext;
+				if (u.isEnd)
+					costInPlaceV += feederCost(afterInsertion(u.endsWithout, u.prev, v.cour, v.cour, 1), rURoot) - u.feederWithout;
+				if (!foundV || costInPlaceV < extraU)
+				{
+					bestPosV = u.prev;
+					extraU = costInPlaceV;
+				}
 
-				// Evaluate best reinsertion cost of V in the route of U where U has been removed
-				double extraU = getCheapestInsertSimultRemoval(nodeV, nodeU, mySwapStar.bestPositionV);
-
-				// Evaluating final cost
-				mySwapStar.moveCost = deltaPen + nodeU->deltaRemoval + extraU + nodeV->deltaRemoval + extraV;
-
-				if (mySwapStar.moveCost < myBestSwapStar.moveCost)
-					myBestSwapStar = mySwapStar;
+				const double moveCost = base + extraU + extraV;
+				if (moveCost < myBestSwapStar.moveCost)
+				{
+					myBestSwapStar.moveCost = moveCost;
+					myBestSwapStar.U = u.node;
+					myBestSwapStar.bestPositionU = bestPosU;
+					myBestSwapStar.V = v.node;
+					myBestSwapStar.bestPositionV = bestPosV;
+				}
 			}
 		}
 	}
 
-	// Including RELOCATE from nodeU towards routeV (costs nothing to include in the evaluation at this step since we already have the best insertion location)
-	// Moreover, since the granularity criterion is different, this can lead to different improving moves
-	for (nodeU = routeU->root->next; !nodeU->isRoot; nodeU = nodeU->next)
+	// Including RELOCATE from routeU towards routeV
+	for (int i = 0; i < nU; i++)
 	{
-		SwapStarElement mySwapStar;
-		mySwapStar.U = nodeU;
-		mySwapStar.bestPositionU = bestInsertTerminal[routeV->cour][nodeU->cour].bestLocation[0];
-		mySwapStar.moveCost = nodeU->deltaRemoval + bestInsertTerminal[routeV->cour][nodeU->cour].bestCost[0]
-			+ deltaInterRouteLoads(routeU->load - data.inflow[nodeU->cour], routeV->load + data.inflow[nodeU->cour]);
-
-		if (mySwapStar.moveCost < myBestSwapStar.moveCost)
-			myBestSwapStar = mySwapStar;
+		const SwapNode & u = arrU[i];
+		const double moveCost = u.deltaRemoval + u.bestInsertOther->bestCost[0]
+			+ deltaInterRouteLoads(routeU->load - u.inflow, routeV->load + u.inflow);
+		if (moveCost < myBestSwapStar.moveCost)
+		{
+			myBestSwapStar.moveCost = moveCost;
+			myBestSwapStar.U = u.node;
+			myBestSwapStar.bestPositionU = u.bestInsertOther->bestLocation[0];
+			myBestSwapStar.V = NULL;
+			myBestSwapStar.bestPositionV = NULL;
+		}
 	}
 
-	// Including RELOCATE from nodeV towards routeU
-	for (nodeV = routeV->root->next; !nodeV->isRoot; nodeV = nodeV->next)
+	// Including RELOCATE from routeV towards routeU
+	for (int j = 0; j < nV; j++)
 	{
-		SwapStarElement mySwapStar;
-		mySwapStar.V = nodeV;
-		mySwapStar.bestPositionV = bestInsertTerminal[routeU->cour][nodeV->cour].bestLocation[0];
-		mySwapStar.moveCost = bestInsertTerminal[routeU->cour][nodeV->cour].bestCost[0] + nodeV->deltaRemoval
-			+ deltaInterRouteLoads(routeU->load + data.inflow[nodeV->cour], routeV->load - data.inflow[nodeV->cour]);
-
-		if (mySwapStar.moveCost < myBestSwapStar.moveCost)
-			myBestSwapStar = mySwapStar;
+		const SwapNode & v = arrV[j];
+		const double moveCost = v.bestInsertOther->bestCost[0] + v.deltaRemoval
+			+ deltaInterRouteLoads(routeU->load + v.inflow, routeV->load - v.inflow);
+		if (moveCost < myBestSwapStar.moveCost)
+		{
+			myBestSwapStar.moveCost = moveCost;
+			myBestSwapStar.U = NULL;
+			myBestSwapStar.bestPositionU = NULL;
+			myBestSwapStar.V = v.node;
+			myBestSwapStar.bestPositionV = v.bestInsertOther->bestLocation[0];
+		}
 	}
 
-	if (myBestSwapStar.moveCost > -moveEps) return false;
+	if (myBestSwapStar.U == NULL && myBestSwapStar.V == NULL) return false;
 
 	// The evaluation above approximates the feeders when a move changes both an end of a route and its
 	// neighbor, and ignores the crossings: the selected move is priced exactly before it is applied
@@ -860,73 +1342,107 @@ bool LocalSearch::swapStar()
 	if (myBestSwapStar.bestPositionU != NULL) insertNode(myBestSwapStar.U, myBestSwapStar.bestPositionU);
 	if (myBestSwapStar.bestPositionV != NULL) insertNode(myBestSwapStar.V, myBestSwapStar.bestPositionV);
 	intraRouteMove = false;
-	commitMove(change, delta);
+	if (hasCrossings) commitMove<true>(change, delta);
+	else commitMove<false>(change, delta);
 	return true;
 }
 
-double LocalSearch::getCheapestInsertSimultRemoval(Node * U, Node * V, Node *& bestPosition)
+void LocalSearch::ensureDeltaRemoval(Route * R1)
 {
-	ThreeBestInsert * myBestInsert = &bestInsertTerminal[V->route->cour][U->cour];
-	bool found = false;
-
-	// Find best insertion in the route such that V is not next or pred (can only belong to the top three locations)
-	bestPosition = myBestInsert->bestLocation[0];
-	double bestCost = myBestInsert->bestCost[0];
-	found = (bestPosition != V && bestPosition->next != V);
-	if (!found && myBestInsert->bestLocation[1] != NULL)
+	if (R1->whenLastDeltaRemoval >= R1->whenLastModified) return;
+	const RouteEnds ends1 = endsOf(R1);
+	const RootPair r1Root = R1->rootIds;
+	const double r1Feeder = R1->feederCost;
+	for (Node * U = R1->root->next; !U->isRoot; U = U->next)
 	{
-		bestPosition = myBestInsert->bestLocation[1];
-		bestCost = myBestInsert->bestCost[1];
-		found = (bestPosition != V && bestPosition->next != V);
-		if (!found && myBestInsert->bestLocation[2] != NULL)
-		{
-			bestPosition = myBestInsert->bestLocation[2];
-			bestCost = myBestInsert->bestCost[2];
-			found = true;
-		}
+		const int p = U->prev->cour, u = U->cour, n = U->next->cour;
+		double dr = cost(p, n) - cost(p, u) - cost(u, n);
+		if (U->prev->isRoot || U->next->isRoot)
+			dr += feederCost(afterRemoval(ends1, U, U, 1), r1Root) - r1Feeder;
+		U->deltaRemoval = dr;
 	}
-
-	// Compute insertion in the place of V
-	double costInPlace = cost(V->prev->cour, U->cour) + cost(U->cour, V->next->cour) - cost(V->prev->cour, V->next->cour);
-	if (V->prev->isRoot || V->next->isRoot)
-	{
-		RouteEnds ends = afterRemoval(endsOf(V->route), V, V, 1);
-		const double feederWithout = feederCost(ends, V->route->rootIds);
-		costInPlace += feederCost(afterInsertion(ends, V->prev, U->cour, U->cour, 1), V->route->rootIds) - feederWithout;
-	}
-	if (!found || costInPlace < bestCost)
-	{
-		bestPosition = V->prev;
-		bestCost = costInPlace;
-	}
-
-	return bestCost;
+	R1->whenLastDeltaRemoval = R1->whenLastModified;
 }
 
 void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 {
-	bestInsertTerminal[R2->cour].resize(params.nbTerminals + 1);
-	const RouteEnds ends1 = endsOf(R1), ends2 = endsOf(R2);
+	ensureDeltaRemoval(R1);
+	auto & rowR2 = bestInsertTerminal[R2->cour];
+	if (rowR2.empty()) rowR2.resize(params.nbTerminals + 1);
+
+	const int r2Mod = R2->whenLastModified;
+	bool anyStale = false;
 	for (Node * U = R1->root->next; !U->isRoot; U = U->next)
 	{
-		// Performs the preprocessing
-		U->deltaRemoval = cost(U->prev->cour, U->next->cour) - cost(U->prev->cour, U->cour) - cost(U->cour, U->next->cour);
-		if (U->prev->isRoot || U->next->isRoot)
-			U->deltaRemoval += feederCost(afterRemoval(ends1, U, U, 1), R1->rootIds) - R1->feederCost;
-		ThreeBestInsert & myBestInsert = bestInsertTerminal[R2->cour][U->cour];
-		if (R2->whenLastModified > myBestInsert.whenLastCalculated)
+		if (r2Mod > rowR2[U->cour].whenLastCalculated) { anyStale = true; break; }
+	}
+	if (!anyStale) return;
+
+	const int m = R2->nbTerminals;
+	Node * stackPtr[65];
+	int stackCur[65], stackNext[65];
+	double stackEdge[65];
+	std::vector<Node *> heapPtr;
+	std::vector<int> heapCur, heapNext;
+	std::vector<double> heapEdge;
+	Node ** vPtr = stackPtr;
+	int * vCur = stackCur;
+	int * vNext = stackNext;
+	double * vEdge = stackEdge;
+	if (m >= 65)
+	{
+		heapPtr.resize(size_t(m + 1)); vPtr = heapPtr.data();
+		heapCur.resize(size_t(m + 1)); vCur = heapCur.data();
+		heapNext.resize(size_t(m + 1)); vNext = heapNext.data();
+		heapEdge.resize(size_t(m + 1)); vEdge = heapEdge.data();
+	}
+	int k = 0;
+	for (Node * V = R2->root; ; V = V->next)
+	{
+		vPtr[k] = V;
+		vCur[k] = V->cour;
+		vNext[k] = V->next->cour;
+		if (k > 0 && k < m) vEdge[k] = cost(vCur[k], vNext[k]);
+		if (V->next->isRoot) break;
+		k++;
+	}
+
+	const RouteEnds ends2 = endsOf(R2);
+	const RootPair r2Root = R2->rootIds;
+	const double r2Feeder = R2->feederCost;
+	constexpr double inf = std::numeric_limits<double>::infinity();
+
+	for (Node * U = R1->root->next; !U->isRoot; U = U->next)
+	{
+		const int uIdx = U->cour;
+		ThreeBestInsert & myBestInsert = rowR2[uIdx];
+		if (r2Mod > myBestInsert.whenLastCalculated)
 		{
-			myBestInsert.reset();
 			myBestInsert.whenLastCalculated = nbMoves;
-			// Insertion after the start of the route and after each of its terminals
-			for (Node * V = R2->root; ; V = V->next)
-			{
-				double deltaCost = cost(V->cour, U->cour) + cost(U->cour, V->next->cour) - cost(V->cour, V->next->cour);
-				if (V->isRoot || V->next->isRoot)
-					deltaCost += feederCost(afterInsertion(ends2, V, U->cour, U->cour, 1), R2->rootIds) - R2->feederCost;
-				myBestInsert.compareAndAdd(deltaCost, V);
-				if (V->next->isRoot) break;
-			}
+			const double * rowU = costMatrix + size_t(uIdx) * size_t(stride);
+			double b0 = inf, b1 = inf, b2 = inf;
+			Node * l0 = NULL, * l1 = NULL, * l2 = NULL;
+
+			auto add3 = [&](double c, Node * loc) {
+				if (c >= b2) return;
+				if (c >= b1) { b2 = c; l2 = loc; }
+				else if (c >= b0) { b2 = b1; l2 = l1; b1 = c; l1 = loc; }
+				else { b2 = b1; l2 = l1; b1 = b0; l1 = l0; b0 = c; l0 = loc; }
+			};
+
+			// k = 0: insert after R2->root (new first terminal)
+			add3(rowU[vNext[0]] + feederCost({uIdx, ends2.last, ends2.count + 1}, r2Root) - r2Feeder, vPtr[0]);
+
+			// k = 1 .. m - 1: interior positions (branchless, single costMatrix row)
+			for (int p = 1; p < m; p++)
+				add3(rowU[vCur[p]] + rowU[vNext[p]] - vEdge[p], vPtr[p]);
+
+			// k = m: insert after last terminal (new last terminal)
+			add3(rowU[vCur[m]] + feederCost({ends2.first, uIdx, ends2.count + 1}, r2Root) - r2Feeder, vPtr[m]);
+
+			myBestInsert.bestCost[0] = b0; myBestInsert.bestLocation[0] = l0;
+			myBestInsert.bestCost[1] = b1; myBestInsert.bestLocation[1] = l1;
+			myBestInsert.bestCost[2] = b2; myBestInsert.bestLocation[2] = l2;
 		}
 	}
 }
@@ -1108,7 +1624,11 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	if (wasNonEmpty != isNonEmpty)
 	{
 		nbNonEmpty += isNonEmpty ? 1 : -1;
-		if (!isNonEmpty && myRoute->cour < firstEmptyRoute) firstEmptyRoute = myRoute->cour;
+		if (!isNonEmpty)
+		{
+			lastEmptyCreatedMove = nbMoves;
+			if (myRoute->cour < firstEmptyRoute) firstEmptyRoute = myRoute->cour;
+		}
 	}
 }
 
@@ -1165,10 +1685,12 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		nbMoves = 0;
 		for (auto & row : bestInsertTerminal)
 			for (auto & slot : row) slot.whenLastCalculated = -1;
+		for (auto & rt : routes) rt.whenLastDeltaRemoval = -1;
 	}
 	nbMoves++;
 	nbNonEmpty = 0;
 	firstEmptyRoute = params.maxGroups;
+	lastEmptyCreatedMove = nbMoves;
 	if (hasRootBounds) rootLoads.reset(nbRoots);
 	for (int r = 0; r < params.maxGroups; r++)
 	{
@@ -1228,7 +1750,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 			for (int k = 1; k < (int)group.size(); k++)
 			{
 				const int e = linkOf(group[k - 1], group[k]);
-				if (e >= 0) { currentCrossings += crossCount[e]; activateLink(e, 1); }
+				if (e >= 0) { currentCrossings += crossCount[e]; activateLink(e, 1, false); }
 			}
 	}
 #ifdef HGS_CHECK_MOVES
@@ -1276,6 +1798,9 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 	activeRoutes.reserve(params.maxGroups);
 	adjacentStamp.assign(params.maxGroups, 0);
 	adjacentRoutes.reserve(params.maxGroups);
+	repairRouteStamp.assign(params.maxGroups, 0);
+	repairRoutes.reserve(params.maxGroups);
+	repairNodes.reserve(params.nbTerminals);
 
 	for (int i = 0; i <= params.nbTerminals; i++)
 	{
@@ -1288,6 +1813,7 @@ LocalSearch::LocalSearch(Params & params) : params (params)
 		routes[i].cour = i;
 		routes[i].nbTerminals = 0;
 		routes[i].whenLastTestedSWAPStar = -1;
+		routes[i].whenLastDeltaRemoval = -1;
 		routes[i].root = &roots[i];
 		roots[i].cour = 0;
 		roots[i].isRoot = true;

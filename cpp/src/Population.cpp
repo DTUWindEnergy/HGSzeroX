@@ -47,8 +47,7 @@ void Population::generatePopulation()
 		repairCrossings(randomIndiv);
 		if (!randomIndiv.eval.isSearchFeasible && params.ran() % 2 == 0)  // Repair half of the solutions in case of infeasibility
 		{
-			localSearch.run(randomIndiv, params.penalties.scaled(10.));
-			if (randomIndiv.eval.isSearchFeasible)
+			if (localSearch.repairInfeasible(randomIndiv, params.infeasibleRepairPenalties(params.penalties)))
 			{
 				addIndividual(randomIndiv, false);
 				repairCrossings(randomIndiv);

@@ -168,6 +168,7 @@ private:
 		Params params;
 		Split split;
 		LocalSearch localSearch;
+		SREXScratch srexScratch;
 		std::thread thread;
 		std::atomic < double > activeSeconds{0.};
 		Worker(const Params & params, std::minstd_rand::result_type rngSeed)
@@ -243,7 +244,7 @@ private:
 		if (job.kind == JobKind::Random)
 			worker.split.generalSplit(job.child, params.maxGroups, params.ran, false);
 		else
-			Genetic::crossoverSREX(job.child, job.parent1, job.parent2, params);
+			Genetic::crossoverSREX(job.child, job.parent1, job.parent2, params, worker.srexScratch);
 
 		if (job.epoch != currentEpoch.load(std::memory_order_acquire)) return;
 		worker.localSearch.run(job.child, job.penalties);
@@ -253,8 +254,7 @@ private:
 		{
 			if (job.epoch != currentEpoch.load(std::memory_order_acquire)) return;
 			job.repaired = job.child;
-			worker.localSearch.run(job.repaired, job.penalties.scaled(10.));
-			job.hasRepaired = job.repaired.eval.isSearchFeasible;
+			job.hasRepaired = worker.localSearch.repairInfeasible(job.repaired, params.infeasibleRepairPenalties(job.penalties));
 		}
 	}
 };

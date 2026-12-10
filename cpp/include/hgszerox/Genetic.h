@@ -26,6 +26,17 @@ SOFTWARE.*/
 #include "Population.h"
 #include "Individual.h"
 
+struct SREXScratch
+{
+	std::vector<int> routesA, routesB;
+	std::vector<uint8_t> inSA, inSB, termInSA, termInSB, visited;
+	std::vector<int> unvisited;
+	std::vector<double> candLoad, candFeeder;
+	RootLoads rootLoads;
+	std::vector<std::vector<int>> cand[2];
+	std::vector<RootPair> candRoot[2];
+};
+
 class Genetic
 {
 public:
@@ -33,17 +44,19 @@ public:
 	Params & params;				// Problem parameters
 	std::string termination = "no_improvement";
 	int nbIterations = 0;			// Iterations performed across all restarts (restarts are counted by population.nbRestarts)
-	double activeTime = 0.;			// Active solve time at the end of run() (see Params::activeSeconds)
+	double activeTime = 0.;			// Active solve time of the run when it ended (see Params::activeSeconds)
 	Split split;					// Split algorithm
 	LocalSearch localSearch;		// Local Search structure
 	Population population;			// Population (public for now to give access to the solutions, but should be be improved later on)
 	Individual offspring;			// First individual to be used as input for the crossover
+	SREXScratch srexScratch;		// Reusable buffers for crossoverSREX
 
 	// Selective Route Exchange (SREX) crossover operating directly on route sets:
 	// Nagata & Kobayashi (2010), PPSN XI; Wouda, Lan & Kool (2024), INFORMS Journal on Computing (PyVRP).
+	static void crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, SREXScratch & scratch);
 	static void crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params);
 
-    // Running the genetic algorithm until maxIterNonProd consecutive iterations or a time limit
+    // Run the genetic algorithm until timeLimit, maxIter, or stagnation after maxRestarts restarts (see AlgorithmParameters)
     void run() ;
 
 private:
