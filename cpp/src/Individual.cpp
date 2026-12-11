@@ -580,7 +580,11 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 	evaluateCompleteCost(params);
 	ensureCrossings(params);
 
-	if (!allowInfeasible && !eval.isFeasible)
+	// Unavailable (+inf) links or feeders are allowed in initial solutions so they can seed the
+	// infeasible subpopulation and be repaired; load, feeder, root, and crossing violations still fail.
+	const bool hasHardViolation = eval.loadViolation > 0. || eval.groupsShortfall > 0
+		|| eval.rootFeedersViolation > 0 || eval.rootLoadViolation > 0. || eval.nbCrossings > 0;
+	if (!allowInfeasible && hasHardViolation)
 	{
 		std::ostringstream reason;
 		reason << "Input solution is infeasible:";
@@ -589,7 +593,6 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 			reason << " " << data.feedersPerGroup() * eval.groupsShortfall << " feeder(s) short of the minimum;";
 		if (eval.rootFeedersViolation > 0) reason << " " << eval.rootFeedersViolation << " per-root feeder bound violation(s);";
 		if (eval.rootLoadViolation > 0.) reason << " per-root capacity exceeded by " << eval.rootLoadViolation << ";";
-		if (eval.nbUnavailable > 0) reason << " " << eval.nbUnavailable << " connection(s) not available;";
 		if (eval.nbCrossings > 0) reason << " " << eval.nbCrossings << " crossing(s);";
 		std::string message = reason.str();
 		message.back() = '.';

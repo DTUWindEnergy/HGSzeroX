@@ -5,7 +5,7 @@ import pytest
 
 import hgszerox
 
-from .grid import check, grid
+from .grid import check, grid, linkbits
 
 ROOT = (-1.5, 2.5)
 
@@ -104,19 +104,18 @@ def test_initial_solutions_are_validated():
         'crossing_pairs': crossings, 'capacity': 3, 'seed': 1,
         'nb_iter_no_improvement': 100, 'max_restarts': 0,
     }
+    T = len(d2root)
+    valid = linkbits(links, T, [[0, 1, 2], [3, 4, 5]])
+    crossing = linkbits(links, T, [[0, 4], [1, 3], [2, 5]])
     solution = hgszerox.solve(VertexC, d2root, links, link_length,
-                               initial_solutions=[[[0, 1, 2], [3, 4, 5]]], **kwargs)
+                               initial_linkbits=[valid], **kwargs)
     assert solution.feasible
-    with pytest.raises(ValueError, match='crossing'):
+    with pytest.raises(hgszerox.InitialSolutionError, match=r'initial_linkbits\[0\]:.*crossing'):
         hgszerox.solve(VertexC, d2root, links, link_length,
-                        initial_solutions=[[[0, 4], [1, 3], [2, 5]]], **kwargs)
-    with pytest.raises(ValueError, match='not available'):
+                        initial_linkbits=[crossing], **kwargs)
+    with pytest.raises(hgszerox.InitialSolutionError, match=r'initial_linkbits\[0\]:'):
         hgszerox.solve(VertexC, d2root, links, link_length,
-                        initial_solutions=[[[0, 2, 1], [3, 4, 5]]], **kwargs)
-    solution = hgszerox.solve(VertexC, d2root, links, link_length,
-                               initial_solutions=[[[0, 4], [1, 3], [2, 5]]],
-                               allow_infeasible_initial=True, **kwargs)
-    assert solution.feasible
+                        initial_linkbits=[b'\xff'], **kwargs)
 
 
 def test_ring_feeder_bounds_round_to_even_counts():
@@ -208,23 +207,6 @@ def test_weighted_ring_requires_a_feasible_open_point():
     assert sum([3, 1, 2][t] for t in group[:split]) == 3
 
 
-def test_seed_with_only_crossings_survives_as_fallback():
-    result = hgszerox.solve(
-        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [-1.0, 0.0]],
-        [1.0] * 4,
-        [[0, 2], [1, 3]],
-        [1.0, 1.0],
-        capacity=2,
-        feeders_ub=2,
-        crossing_pairs=[[0, 1]],
-        initial_solutions=[[[0, 2], [1, 3]]],
-        allow_infeasible_initial=True,
-        time_limit=1e-12,
-    )
-    assert not result.feasible and result.n_crossings == 1
-    assert result.n_unavailable == result.load_violation == 0
-
-
 @pytest.mark.parametrize(
     'bad',
     [
@@ -247,14 +229,15 @@ def test_invalid_options_raise(bad):
 
 
 def test_reverse_of_tied_radial_path_keeps_both_feeders():
+    links = [[0, 1]]
     result = hgszerox.solve(
         [[0.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
         [1.0, 1.0],
-        [[0, 1]],
+        links,
         [1.0],
         capacity=2,
         feeders_ub=1,
-        initial_solutions=[[[0, 1]], [[1, 0]]],
+        initial_linkbits=[linkbits(links, 2, [[0, 1]]), linkbits(links, 2, [[1, 0]])],
         time_limit=1e-12,
     )
     assert {entry.groups[0][0] for entry in result.pool} == {0, 1}
@@ -337,17 +320,47 @@ def test_multi_root_solve_and_linkbits_roundtrip(topology):
 
 def test_infinite_link_length_marks_unavailable_link():
     VertexC, d2root, links, link_length, crossings = grid(4, 4, ROOT, 0.1)
-    masked = link_length.copy()
-    masked[0] = np.inf
-    sol = hgszerox.solve(
-        VertexC, d2root, links, masked, crossing_pairs=crossings,
+    sol_all = hgszerox.solve(
+        VertexC, d2root, links, link_length, crossing_pairs=crossings,
         capacity=5, seed=1, nb_iter_no_improvement=300, max_restarts=0,
     )
-    assert sol.feasible
-    u0, v0 = links[0].tolist()
-    for g in sol.groups:
-        for a, b in itertools.pairwise(g):
-            assert {a, b} != {u0, v0}
+    assert sol_all.feasible
+    used_edges = {
+        tuple(sorted((a, b)))
+        for g in sol_all.groups
+        for a, b in itertools.pairwise(g)
+    }
+    used_idx = next(
+        i for i, e in enumerate(links.tolist()) if tuple(sorted(e)) in used_edges
+    )
+    masked = link_length.copy()
+    masked[used_idx] = np.inf
+    masked_edge = tuple(sorted(links[used_idx].tolist()))
+    sol_repaired = hgszerox.solve(
+        VertexC, d2root, links, masked, crossing_pairs=crossings,
+        initial_linkbits=[sol_all.linkbits],
+        capacity=5, seed=1, max_iter=1, max_restarts=0, autotune=False,
+    )
+    assert sol_repaired.feasible and sol_repaired.n_unavailable == 0
+    assert sol_repaired.n_crossings == 0
+    repaired_edges = {
+        tuple(sorted((a, b)))
+        for g in sol_repaired.groups
+        for a, b in itertools.pairwise(g)
+    }
+    assert masked_edge not in repaired_edges
+
+    # Unrepairable +inf link warmstart is never reported feasible
+    tiny_vc = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, -1.0]])
+    tiny_d2r = np.hypot(*(tiny_vc[:2] - tiny_vc[2]).T)
+    tiny_links = np.array([[0, 1]])
+    sol_unfeas = hgszerox.solve(
+        tiny_vc, tiny_d2r, tiny_links, np.array([np.inf]),
+        capacity=2, feeders_ub=1,
+        initial_linkbits=[linkbits(tiny_links, 2, [[0, 1]], [0])],
+        max_iter=1, max_restarts=0, seed=1,
+    )
+    assert not sol_unfeas.feasible and sol_unfeas.n_unavailable > 0
 
 
 @pytest.mark.parametrize('topology', ['radial', 'ringed'])

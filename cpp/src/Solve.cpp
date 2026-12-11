@@ -1,6 +1,8 @@
 #include "Solve.h"
 #include "Genetic.h"
 
+#include <optional>
+
 DecodedSolution SolutionEntry::decode() const
 {
 	DecodedSolution out;
@@ -48,16 +50,33 @@ std::vector<int> SolutionEntry::ringSplits() const
 }
 
 SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const AlgorithmParameters & options,
-	const std::vector<std::vector<std::vector<int>>> & seeds,
-	const std::vector<std::vector<uint8_t>> & seedLinkBits,
-	bool allowInfeasible, bool verbose, std::ostream & log)
+	const std::vector<std::vector<uint8_t>> & initialLinkBits,
+	bool verbose, std::ostream & log)
 {
+	// Params validates the options and the problem before any initial solution is read, so that their errors stay distinct
 	Params params(problem, options, verbose, log);
 	Genetic solver(params);
-	for (const auto & groups : seeds)
-		solver.population.addIndividual(Individual(params, groups, allowInfeasible), false);
-	for (const auto & bits : seedLinkBits)
-		solver.population.addIndividual(Individual(params, bits.data(), bits.size(), allowInfeasible), false);
+	for (size_t i = 0; i < initialLinkBits.size(); i++)
+	{
+		const std::vector<uint8_t> & bits = initialLinkBits[i];
+		std::optional<Individual> initial;
+		try { initial.emplace(params, bits.data(), bits.size()); }
+		catch (const std::invalid_argument & e)
+		{
+			throw InitialSolutionError("initial_linkbits[" + std::to_string(i) + "]: " + e.what());
+		}
+		if (!initial->eval.isSearchFeasible && params.nbTerminals > 1)
+		{
+			solver.population.addIndividual(*initial, false);
+			if (solver.localSearch.repairInfeasible(*initial, params.infeasibleRepairPenalties(params.penalties)))
+			{
+				solver.population.addIndividual(*initial, false);
+				solver.population.repairCrossings(*initial);
+			}
+		}
+		else
+			solver.population.addIndividual(std::move(*initial), false);
+	}
 	solver.run();
 	Individual * best = solver.population.resultCandidate();
 	if (!best) throw std::logic_error("The search produced no candidate.");
@@ -101,12 +120,12 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.unavailable = eval.nbUnavailable;
 	result.crossings = eval.nbCrossings;
 	result.activeTime = solver.activeTime;
+	result.tuning = solver.population.tuning;
 	result.discoveryTime = best->discoveryTime;
 	result.discoveryIter = best->discoveryIter;
 	result.discoveryRestart = best->discoveryRestart;
 	result.nbRestarts = solver.population.nbRestarts;
 	result.nbIterations = solver.nbIterations;
-	result.tuning = solver.population.tuning;
 	result.termination = solver.termination;
 	const auto & pool = solver.population.getFeasiblePool();
 	result.pool.reserve(pool.size());

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdexcept>
+
 #include "Individual.h"
 #include "Params.h"
 
@@ -41,23 +43,31 @@ struct SolveResult
 	std::vector<SolutionEntry> pool;
 	bool feasible = false;
 	double loadViolation = 0.;
-	int feedersShortfall = 0, unavailable = 0, crossings = 0;
+	int feedersShortfall = 0;                // Feeders missing below feedersMin
+	int unavailable = 0, crossings = 0;
 	int rootFeedersViolation = 0;
 	double rootLoadViolation = 0.;
-	double activeTime = 0., discoveryTime = 0.; // Active solve time at completion and at discovery (see Params::activeSeconds)
+	double discoveryTime = 0.;               // Active solve time when the best candidate was recorded
+	double activeTime = 0.;                  // Active solve time, which timeLimit bounds (see Params::activeSeconds)
+	std::string tuning;                      // Autotune level: "off", "short", "medium" or "long" (see Population::decideTuning)
 	// Search position when the best candidate was recorded: restarts performed, and iterations of that restart counting
 	// the one in progress (0: while building its population, or from the initial solutions)
 	int discoveryRestart = 0, discoveryIter = 0;
 	int nbRestarts = 0, nbIterations = 0;     // Population restarts performed, and iterations across all restarts
-	std::string tuning;                       // Autotune level chosen: "short", "medium", "long", or "off" (or "pending" for singletons)
-	// Stopping reason: "singleton" (single terminal), "time_limit", "iteration_limit" (maxIter reached),
-	// or "no_improvement" (stagnated after maxRestarts restarts)
+	// Stopping reason: "singleton" (single terminal), "time_limit" (activeTime >= timeLimit),
+	// "iteration_limit" (iterations >= maxIter), or "no_improvement" (stagnated after maxRestarts restarts).
 	std::string termination;
 };
 
-// Run an independent search over an immutable, prepared single-root problem.
-// Initial seeds may be supplied as 0-based groups, packed big-endian linkbits, or both.
+// An initial solution given to solveProblem() is malformed or infeasible. Its message names the rejected initial
+// solution, so that callers can tell it apart from invalid options or an invalid problem.
+struct InitialSolutionError : std::invalid_argument
+{
+	using std::invalid_argument::invalid_argument;
+};
+
+// Run an independent search over an immutable, prepared problem, starting from the initial solutions given as packed
+// big-endian linkbits. Throws InitialSolutionError if one of them is malformed or infeasible.
 SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const AlgorithmParameters & options,
-	const std::vector<std::vector<std::vector<int>>> & seeds = {},
-	const std::vector<std::vector<uint8_t>> & seedLinkBits = {},
-	bool allowInfeasible = false, bool verbose = false, std::ostream & log = std::cout);
+	const std::vector<std::vector<uint8_t>> & initialLinkBits = {},
+	bool verbose = false, std::ostream & log = std::cout);

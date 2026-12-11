@@ -297,9 +297,8 @@ int main()
 		bool thrown = false;
 		try { Individual(params, {{0, 1, 2}, {3, 4}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // terminal 5 left out
-		thrown = false;
-		try { Individual(params, {{0, 2, 1}, {3, 4, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
-		CHECK(thrown); // 0-2 is not a link
+		Individual unavail(params, {{0, 2, 1}, {3, 4, 5}});
+		CHECK(unavail.eval.nbUnavailable > 0 && !unavail.eval.isFeasible); // 0-2 is not a link (accepted for repair)
 		thrown = false;
 		try { Individual(params, {{0, 4}, {1, 3}, {2, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // the diagonals 0-4 and 1-3 cross
@@ -393,14 +392,14 @@ int main()
 			CHECK(std::fabs(len - result.best.length) < 1.e-6);
 
 			// Warm-start from packed linkbits
-			auto seeded = solveProblem(prepared, options, {}, {result.best.linkBits});
+			auto seeded = solveProblem(prepared, options, {result.best.linkBits});
 			CHECK(seeded.feasible);
 			CHECK(seeded.best.length <= result.best.length + 1.e-6);
 
 			// Reject malformed linkbits (wrong byte count / non-zero padding)
 			bool thrown = false;
-			try { solveProblem(prepared, options, {}, {{0xFF}}); }
-			catch (const std::invalid_argument &) { thrown = true; }
+			try { solveProblem(prepared, options, {{0xFF}}); }
+			catch (const InitialSolutionError &) { thrown = true; }
 			CHECK(thrown);
 		}
 	});
@@ -487,7 +486,7 @@ int main()
 			CHECK(saw0 && saw1);
 
 			// Warm-start round-trip via multi-root LinkBits and multi-threaded determinism
-			auto seeded = solveProblem(prepared, options, {}, {result.best.linkBits});
+			auto seeded = solveProblem(prepared, options, {result.best.linkBits});
 			CHECK(seeded.feasible);
 			CHECK(seeded.best.length <= result.best.length + 1.e-6);
 

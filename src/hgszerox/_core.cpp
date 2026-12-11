@@ -64,6 +64,9 @@ using LinkArray = nb::ndarray<const int32_t, nb::shape<-1, 2>, nb::c_contig, nb:
 using TripleArray = nb::ndarray<const int32_t, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
 
 NB_MODULE(_core, m) {
+    // A ValueError, like the other invalid arguments, that callers can single out to retry without the initial solutions
+    nb::exception<InitialSolutionError>(m, "InitialSolutionError", PyExc_ValueError);
+
     // decode() unpacks linkBits once and returns (groups, group_roots, ring_splits).
     nb::class_<SolutionEntry>(m, "_Entry")
         .def_ro("length", &SolutionEntry::length)
@@ -179,9 +182,7 @@ NB_MODULE(_core, m) {
                       double penalty_increase, int seed, int nb_iter_no_improvement, double min_rel_improvement, int max_restarts, int max_iter, int nb_iter_traces, double time_limit,
                       bool use_swap_star, int num_threads, int pool_size, int pool_max_dominators, bool autotune,
                       bool verbose, nb::handle log_callback,
-                      std::vector<std::vector<std::vector<int>>> initial_solutions,
-                      std::vector<nb::bytes> initial_linkbits,
-                      bool allow_infeasible_initial) {
+                      std::vector<nb::bytes> initial_linkbits) {
         ProblemView problem;
         problem.topology = ringed ? Topology::Ringed : Topology::Radial;
         problem.nbRoots = nb_roots;
@@ -250,7 +251,7 @@ NB_MODULE(_core, m) {
         {
             nb::gil_scoped_release release;
             static_cast<SolveResult&>(result) =
-                solveProblem(prepareProblem(problem), ap, initial_solutions, initial_link_bits, allow_infeasible_initial, verbose, log_stream);
+                solveProblem(prepareProblem(problem), ap, initial_link_bits, verbose, log_stream);
         }
         result.log = buf.get_log();
         return result;
@@ -267,7 +268,5 @@ NB_MODULE(_core, m) {
     nb::arg("nb_iter_no_improvement"), nb::arg("min_rel_improvement"), nb::arg("max_restarts"), nb::arg("max_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
     nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_max_dominators"), nb::arg("autotune"),
     nb::arg("verbose"), nb::arg("log_callback").none() = nb::none(),
-    nb::arg("initial_solutions") = std::vector<std::vector<std::vector<int>>>(),
-    nb::arg("initial_linkbits") = std::vector<nb::bytes>(),
-    nb::arg("allow_infeasible_initial") = false);
+    nb::arg("initial_linkbits") = std::vector<nb::bytes>());
 }

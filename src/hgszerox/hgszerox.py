@@ -30,10 +30,18 @@ from . import _core
 
 __all__ = (
     'DEFAULT_ALGO_PARAMS',
+    'InitialSolutionError',
     'PoolEntry',
     'Solution',
     'link_blockmap',
     'solve',
+)
+
+InitialSolutionError = _core.InitialSolutionError
+InitialSolutionError.__doc__ = (
+    'An initial solution is malformed or infeasible (a :class:`ValueError`).\n\n'
+    'Its message starts by naming the rejected initial solution, e.g.\n'
+    '``initial_linkbits[0]: ``.'
 )
 
 DEFAULT_ALGO_PARAMS = _core.default_algorithm_parameters()
@@ -415,9 +423,7 @@ def solve(
     root_feeders_lb=None,
     root_feeders_ub=None,
     root_capacity=None,
-    initial_solutions=None,
     initial_linkbits=None,
-    allow_infeasible_initial: bool = False,
     verbose: bool = False,
     log_callback=None,
     **algorithm_parameters,
@@ -477,13 +483,12 @@ def solve(
             keeps each arm within ``capacity``, so its load is shared between
             them as the capacities require. With unequal ``inflow``, root
             capacities keep each ring at a single root.
-        initial_solutions: initial solutions as sequences of groups (each a
-            sequence of terminal indices) or ``(groups, group_roots)`` pairs.
-        initial_linkbits: initial solutions as packed big-endian ``linkbits``
-            (see :class:`PoolEntry`) of length ``ceil((E + T * R) / 8)``.
-        allow_infeasible_initial: if ``False`` (default), reject infeasible
-            initial solutions with ``ValueError``; if ``True``, admit them into
-            the infeasible subpopulation.
+        initial_linkbits: initial solutions of the search, each packed
+            big-endian ``linkbits`` (see :class:`PoolEntry`) of length
+            ``ceil((E + T * R) / 8)``. Solutions must satisfy all load, feeder,
+            root, and crossing constraints; unavailable (``+inf``) links or
+            feeders are accepted into the infeasible subpopulation and
+            immediately repaired before the search starts.
         verbose: write the search progress to the log.
         log_callback: callable receiving each log line.
         **algorithm_parameters: search parameters (see
@@ -522,8 +527,10 @@ def solve(
         The best solution found and the pool.
 
     Raises:
-        ValueError: the problem is malformed or its bounds cannot be met, an
-            initial solution is invalid, or a search parameter is invalid.
+        InitialSolutionError: an entry of ``initial_linkbits`` is malformed or
+            infeasible.
+        ValueError: the problem is malformed or its bounds cannot be met, or a
+            search parameter is invalid.
     """
     problem = _problem_args(
         VertexC,
@@ -545,11 +552,6 @@ def solve(
         root_capacity=root_capacity,
     )
     algorithm = _algorithm_args(algorithm_parameters)
-    init_groups = (
-        []
-        if initial_solutions is None
-        else [[[int(t) for t in g] for g in sol] for sol in initial_solutions]
-    )
     initial_linkbits = (
         []
         if initial_linkbits is None
@@ -560,9 +562,7 @@ def solve(
         **algorithm,
         verbose=verbose,
         log_callback=log_callback,
-        initial_solutions=init_groups,
         initial_linkbits=initial_linkbits,
-        allow_infeasible_initial=allow_infeasible_initial,
     )
     return Solution(result)
 
