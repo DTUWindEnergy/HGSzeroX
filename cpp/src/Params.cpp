@@ -1,33 +1,71 @@
 #include "Params.h"
-#include "Blockmap.h"
-#include <map>
-#include <set>
-#include <stdexcept>
-#include <tuple>
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <time.h>
 #endif
+#include "Blockmap.h"
+#include <stdexcept>
 
 std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
+{
+	ProblemView view;
+	view.topology = problem.topology;
+	view.nbRoots = problem.nbRoots;
+	view.vertexC = problem.VertexC.empty() ? nullptr : &problem.VertexC[0][0];
+	view.nbVertices = problem.VertexC.size();
+	view.d2root = problem.d2root.data();
+	view.nbD2root = problem.d2root.size();
+	view.links = problem.links.data();
+	view.nbLinks = problem.links.size();
+	view.linkLength = problem.linkLength.data();
+	view.nbLinkLength = problem.linkLength.size();
+	view.blockageTargets = problem.blockageTargets.data();
+	view.nbBlockageTargets = problem.blockageTargets.size();
+	view.blockageCoords = problem.blockageCoords.empty() ? nullptr : &problem.blockageCoords[0][0];
+	view.nbBlockageCoords = problem.blockageCoords.size();
+	view.crossingPairs = problem.crossingPairs.data();
+	view.nbCrossingPairs = problem.crossingPairs.size();
+	view.crossingTriples = problem.crossingTriples.data();
+	view.nbCrossingTriples = problem.crossingTriples.size();
+	view.inflow = problem.inflow.data();
+	view.nbInflow = problem.inflow.size();
+	view.capacity = problem.capacity;
+	view.balanced = problem.balanced;
+	view.feedersMin = problem.feedersMin;
+	view.feedersMax = problem.feedersMax;
+	view.rootFeedersMin = problem.rootFeedersMin.data();
+	view.nbRootFeedersMin = problem.rootFeedersMin.size();
+	view.rootFeedersMax = problem.rootFeedersMax.data();
+	view.nbRootFeedersMax = problem.rootFeedersMax.size();
+	view.rootCapacity = problem.rootCapacity.data();
+	view.nbRootCapacity = problem.rootCapacity.size();
+	return prepareProblem(view);
+}
+
+std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem)
 {
 	auto data = std::make_shared < ProblemData >();
 	ProblemData & D = *data;
 	const int R = problem.nbRoots;
 	if (R < 1) throw std::invalid_argument("The problem must have at least one root.");
-	if (problem.d2root.size() % size_t(R) != 0)
+	if (problem.nbD2root % size_t(R) != 0)
 		throw std::invalid_argument("d2root length must be a multiple of nbRoots.");
-	const int T = (int)(problem.d2root.size() / size_t(R));
+	const int T = (int)(problem.nbD2root / size_t(R));
 	if (T > 46339)
 		throw std::invalid_argument("Too many terminals for dense matrix indices.");
 	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
-	if ((int)problem.VertexC.size() != T + R)
-		throw std::invalid_argument("VertexC must have one row per terminal plus one per root (" + std::to_string(T + R) + "), got " + std::to_string(problem.VertexC.size()) + ".");
-	if (!problem.inflow.empty() && (int)problem.inflow.size() != T)
+	if ((int)problem.nbVertices != T + R)
+		throw std::invalid_argument("VertexC must have one row per terminal plus one per root (" + std::to_string(T + R) + "), got " + std::to_string(problem.nbVertices) + ".");
+	if (problem.nbInflow != 0 && (int)problem.nbInflow != T)
 		throw std::invalid_argument("inflow must have one entry per terminal.");
-	if (problem.linkLength.size() != problem.links.size())
+	if (problem.nbLinkLength != problem.nbLinks)
 		throw std::invalid_argument("linkLength must have one entry per link.");
 
 	D.topology = problem.topology;
@@ -36,9 +74,10 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	D.nbRoots = R;
 	const int N = T + 1;
 
-	// Terminals, then roots, in the rows of VertexC: only used to price connections that are not available
-	for (const auto & point : problem.VertexC)
-		if (!std::isfinite(point[0]) || !std::isfinite(point[1])) throw std::invalid_argument("Coordinates must be finite.");
+	// Terminals, then roots, in the rows of VertexC: used to price unavailable connections and compute geometric blockage
+	for (size_t v = 0; v < problem.nbVertices; v++)
+		if (!std::isfinite(problem.vertexC[2 * v]) || !std::isfinite(problem.vertexC[2 * v + 1]))
+			throw std::invalid_argument("Coordinates must be finite.");
 	D.inflow.assign(N, 0.);
 	D.totalInflow = 0.;
 	D.maxInflow = 0.;
@@ -46,7 +85,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	for (int t = 0; t < T; t++)
 	{
 		const int i = t + 1;
-		const int inflow = problem.inflow.empty() ? 1 : problem.inflow[t];
+		const int inflow = problem.nbInflow == 0 ? 1 : problem.inflow[t];
 		if (inflow < 1) throw std::invalid_argument("The inflow of terminal " + std::to_string(t) + " must be at least 1.");
 		if (inflow > problem.capacity) throw std::invalid_argument("capacity is below the inflow of some terminal.");
 		if (inflow != 1) hasNonUnitInflow = true;
@@ -55,7 +94,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		D.maxInflow = std::max<double>(D.maxInflow, inflow);
 	}
 	// Straight-line length between rows a and b of VertexC: the price of a connection that is not available
-	auto straight = [&](size_t a, size_t b) { return std::hypot(problem.VertexC[a][0] - problem.VertexC[b][0], problem.VertexC[a][1] - problem.VertexC[b][1]); };
+	auto straight = [&](size_t a, size_t b) {
+		return std::hypot(problem.vertexC[2 * a] - problem.vertexC[2 * b], problem.vertexC[2 * a + 1] - problem.vertexC[2 * b + 1]);
+	};
 
 	// Feeders (terminal-major [i * R + r] for internal terminal i in 1..T and root r in 0..R-1)
 	D.maxLength = 0.;
@@ -105,66 +146,94 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 			D.pairLink[i * N + j] = -1;
 			D.pairLink[j * N + i] = -1;
 		}
-	const int E = (int)problem.links.size();
+	const int E = (int)problem.nbLinks;
 	D.nbLinks = E;
+	D.nbAvailableLinks = 0;
 	D.nbLinkBits = E + T * R;
 	D.linkU.resize(E);
 	D.linkV.resize(E);
+	std::vector < int > seenLink(size_t(N) * size_t(N), -1);
 	for (int e = 0; e < E; e++)
 	{
 		const int u = problem.links[e][0], v = problem.links[e][1];
 		if (u < 0 || u >= T || v < 0 || v >= T || u == v)
 			throw std::invalid_argument("Link " + std::to_string(e) + " must join two distinct terminals in [0, " + std::to_string(T) + ").");
 		const double length = problem.linkLength[e];
-		if (!std::isfinite(length) || length < 0.) throw std::invalid_argument("The length of link " + std::to_string(e) + " must be finite and non-negative.");
+		if (std::isnan(length) || length < 0.)
+			throw std::invalid_argument("The length of link " + std::to_string(e) + " must be non-negative or +inf.");
 		const int i = u + 1, j = v + 1;
-		if (D.pairLink[i * N + j] >= 0) throw std::invalid_argument("Link " + std::to_string(e) + " repeats the link " + std::to_string(D.pairLink[i * N + j]) + ".");
+		if (seenLink[size_t(i) * N + j] >= 0)
+			throw std::invalid_argument("Link " + std::to_string(e) + " repeats the link " + std::to_string(seenLink[size_t(i) * N + j]) + ".");
+		seenLink[size_t(i) * N + j] = seenLink[size_t(j) * N + i] = e;
 		D.linkU[e] = i;
 		D.linkV[e] = j;
-		for (auto k : {i * N + j, j * N + i})
+		if (std::isfinite(length))
 		{
-			D.pairLength[k] = length;
-			D.pairLink[k] = e;
+			for (auto k : {i * N + j, j * N + i})
+			{
+				D.pairLength[k] = length;
+				D.pairLink[k] = e;
+			}
+			D.maxLength = std::max<double>(D.maxLength, length);
+			D.nbAvailableLinks++;
 		}
-		D.maxLength = std::max<double>(D.maxLength, length);
 	}
 	{
 		BlockmapInput bmInput;
 		bmInput.nbTerminals = T;
 		bmInput.nbRoots = R;
-		bmInput.vertexC = problem.VertexC.empty() ? nullptr : &problem.VertexC[0][0];
-		bmInput.nbVertices = problem.VertexC.size();
-		bmInput.links = problem.links.empty() ? nullptr : problem.links.data();
-		bmInput.nbLinks = problem.links.size();
-		bmInput.linkLength = problem.linkLength.empty() ? nullptr : problem.linkLength.data();
-		bmInput.blockageTargets = problem.blockageTargets.empty() ? nullptr : problem.blockageTargets.data();
-		bmInput.nbBlockageTargets = problem.blockageTargets.size();
-		bmInput.blockageCoords = problem.blockageCoords.empty() ? nullptr : &problem.blockageCoords[0][0];
-		bmInput.nbBlockageCoords = problem.blockageCoords.size();
+		bmInput.vertexC = problem.vertexC;
+		bmInput.nbVertices = problem.nbVertices;
+		bmInput.links = problem.links;
+		bmInput.nbLinks = problem.nbLinks;
+		bmInput.linkLength = problem.linkLength;
+		bmInput.blockageTargets = problem.blockageTargets;
+		bmInput.nbBlockageTargets = problem.nbBlockageTargets;
+		bmInput.blockageCoords = problem.blockageCoords;
+		bmInput.nbBlockageCoords = problem.nbBlockageCoords;
 		const int W = computeLinkBlockmapWords(bmInput, D.linkBlockmap, false);
 		D.blockmapWords = E > 0 ? W : 0;
 	}
 
-	// Crossings: each link in at most one pair and two triples, and no two links crossing twice
+	// Crossings: each link in at most one pair and two triples, and no two links crossing twice.
+	// Validate over all links, then retain only crossings between available (finite-length) links
+	// so unavailable (+inf) links never affect crossing tracking or local search.
+	std::vector < int > seenMate(E, -1);
+	std::vector < std::array < int, 2 > > seenTriplesOf(E, {-1, -1});
 	D.crossMate.assign(E, -1);
 	D.linkTriples.assign(E, {-1, -1});
 	auto checkLink = [&](int e) {
 		if (e < 0 || e >= E) throw std::invalid_argument("A crossing refers to an unknown link " + std::to_string(e) + ".");
 	};
 	auto linkPair = [](int e, int f) { return "Links " + std::to_string(e) + " and " + std::to_string(f); };
-	for (const auto & [e, f] : problem.crossingPairs)
+	auto alreadyCrosses = [&](int e, int f) {
+		if (seenMate[e] == f) return true;
+		const auto & te = seenTriplesOf[e];
+		const auto & tf = seenTriplesOf[f];
+		return (te[0] >= 0 && (te[0] == tf[0] || te[0] == tf[1])) || (te[1] >= 0 && (te[1] == tf[0] || te[1] == tf[1]));
+	};
+	bool hasCrossingPair = false;
+	for (size_t p = 0; p < problem.nbCrossingPairs; p++)
 	{
+		const int e = problem.crossingPairs[p][0], f = problem.crossingPairs[p][1];
 		checkLink(e);
 		checkLink(f);
 		if (e == f) throw std::invalid_argument("A crossing pair repeats link " + std::to_string(e) + ".");
 		for (int g : {e, f})
-			if (D.crossMate[g] >= 0) throw std::invalid_argument("Link " + std::to_string(g) + " is in more than one crossing pair.");
-		D.crossMate[e] = f;
-		D.crossMate[f] = e;
+			if (seenMate[g] >= 0) throw std::invalid_argument("Link " + std::to_string(g) + " is in more than one crossing pair.");
+		seenMate[e] = f;
+		seenMate[f] = e;
+		if (std::isfinite(problem.linkLength[e]) && std::isfinite(problem.linkLength[f]))
+		{
+			D.crossMate[e] = f;
+			D.crossMate[f] = e;
+			hasCrossingPair = true;
+		}
 	}
-	D.triples.reserve(problem.crossingTriples.size());
-	for (const auto & triple : problem.crossingTriples)
+	D.triples.reserve(problem.nbCrossingTriples);
+	for (size_t inputQ = 0; inputQ < problem.nbCrossingTriples; inputQ++)
 	{
+		const auto & triple = problem.crossingTriples[inputQ];
 		std::array < int, 3 > members = {-1, -1, -1};
 		int n = 0;
 		for (int e : triple)
@@ -179,29 +248,42 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 			{
 				if (members[a] == members[b]) throw std::invalid_argument("A crossing triple repeats link " + std::to_string(members[a]) + ".");
 				// Counted once per pair or triple they are in, two links crossing twice would count two crossings
-				if (D.isCrossing(members[a], members[b]))
+				if (alreadyCrosses(members[a], members[b]))
 					throw std::invalid_argument(linkPair(members[a], members[b]) + " cross in more than one crossing pair or triple.");
 			}
-		const int q = (int)D.triples.size();
+		std::array < int, 3 > availMembers = {-1, -1, -1};
+		int nAvail = 0;
 		for (int k = 0; k < n; k++)
 		{
-			auto & slots = D.linkTriples[members[k]];
-			if (slots[1] >= 0) throw std::invalid_argument("Link " + std::to_string(members[k]) + " is in more than two crossing triples.");
-			slots[slots[0] < 0 ? 0 : 1] = q;
+			auto & seenSlots = seenTriplesOf[members[k]];
+			if (seenSlots[1] >= 0) throw std::invalid_argument("Link " + std::to_string(members[k]) + " is in more than two crossing triples.");
+			seenSlots[seenSlots[0] < 0 ? 0 : 1] = (int)inputQ;
+			if (std::isfinite(problem.linkLength[members[k]]))
+				availMembers[nAvail++] = members[k];
 		}
-		D.triples.push_back(members);
+		if (nAvail >= 2)
+		{
+			const int q = (int)D.triples.size();
+			for (int k = 0; k < nAvail; k++)
+			{
+				auto & slots = D.linkTriples[availMembers[k]];
+				slots[slots[0] < 0 ? 0 : 1] = q;
+			}
+			D.triples.push_back(availMembers);
+		}
 	}
-	D.hasCrossings = !problem.crossingPairs.empty() || !D.triples.empty();
+	D.hasCrossings = hasCrossingPair || !D.triples.empty();
 
-	// Neighborhood restriction of the local search: the terminals linked to each terminal
-	std::vector < std::set < int > > neighborSets(N);
+	// Neighborhood restriction of the local search: the terminals linked to each terminal by available links
+	D.neighbors.assign(N, {});
 	for (int e = 0; e < E; e++)
 	{
-		neighborSets[D.linkU[e]].insert(D.linkV[e]);
-		neighborSets[D.linkV[e]].insert(D.linkU[e]);
+		if (!std::isfinite(problem.linkLength[e])) continue;
+		D.neighbors[D.linkU[e]].push_back(D.linkV[e]);
+		D.neighbors[D.linkV[e]].push_back(D.linkU[e]);
 	}
-	D.neighbors.assign(N, {});
-	for (int i = 1; i < N; i++) D.neighbors[i].assign(neighborSets[i].begin(), neighborSets[i].end());
+	for (int i = 1; i < N; i++)
+		std::sort(D.neighbors[i].begin(), D.neighbors[i].end());
 
 	// Group bounds, from the feeder count bounds: a radial subtree has one feeder, a ring two
 	const int feedersPerGroup = D.feedersPerGroup();
@@ -223,9 +305,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	D.rootFeedersMax.assign(R, INT_MAX);
 	D.rootCapacity.assign(R, std::numeric_limits<double>::infinity());
 	D.hasRootBounds = false;
-	if (!problem.rootFeedersMin.empty())
+	if (problem.nbRootFeedersMin != 0)
 	{
-		if ((int)problem.rootFeedersMin.size() != R)
+		if ((int)problem.nbRootFeedersMin != R)
 			throw std::invalid_argument("rootFeedersMin must be empty or have one entry per root.");
 		for (int r = 0; r < R; r++)
 		{
@@ -235,9 +317,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 			if (problem.rootFeedersMin[r] > 0) D.hasRootBounds = true;
 		}
 	}
-	if (!problem.rootFeedersMax.empty())
+	if (problem.nbRootFeedersMax != 0)
 	{
-		if ((int)problem.rootFeedersMax.size() != R)
+		if ((int)problem.nbRootFeedersMax != R)
 			throw std::invalid_argument("rootFeedersMax must be empty or have one entry per root.");
 		for (int r = 0; r < R; r++)
 		{
@@ -253,9 +335,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		}
 	}
 	bool hasRootCapacity = false;
-	if (!problem.rootCapacity.empty())
+	if (problem.nbRootCapacity != 0)
 	{
-		if ((int)problem.rootCapacity.size() != R)
+		if ((int)problem.nbRootCapacity != R)
 			throw std::invalid_argument("rootCapacity must be empty or have one entry per root.");
 		for (int r = 0; r < R; r++)
 		{
@@ -343,9 +425,9 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 
 	if (ap.numThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
-	if (ap.poolMaxDominators < 0) throw std::invalid_argument("The pool max dominators must be non-negative.");
+	if (ap.poolMaxDominators < 0) throw std::invalid_argument("The maximum number of pool dominators must be non-negative.");
 
-	if (!data) throw std::invalid_argument("Prepared problem must not be null.");
+	if (!data) throw std::invalid_argument("The prepared problem is missing.");
 	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nbClose < 1 || ap.nbElite < 0 ||
 		ap.nbIterNoImprovement < 1 || ap.maxIter < 0 || ap.maxRestarts < -1 || ap.nbIterPenaltyManagement < 1 || ap.nbIterTraces < 1 ||
 		!std::isfinite(ap.minRelImprovement) || ap.minRelImprovement < 0. || ap.minRelImprovement >= 1. ||
@@ -378,7 +460,7 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	penaltiesMax = penalties.scaled(1.e4);
 
 	if (verbose)
-		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nbTerminals << " TERMINALS, " << data->linkU.size() << " LINKS, "
+		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nbTerminals << " TERMINALS, " << data->nbAvailableLinks << " LINKS, "
 			<< std::count_if(data->crossMate.begin(), data->crossMate.end(), [](int f) { return f >= 0; }) / 2 << " CROSSING PAIRS, "
 			<< data->triples.size() << " CROSSING TRIPLES AND UP TO " << maxGroups << " GROUPS" << std::endl;
 }
@@ -395,9 +477,4 @@ double threadCpuSeconds()
 	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
 	return (double)ts.tv_sec + 1.e-9 * (double)ts.tv_nsec;
 #endif
-}
-
-double Params::activeSeconds() const
-{
-	return parallelClock ? parallelClock() : (threadCpuSeconds() - cpuStart);
 }

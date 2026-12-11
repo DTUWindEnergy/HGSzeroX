@@ -1,6 +1,24 @@
 #include "Solve.h"
 #include "Genetic.h"
 
+DecodedSolution SolutionEntry::decode() const
+{
+	DecodedSolution out;
+	if (!linkBits.empty() && problemData)
+	{
+		const LinkBits bits = LinkBits::unpackBigEndian(linkBits.data(), linkBits.size(), nbLinkBits);
+		out.groups = decodeGroupsFromLinkBits(*problemData, bits, &out.groupRoots);
+	}
+	else
+	{
+		out.groups = directGroups;
+		out.groupRoots = directGroupRoots;
+	}
+	if (problemData)
+		out.ringSplits = computeRingSplits(*problemData, out.groups, &out.groupRoots);
+	return out;
+}
+
 std::vector<std::vector<int>> SolutionEntry::groups() const
 {
 	if (!linkBits.empty() && problemData)
@@ -26,8 +44,7 @@ std::vector<RootPair> SolutionEntry::groupRoots() const
 std::vector<int> SolutionEntry::ringSplits() const
 {
 	if (!problemData) return {};
-	const std::vector<RootPair> roots = groupRoots();
-	return computeRingSplits(*problemData, groups(), &roots);
+	return decode().ringSplits;
 }
 
 SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const AlgorithmParameters & options,

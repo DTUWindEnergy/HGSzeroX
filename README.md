@@ -63,14 +63,22 @@ for entry in solution.pool:
 
 See `help(hgszerox.solve)` for all arguments: `topology` (`'radial'` or `'ringed'`), integer terminal `inflow`, `blockage_targets` and `blockage_coords` (geometric line-of-sight blockage is always computed in C++ from `VertexC` and finite `links`; `hgszerox.link_blockmap` exposes the same computation directly), `balanced`, feeder count bounds `feeders_lb`, `feeders_ub` (over all roots; with rings, odd bounds round to the even counts within them), per-root bounds `root_feeders_lb`, `root_feeders_ub` (feeders per root: one per subtree, two per ring at a single root, one at each root of a ring between two roots), `root_capacity` (a ring between two roots may open anywhere that keeps each arm within `capacity`, sharing its load as the root capacities require), initial seeds (`initial_solutions` or packed big-endian `initial_linkbits`), logging (`verbose`, `log_callback`), and search parameters (`hgszerox.DEFAULT_ALGO_PARAMS`).
 
-For several seeds or time budgets on the same instance, prepare the problem once. Each call to `solve_prepared()` creates an independent search and can share the prepared problem across concurrent threads (the GIL is released during solving):
+Each call to `solve()` prepares the problem and runs an independent search with the GIL released, so several calls can run concurrently from Python threads:
 
 ```python
-problem = hgszerox.prepare_problem(
-    VertexC, d2root, links, link_length,
-    crossing_pairs=crossing_pairs, crossing_triples=crossing_triples, capacity=3,
-)
-solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for seed in (1, 2)]
+from concurrent.futures import ThreadPoolExecutor
+
+with ThreadPoolExecutor(max_workers=2) as pool:
+    futures = [
+        pool.submit(
+            hgszerox.solve,
+            VertexC, d2root, links, link_length,
+            crossing_pairs=crossing_pairs, crossing_triples=crossing_triples,
+            capacity=3, seed=seed, time_limit=1.0,
+        )
+        for seed in (1, 2)
+    ]
+    solutions = [f.result() for f in futures]
 ```
 
 ### Representation details

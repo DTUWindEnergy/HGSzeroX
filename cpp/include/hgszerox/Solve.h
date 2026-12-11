@@ -3,12 +3,22 @@
 #include "Individual.h"
 #include "Params.h"
 
+struct DecodedSolution
+{
+	std::vector<std::vector<int>> groups;
+	std::vector<RootPair> groupRoots;
+	std::vector<int> ringSplits;
+};
+
 struct SolutionEntry
 {
-	std::vector<uint8_t> linkBits;        // Packed big-endian (E terminal-link bits + T feeder bits); empty if !isSearchFeasible
+	std::vector<uint8_t> linkBits;        // Packed big-endian (E terminal-link bits + T * R feeder bits); empty if !isSearchFeasible
 	int nbLinkBits = 0;                   // Number of valid bits in linkBits (0 when linkBits is empty)
 	double length = 0.;
 	std::vector<int> blockage;
+
+	// Reconstruct groups, groupRoots, and ringSplits together in a single unpack of linkBits.
+	DecodedSolution decode() const;
 
 	// Reconstruct canonical 0-based groups (fed end first; rings oriented with front < back) on demand from linkBits,
 	// or return the directly stored groups when linkBits is empty.

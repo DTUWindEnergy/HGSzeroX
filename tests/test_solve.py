@@ -161,14 +161,13 @@ def test_infeasible_outcome_is_reported():
     assert len(solution.pool) == 0
 
 
-def test_repeated_prepared_solves_and_unlimited_singletons():
+def test_unlimited_singletons():
     xy = np.array([(i, 1.0) for i in range(7)] + [(0.0, 0.0)])
     lengths = np.ones(7)
-    p = hgszerox.prepare_problem(xy, lengths, [], [], capacity=7)
-    lengths[:] = np.inf
     for threads in (1, 2):
-        result = hgszerox.solve_prepared(
-            p, seed=2, num_threads=threads, nb_iter_no_improvement=10, max_restarts=0,
+        result = hgszerox.solve(
+            xy, lengths, [], [], capacity=7,
+            seed=2, num_threads=threads, nb_iter_no_improvement=10, max_restarts=0,
         )
         assert result.feasible and sorted(result.groups) == [[i] for i in range(7)]
         assert result.discovery_time <= result.time
@@ -265,27 +264,29 @@ def test_reverse_of_tied_radial_path_keeps_both_feeders():
 def test_linkbits_export_and_warmstart_roundtrip(topology):
     VertexC, d2root, links, link_length, crossings = grid(4, 5, ROOT, 0.1)
     cap = 5
-    p = hgszerox.prepare_problem(
+    n_link_bits = len(links) + len(d2root)
+    sol = hgszerox.solve(
         VertexC, d2root, links, link_length, crossing_pairs=crossings,
         capacity=cap, topology=topology,
-    )
-    assert p.n_link_bits == len(links) + len(d2root)
-    sol = hgszerox.solve_prepared(
-        p, seed=1, nb_iter_no_improvement=300, max_restarts=0,
+        seed=1, nb_iter_no_improvement=300, max_restarts=0,
     )
     assert sol.feasible and sol.linkbits is not None
-    assert len(sol.linkbits) == (p.n_link_bits + 7) // 8
+    assert len(sol.linkbits) == (n_link_bits + 7) // 8
     assert sol.pool[0].linkbits == sol.linkbits
 
-    seeded = hgszerox.solve_prepared(
-        p, initial_linkbits=[sol.linkbits], seed=2,
+    seeded = hgszerox.solve(
+        VertexC, d2root, links, link_length, crossing_pairs=crossings,
+        capacity=cap, topology=topology,
+        initial_linkbits=[sol.linkbits], seed=2,
         nb_iter_no_improvement=300, max_restarts=0,
     )
     assert seeded.feasible and seeded.length <= sol.length + 1e-6
 
     with pytest.raises(ValueError, match='Input linkbits'):
-        hgszerox.solve_prepared(
-            p, initial_linkbits=[b'\xff'], seed=1,
+        hgszerox.solve(
+            VertexC, d2root, links, link_length, crossing_pairs=crossings,
+            capacity=cap, topology=topology,
+            initial_linkbits=[b'\xff'], seed=1,
             nb_iter_no_improvement=10, max_restarts=0,
         )
 
@@ -300,14 +301,10 @@ def test_multi_root_solve_and_linkbits_roundtrip(topology):
         vc_mr[:T, 0:1] - roots[:, 0],
         vc_mr[:T, 1:2] - roots[:, 1],
     )
-    p = hgszerox.prepare_problem(
+    sol = hgszerox.solve(
         vc_mr, d2root, links, link_length, crossing_pairs=crossings,
         capacity=4, topology=topology,
-    )
-    assert p.nb_roots == 2
-    assert p.n_link_bits == len(links) + T * 2
-    sol = hgszerox.solve_prepared(
-        p, seed=1, nb_iter_no_improvement=300, max_restarts=0,
+        seed=1, nb_iter_no_improvement=300, max_restarts=0,
     )
     assert sol.feasible and sol.linkbits is not None
     assert len(sol.group_roots) == len(sol.groups)
@@ -329,11 +326,28 @@ def test_multi_root_solve_and_linkbits_roundtrip(topology):
             assert bit_set(E + grp[-1] * 2 + r_last)
         else:
             assert bit_set(E + grp[0] * 2 + r_info)
-    seeded = hgszerox.solve_prepared(
-        p, initial_linkbits=[sol.linkbits], seed=2,
+    seeded = hgszerox.solve(
+        vc_mr, d2root, links, link_length, crossing_pairs=crossings,
+        capacity=4, topology=topology,
+        initial_linkbits=[sol.linkbits], seed=2,
         nb_iter_no_improvement=300, max_restarts=0,
     )
     assert seeded.feasible and seeded.length <= sol.length + 1e-6
+
+
+def test_infinite_link_length_marks_unavailable_link():
+    VertexC, d2root, links, link_length, crossings = grid(4, 4, ROOT, 0.1)
+    masked = link_length.copy()
+    masked[0] = np.inf
+    sol = hgszerox.solve(
+        VertexC, d2root, links, masked, crossing_pairs=crossings,
+        capacity=5, seed=1, nb_iter_no_improvement=300, max_restarts=0,
+    )
+    assert sol.feasible
+    u0, v0 = links[0].tolist()
+    for g in sol.groups:
+        for a, b in itertools.pairwise(g):
+            assert {a, b} != {u0, v0}
 
 
 @pytest.mark.parametrize('topology', ['radial', 'ringed'])
