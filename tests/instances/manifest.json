@@ -1,0 +1,69 @@
+{
+  "cazzaro_2022": {
+    "site": "Cazzaro-2022",
+    "T": 50,
+    "R": 1,
+    "links": 196,
+    "crossing_pairs": 73,
+    "crossing_triples": 54,
+    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+  },
+  "london": {
+    "site": "London Array",
+    "T": 175,
+    "R": 2,
+    "links": 899,
+    "crossing_pairs": 405,
+    "crossing_triples": 291,
+    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+  },
+  "morayeast": {
+    "site": "Moray East",
+    "T": 100,
+    "R": 3,
+    "links": 478,
+    "crossing_pairs": 199,
+    "crossing_triples": 148,
+    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+  },
+  "neart": {
+    "site": "Neart na Gaoithe",
+    "T": 54,
+    "R": 2,
+    "links": 231,
+    "crossing_pairs": 97,
+    "crossing_triples": 73,
+    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+  },
+  "toy": {
+    "site": "toy",
+    "T": 12,
+    "R": 1,
+    "links": 39,
+    "crossing_pairs": 13,
+    "crossing_triples": 11,
+    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+  },
+  "triborkum": {
+    "site": "Trianel Windpark Borkum",
+    "T": 72,
+    "R": 1,
+    "links": 333,
+    "crossing_pairs": 147,
+    "crossing_triples": 104,
+    "optiwindnet": "v0.3.2-241-g3a51eba3b5",
+    "capacity_nominal": "30",
+    "capacity": 42
+  },
+  "walneyext": {
+    "site": "Walney Extension",
+    "T": 87,
+    "R": 2,
+    "links": 400,
+    "crossing_pairs": 168,
+    "crossing_triples": 122,
+    "optiwindnet": "v0.3.2-241-g3a51eba3b5",
+    "capacity_nominal": "45",
+    "capacity": 32
+  }
+}

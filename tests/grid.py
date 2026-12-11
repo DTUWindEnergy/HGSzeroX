@@ -1,5 +1,6 @@
-"""Grid problems: terminals linked to their horizontal, vertical and diagonal
-neighbors, the two diagonals of each cell crossing."""
+"""Grid problems, for the tests that build their cases by hand: terminals linked
+to their horizontal, vertical and diagonal neighbors, the two diagonals of each
+cell crossing (see ``tests.instances`` for OptiWindNet sites)."""
 
 from itertools import pairwise
 
@@ -35,35 +36,6 @@ def grid(rows, cols, root, drop_rate=0.0, seed=0):
     links = np.array(links)
     link_length = np.hypot(*(VertexC[links[:, 0]] - VertexC[links[:, 1]]).T)
     return VertexC, d2root, links, link_length, crossing_pairs
-
-
-def check(solution, d2root, links, link_length, crossing_pairs, *, topology='radial',
-          capacity, inflow=None, balanced=False):
-    """Check a solution's groups from scratch and return their length."""
-    link_of = {}
-    for e, (u, v) in enumerate(links.tolist()):
-        link_of[u, v] = link_of[v, u] = e
-    group_cap = 2 * capacity if topology == 'ringed' else capacity
-    seen, used, length = [], set(), 0.0
-    loads = []
-    for group in solution:
-        load = len(group) if inflow is None else sum(inflow[t] for t in group)
-        assert load <= group_cap
-        loads.append(load)
-        seen.extend(group)
-        for a, b in pairwise(group):
-            e = link_of[a, b]  # only available links
-            used.add(e)
-            length += link_length[e]
-        length += d2root[group[0]]
-        if topology == 'ringed':
-            length += d2root[group[-1]]
-    if balanced and loads:
-        assert max(loads) - min(loads) <= 1
-    assert sorted(seen) == list(range(len(d2root)))
-    for e, f in crossing_pairs:
-        assert not (e in used and f in used)
-    return length
 
 
 def linkbits(links, T, groups, roots=None, *, R=1, ringed=False):

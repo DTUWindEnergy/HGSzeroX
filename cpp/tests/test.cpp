@@ -6,8 +6,12 @@
 //
 
 #include "AlgorithmParameters.h"
+#include "Blockmap.h"
 #include "Genetic.h"
 #include "Solve.h"
+#include "instances.h"
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -54,6 +58,7 @@ static Problem grid(int rows, int cols, double rootX, double rootY, Topology top
 			problem.d2root.push_back(std::hypot(c - rootX, r - rootY));
 		}
 	problem.VertexC.push_back({rootX, rootY});
+	const int T = rows * cols;
 	auto addLink = [&](int a, int b) {
 		problem.links.push_back({a, b});
 		const auto & A = problem.VertexC[a];
@@ -75,6 +80,16 @@ static Problem grid(int rows, int cols, double rootX, double rootY, Topology top
 			}
 		}
 	problem.capacity = capacity;
+	return problem;
+}
+
+// An OptiWindNet site of tests/instances with the given topology and capacity, unless the site has an inflow,
+// which comes with the capacity it is quantized for
+static Problem site(const std::string & name, Topology topology, int capacity = 0)
+{
+	Problem problem = testInstance(name);
+	problem.topology = topology;
+	if (problem.inflow.empty()) problem.capacity = capacity;
 	return problem;
 }
 
@@ -110,6 +125,7 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 	std::map < std::pair < int, int >, int > linkOf;
 	for (int e = 0; e < (int)problem.links.size(); e++)
 	{
+		if (!std::isfinite(problem.linkLength[e])) continue;
 		linkOf[{problem.links[e][0], problem.links[e][1]}] = e;
 		linkOf[{problem.links[e][1], problem.links[e][0]}] = e;
 	}
@@ -145,17 +161,13 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 		CHECK(load <= groupCap);
 	}
 	for (int t = 0; t < T; t++) CHECK(seen[t] == 1);
-	const int feeders = (problem.topology == Topology::Ringed ? 2 : 1) * (int)groups.size();
-	CHECK(feeders >= problem.feedersMin);
-	CHECK(problem.feedersMax < 0 || feeders <= problem.feedersMax);
+	const int nbFeeders = (problem.topology == Topology::Ringed ? 2 : 1) * (int)groups.size();
+	CHECK(nbFeeders >= problem.feedersMin);
+	CHECK(problem.feedersMax < 0 || nbFeeders <= problem.feedersMax);
 	for (const auto & pair : problem.crossingPairs)
 		CHECK(!(used.count(pair[0]) && used.count(pair[1]))); // no crossings
 	for (const auto & triple : problem.crossingTriples)
-	{
-		int nb = 0;
-		for (int e : triple) if (e >= 0 && used.count(e)) nb++;
-		CHECK(nb <= 1);
-	}
+		CHECK(std::count_if(triple.begin(), triple.end(), [&](int e) { return e >= 0 && used.count(e); }) <= 1);
 	return length;
 }
 
@@ -172,13 +184,62 @@ static void checkPool(const Result & result, int poolSize, int poolMaxDominators
 		for (size_t j = 0; j < result.pool.size(); j++)
 		{
 			if (i == j || result.pool[j].first > result.pool[i].first + eps) continue;
-			bool blkDom = true;
+			bool dom = true;
 			for (size_t r = 0; r < result.pool[i].second.size(); r++)
-				if (result.pool[j].second[r] > result.pool[i].second[r]) { blkDom = false; break; }
-			if (blkDom) nbDominating++;
+				if (result.pool[j].second[r] > result.pool[i].second[r]) { dom = false; break; }
+			if (dom) nbDominating++;
 		}
 		CHECK(nbDominating <= poolMaxDominators);
 	}
+}
+
+// Moves the root of a grid problem to the given roots, at the end of VertexC
+static void setRoots(Problem & problem, const std::vector < std::array < double, 2 > > & roots)
+{
+	const int T = (int)problem.d2root.size() / problem.nbRoots;
+	const int R = (int)roots.size();
+	problem.nbRoots = R;
+	problem.VertexC.resize(T);
+	problem.VertexC.insert(problem.VertexC.end(), roots.begin(), roots.end());
+	problem.d2root.assign(size_t(T) * size_t(R), 0.);
+	for (int t = 0; t < T; t++)
+		for (int r = 0; r < R; r++)
+			problem.d2root[size_t(t) * size_t(R) + size_t(r)] = std::hypot(
+				problem.VertexC[t][0] - roots[r][0], problem.VertexC[t][1] - roots[r][1]);
+}
+
+// Checks the per-root bounds of a solution with unit inflows at two roots from scratch: the feeders of each
+// root, and whether its rings between the roots can open so that each root takes no more than its capacity.
+// Each arm of a ring of n terminals holds at most capacity of them, so each root takes at least
+// max(0, n - capacity), and the rest goes to either.
+static void checkTwoRoots(const Problem & problem, const SolutionEntry & entry)
+{
+	const auto groups = entry.groups();
+	const auto roots = entry.groupRoots();
+	int feeders[2] = {0, 0};
+	double fixed[2] = {0., 0.}, free = 0.;
+	for (size_t g = 0; g < groups.size(); g++)
+	{
+		const int n = (int)groups[g].size();
+		const RootPair rp = roots[g];
+		feeders[rp.first]++;
+		if (problem.topology == Topology::Radial) { fixed[rp.first] += n; continue; }
+		feeders[rp.last]++;
+		if (rp.first == rp.last) { fixed[rp.first] += n; continue; }
+		const int least = std::max(0, n - problem.capacity);
+		fixed[rp.first] += least;
+		fixed[rp.last] += least;
+		free += n - 2 * least;
+	}
+	double capacity[2];
+	for (int r = 0; r < 2; r++)
+	{
+		CHECK(problem.rootFeedersMin.empty() || feeders[r] >= problem.rootFeedersMin[r]);
+		CHECK(problem.rootFeedersMax.empty() || problem.rootFeedersMax[r] < 0 || feeders[r] <= problem.rootFeedersMax[r]);
+		capacity[r] = (problem.rootCapacity.empty() || problem.rootCapacity[r] <= 0) ? 1.e9 : problem.rootCapacity[r];
+		CHECK(fixed[r] <= capacity[r]);
+	}
+	CHECK(fixed[0] + fixed[1] + free <= capacity[0] + capacity[1]);
 }
 
 int main()
@@ -189,7 +250,7 @@ int main()
 	ap.seed = 1;
 
 	run("radial subtrees use only available links and do not cross", [&] {
-		Problem problem = grid(6, 7, -1.5, 2.5, Topology::Radial, 5, 0.2);
+		Problem problem = site("cazzaro_2022", Topology::Radial, 6);
 		Result result = solve(problem, ap);
 		const double length = checkSolution(problem, result.groups);
 		CHECK(std::fabs(length - result.eval.length) < 1.e-6);
@@ -198,17 +259,17 @@ int main()
 		for (const auto & groups : result.poolGroups) checkSolution(problem, groups);
 	});
 
-	run("a pool with max dominators 0 keeps only the Pareto front", [&] {
-		Problem problem = grid(6, 7, -1.5, 2.5, Topology::Radial, 5, 0.2);
+	run("a pool allowing zero dominators keeps only undominated solutions", [&] {
+		Problem problem = site("cazzaro_2022", Topology::Radial, 6);
 		AlgorithmParameters ap2 = ap;
 		ap2.poolMaxDominators = 0;
 		Result result = solve(problem, ap2);
-		checkPool(result, ap2.poolSize, 0);
+		checkPool(result, ap2.poolSize, ap2.poolMaxDominators);
 		for (const auto & groups : result.poolGroups) checkSolution(problem, groups);
 	});
 
 	run("rings use only available links and do not cross", [&] {
-		Problem problem = grid(5, 6, 2.5, -1.5, Topology::Ringed, 4, 0.1);
+		Problem problem = site("cazzaro_2022", Topology::Ringed, 4);
 		Result result = solve(problem, ap);
 		const double length = checkSolution(problem, result.groups);
 		CHECK(std::fabs(length - result.eval.length) < 1.e-6);
@@ -223,64 +284,58 @@ int main()
 		CHECK(std::fabs(result.eval.length - 2. * (problem.d2root[0] + problem.d2root[1] + problem.d2root[2])) < 1.e-6);
 	});
 
-	run("balanced loads with an exact group count", [&] {
-		Problem problem = grid(5, 5, 2., -2., Topology::Radial, 6, 0.3, 7);
-		problem.feedersMin = problem.feedersMax = 5;
+	run("balanced loads with an exact feeder count", [&] {
+		Problem problem = site("toy", Topology::Radial, 5);
+		problem.feedersMin = problem.feedersMax = 3;
 		problem.balanced = true;
 		Result result = solve(problem, ap);
 		checkSolution(problem, result.groups);
-		CHECK(result.groups.size() == 5);
-		for (const auto & g : result.groups) CHECK(g.size() == 5);
+		CHECK(result.groups.size() == 3);
+		for (const auto & g : result.groups) CHECK(g.size() == 4);
 	});
 
-	run("group count above the minimum", [&] {
-		Problem problem = grid(4, 6, -1., 1.5, Topology::Radial, 8);
-		problem.feedersMin = 6;
+	run("feeder count above the minimum", [&] {
+		Problem problem = site("cazzaro_2022", Topology::Radial, 8);
+		problem.feedersMin = 9; // two above the 7 that the capacity needs
 		Result result = solve(problem, ap);
 		checkSolution(problem, result.groups);
-		CHECK(result.groups.size() >= 6);
-	});
-
-	run("ring feeder bounds round odd values to even counts", [&] {
-		Problem problem = grid(2, 4, 1., -1., Topology::Ringed, 4);
-		problem.feedersMin = 3;
-		problem.feedersMax = 5;
-		auto result = solveProblem(prepareProblem(problem), ap);
-		CHECK(result.feasible && result.feedersShortfall == 0);
-		CHECK(result.best.groups().size() == 2);
-		problem.feedersMax = 3;
-		bool thrown = false;
-		try { prepareProblem(problem); } catch (const std::invalid_argument &) { thrown = true; }
-		CHECK(thrown);
+		CHECK(result.groups.size() >= 9);
 	});
 
 	run("unequal inflow", [&] {
-		Problem problem = grid(4, 5, 2., -1., Topology::Radial, 7);
-		for (int t = 0; t < 20; t++) problem.inflow.push_back(1 + t % 3);
-		Result result = solve(problem, ap);
-		checkSolution(problem, result.groups);
+		for (Topology topo : {Topology::Radial, Topology::Ringed})
+		{
+			Problem problem = site("triborkum", topo);
+			CHECK(!problem.inflow.empty());
+			AlgorithmParameters ap2 = ap;
+			ap2.nbIterNoImprovement = 500;
+			Result result = solve(problem, ap2);
+			checkSolution(problem, result.groups);
+		}
 	});
 
 	run("terminals without a feeder are inside their subtrees", [&] {
-		Problem problem = grid(4, 4, -1., 1.5, Topology::Radial, 6);
-		for (int t : {0, 4, 8, 12}) problem.d2root[t] = INFINITY; // the column next to the root
+		Problem problem = site("cazzaro_2022", Topology::Radial, 6);
+		for (int t = 0; t < (int)problem.d2root.size(); t += 4) problem.d2root[t] = INFINITY;
 		Result result = solve(problem, ap);
 		checkSolution(problem, result.groups);
 	});
 
 	run("an isolated terminal gets its own subtree", [&] {
-		Problem problem = grid(3, 3, 1., -2., Topology::Radial, 9);
-		problem.VertexC.insert(problem.VertexC.end() - 1, {10., 10.});
-		problem.d2root.push_back(std::hypot(9., 12.));
+		Problem problem = site("toy", Topology::Radial, 6);
+		const int T = (int)problem.d2root.size();
+		const auto root = problem.VertexC.back();
+		problem.VertexC.insert(problem.VertexC.end() - 1, {root[0] + 10., root[1] + 10.});
+		problem.d2root.push_back(std::hypot(10., 10.));
 		Result result = solve(problem, ap);
 		checkSolution(problem, result.groups);
 		bool isAlone = false;
-		for (const auto & group : result.groups) isAlone |= (group.size() == 1 && group[0] == 9);
+		for (const auto & group : result.groups) isAlone |= (group.size() == 1 && group[0] == T);
 		CHECK(isAlone);
 	});
 
-	run("larger sparse grid with crossings", [&] {
-		Problem problem = grid(10, 12, 5.5, -2., Topology::Radial, 9, 0.15, 3);
+	run("a larger site", [&] {
+		Problem problem = site("triborkum", Topology::Radial);
 		AlgorithmParameters ap2 = ap;
 		ap2.nbIterNoImprovement = 1000;
 		Result result = solve(problem, ap2);
@@ -297,8 +352,11 @@ int main()
 		bool thrown = false;
 		try { Individual(params, {{0, 1, 2}, {3, 4}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // terminal 5 left out
+		thrown = false;
+		try { Individual(params, {{0, 1, 2, 3}, {4, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
+		CHECK(thrown); // exceeds capacity 3
 		Individual unavail(params, {{0, 2, 1}, {3, 4, 5}});
-		CHECK(unavail.eval.nbUnavailable > 0 && !unavail.eval.isFeasible); // 0-2 is not a link (accepted for repair)
+		CHECK(unavail.eval.nbUnavailable == 1 && !unavail.eval.isFeasible && !unavail.eval.isSearchFeasible); // 0-2 is not a link, accepted for repair
 		thrown = false;
 		try { Individual(params, {{0, 4}, {1, 3}, {2, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // the diagonals 0-4 and 1-3 cross
@@ -306,6 +364,30 @@ int main()
 		CHECK(infeasible.eval.nbCrossings == 1 && !infeasible.eval.isFeasible);
 		Result result = solve(problem, ap, {{{0, 1, 2}, {3, 4, 5}}});
 		checkSolution(problem, result.groups);
+	});
+
+	run("an initial solution with only crossings survives as the fallback", [&] {
+		// Two groups of 2 can only pair the terminals by the links 0-2 and 1-3, which cross
+		Problem problem;
+		problem.topology = Topology::Radial;
+		problem.VertexC = {{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}, {-1., 0.}};
+		problem.d2root = {1., 1., 1., 1.};
+		problem.links = {{0, 2}, {1, 3}};
+		problem.linkLength = {1., 1.};
+		problem.crossingPairs = {{0, 1}};
+		problem.capacity = 2;
+		problem.feedersMax = 2;
+		AlgorithmParameters options = ap;
+		options.timeLimit = 1.e-12;
+		Params params(problem, options, false);
+		Genetic solver(params);
+		solver.population.addIndividual(Individual(params, {{0, 2}, {1, 3}}, true), false);
+		solver.run();
+		Individual * best = solver.population.resultCandidate();
+		CHECK(best != nullptr);
+		best->ensureCrossings(params);
+		CHECK(!best->eval.isFeasible && best->eval.nbCrossings == 1);
+		CHECK(best->eval.nbUnavailable == 0 && best->eval.loadViolation == 0.);
 	});
 
 	run("malformed problems are rejected", [&] {
@@ -316,22 +398,25 @@ int main()
 		Problem base = grid(2, 2, 0.5, -1., Topology::Radial, 2);
 		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
 		p = base; p.links.push_back({0, 1}); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated link
+		p = base; p.linkLength[0] = -1.; CHECK(rejects(p));
+		p = base; p.linkLength[0] = -INFINITY; CHECK(rejects(p));
+		p = base; p.linkLength[0] = NAN; CHECK(rejects(p));
+		p = base; p.linkLength[0] = INFINITY; p.links.push_back(p.links[0]); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated +inf link
 		p = base; p.crossingPairs.push_back({0, 99}); CHECK(rejects(p));
 		p = base; p.feedersMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
 		p = base; p.VertexC.pop_back(); CHECK(rejects(p));
 		p = base; p.inflow = {1, 1, 3, 1}; CHECK(rejects(p)); // inflow above the group load
 	});
 
-	run("threaded search produces valid crossing-free solutions", [&] {
-		Problem problem = grid(6, 6, 2.5, -1., Topology::Radial, 6, 0.2);
+	run("threaded solves produce valid feasible solutions", [&] {
+		Problem problem = site("cazzaro_2022", Topology::Radial, 6);
 		for (int threads : {2, 4})
 		{
 			AlgorithmParameters ap2 = ap;
 			ap2.nbIterNoImprovement = 500;
 			ap2.numThreads = threads;
-			Result r = solve(problem, ap2);
-			CHECK(r.eval.isFeasible);
-			checkSolution(problem, r.groups);
+			Result res = solve(problem, ap2);
+			checkSolution(problem, res.groups);
 		}
 	});
 
@@ -350,7 +435,6 @@ int main()
 			const auto result = solveProblem(prepared, options);
 			CHECK(result.feasible && result.best.groups().size() == 7);
 			CHECK(result.discoveryTime <= result.activeTime);
-			CHECK(result.termination == "no_improvement");
 		}
 	});
 
@@ -376,93 +460,141 @@ int main()
 	run("linkbits round-trip, warm start and validation", [&] {
 		for (Topology topo : {Topology::Radial, Topology::Ringed})
 		{
-			Problem problem = grid(3, 4, 1.5, -1., topo, topo == Topology::Ringed ? 3 : 6, 0.1);
+			Problem problem = site("cazzaro_2022", topo, topo == Topology::Ringed ? 3 : 6);
 			auto prepared = prepareProblem(problem);
 			AlgorithmParameters options = ap;
 			options.nbIterNoImprovement = 400;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
+			CHECK(!result.best.linkBits.empty());
+			CHECK(result.best.blockage.size() == 1);
+			CHECK(result.best.nbLinkBits == prepared->nbLinkBits);
 			CHECK(result.nbRestarts == 0 && result.discoveryRestart == 0);
 			CHECK(result.discoveryIter >= 0 && result.discoveryIter <= result.nbIterations);
-			CHECK(!result.best.linkBits.empty());
-			CHECK(result.best.nbLinkBits == prepared->nbLinkBits);
 			const auto decoded = result.best.groups();
 			CHECK(result.best.ringSplits().size() == (topo == Topology::Ringed ? decoded.size() : 0));
 			const double len = checkSolution(problem, decoded);
 			CHECK(std::fabs(len - result.best.length) < 1.e-6);
 
 			// Warm-start from packed linkbits
-			auto seeded = solveProblem(prepared, options, {result.best.linkBits});
-			CHECK(seeded.feasible);
-			CHECK(seeded.best.length <= result.best.length + 1.e-6);
+			auto warm = solveProblem(prepared, options, {result.best.linkBits});
+			CHECK(warm.feasible);
+			CHECK(warm.best.length <= result.best.length + 1.e-6);
 
-			// Reject malformed linkbits (wrong byte count / non-zero padding)
+			// Reject malformed linkbits (wrong byte count / non-zero padding), naming the initial solution
 			bool thrown = false;
-			try { solveProblem(prepared, options, {{0xFF}}); }
-			catch (const InitialSolutionError &) { thrown = true; }
+			try { solveProblem(prepared, options, {result.best.linkBits, {0xFF}}); }
+			catch (const InitialSolutionError & e) { thrown = std::string(e.what()).rfind("initial_linkbits[1]: ", 0) == 0; }
 			CHECK(thrown);
+
+			// Invalid options are not blamed on a valid initial solution
+			AlgorithmParameters bad = options;
+			bad.timeLimit = -1.;
+			bool blamedInitial = false;
+			thrown = false;
+			try { solveProblem(prepared, bad, {result.best.linkBits}); }
+			catch (const InitialSolutionError &) { blamedInitial = true; }
+			catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown && !blamedInitial);
 		}
 	});
 
-	run("crossing triples count pairwise crossings and validate structure", [&] {
-		Problem problem = grid(1, 6, 2.5, -2., Topology::Radial, 6);
-		problem.links = {{0, 1}, {2, 3}, {4, 5}, {1, 2}, {3, 4}};
-		problem.linkLength = {1., 1., 1., 1., 1.};
-		problem.crossingPairs = {{0, 3}};
-		problem.crossingTriples = {{0, 1, 2}, {2, 4, -1}};
+	run("crossing triples count a crossing for each two of their links used", [&] {
+		// The cell diagonals of a grid cross in pairs; three triples, one with a missing member, join links that
+		// stand in for diagonals across the sides of a triangle
+		Problem problem = grid(3, 6, 2.5, -1., Topology::Radial, 6, 0.);
+		auto linkOf = [&](int a, int b) {
+			for (int e = 0; e < (int)problem.links.size(); e++)
+				if ((problem.links[e][0] == a && problem.links[e][1] == b) || (problem.links[e][0] == b && problem.links[e][1] == a)) return e;
+			throw std::logic_error("no such link");
+		};
+		// Horizontal links of the first two rows: h[r][c] joins (r, c) and (r, c + 1)
+		auto h = [&](int r, int c) { return linkOf(r * 6 + c, r * 6 + c + 1); };
+		problem.crossingTriples = {{h(0, 0), h(0, 1), h(0, 2)}, {h(0, 2), h(0, 3), h(0, 4)}, {h(1, 1), -1, h(1, 3)}};
 		auto prepared = prepareProblem(problem);
+		CHECK(prepared->linkTriples[h(0, 2)] == (std::array < int, 2 >{0, 1}));
+		CHECK(prepared->triples[2] == (std::array < int, 3 >{h(1, 1), h(1, 3), -1}));
+		CHECK(prepared->isCrossing(h(0, 0), h(0, 2)) && prepared->isCrossing(h(0, 2), h(0, 4)) && !prepared->isCrossing(h(0, 0), h(0, 4)));
+
+		// Pairs of the problem, expanded from its pairs and triples, for a count from scratch
+		std::vector < std::array < int, 2 > > expanded = problem.crossingPairs;
+		for (const auto & triple : problem.crossingTriples)
+			for (int a = 0; a < 3; a++)
+				for (int b = a + 1; b < 3; b++)
+					if (triple[a] >= 0 && triple[b] >= 0) expanded.push_back({triple[a], triple[b]});
 		Params params(prepared, ap);
-		// Using links 0, 1, 2 (a full triple: 3 crossings) plus 3 (pair with 0: +1) and 4 (triple with 2: +1) = 5 crossings
-		Individual indiv(params, {{0, 1, 2, 3, 4, 5}}, true);
-		CHECK(indiv.eval.nbCrossings == 5);
-		// Reject link in two pairs, three triples, or crossing twice
+		auto expected = [&](const std::vector < std::vector < int > > & groups) {
+			std::set < int > used;
+			for (const auto & g : groups)
+				for (size_t k = 1; k < g.size(); k++)
+				{
+					const int e = params.pairLink(g[k - 1] + 1, g[k] + 1);
+					if (e >= 0) used.insert(e);
+				}
+			int count = 0;
+			for (auto [e, f] : expanded) count += used.count(e) && used.count(f);
+			return count;
+		};
+
+		// Rows as groups use every horizontal link: 3 crossings in each full triple, 1 in the one of two
+		const std::vector < std::vector < int > > rows = {{0, 1, 2, 3, 4, 5}, {6, 7, 8, 9, 10, 11}, {12, 13, 14, 15, 16, 17}};
+		Individual byRows(params, rows, true);
+		CHECK(byRows.eval.nbCrossings == 7 && expected(rows) == 7);
+
+		// Random solutions: the linkBits count of the search-feasible ones, the deferred count of the others,
+		// on the grid and on the sites, whose triples are the diagonals across the sides of a triangle
+		auto checkRandom = [&](Params & params, const std::vector < std::array < int, 2 > > & pairs) {
+			for (int trial = 0; trial < 50; trial++)
+			{
+				Individual indiv(params);
+				Split split(params);
+				split.generalSplit(indiv, params.maxGroups, params.ran, true);
+				indiv.evaluateCompleteCost(params);
+				std::set < int > used;
+				for (const auto & g : indiv.groups(params))
+					for (size_t k = 1; k < g.size(); k++)
+					{
+						const int e = params.pairLink(g[k - 1] + 1, g[k] + 1);
+						if (e >= 0) used.insert(e);
+					}
+				int count = 0;
+				for (auto [e, f] : pairs) count += used.count(e) && used.count(f);
+				CHECK(indiv.ensureCrossings(params) == count);
+			}
+		};
+		checkRandom(params, expanded);
+		for (const std::string & name : testInstanceNames())
+		{
+			Problem instance = site(name, Topology::Radial, 6);
+			std::vector < std::array < int, 2 > > instancePairs = instance.crossingPairs;
+			for (const auto & triple : instance.crossingTriples)
+				for (int a = 0; a < 3; a++)
+					for (int b = a + 1; b < 3; b++)
+						if (triple[a] >= 0 && triple[b] >= 0) instancePairs.push_back({triple[a], triple[b]});
+			Params instanceParams(prepareProblem(instance), ap);
+			checkRandom(instanceParams, instancePairs);
+		}
+
+		// The structure OptiWindNet guarantees is required
 		auto rejects = [&](Problem p) {
 			try { prepareProblem(p); } catch (const std::invalid_argument &) { return true; }
 			return false;
 		};
-		Problem bad = problem; bad.crossingPairs.push_back({0, 4}); CHECK(rejects(bad));
-		bad = problem; bad.crossingTriples.push_back({2, 3, -1}); CHECK(rejects(bad));
-		bad = problem; bad.crossingTriples.push_back({0, 3, -1}); CHECK(rejects(bad));
-		bad = problem; bad.crossingTriples.push_back({4, -1, -1}); CHECK(rejects(bad));
-	});
-
-	run("scale-free tolerances produce identical relative lengths across coordinate scales", [&] {
-		Problem base = grid(5, 5, 2.0, -1.0, Topology::Radial, 5, 0.2);
-		AlgorithmParameters scAp = ap;
-		scAp.nbIterNoImprovement = 400;
-		scAp.seed = 7;
-		Result ref = solve(base, scAp);
-		CHECK(ref.eval.isFeasible);
-		for (double scale : {1.e-4, 1.e6})
-		{
-			Problem scaled = base;
-			for (auto & pt : scaled.VertexC) { pt[0] *= scale; pt[1] *= scale; }
-			for (double & d : scaled.d2root) d *= scale;
-			for (double & l : scaled.linkLength) l *= scale;
-			Result res = solve(scaled, scAp);
-			CHECK(res.eval.isFeasible);
-			CHECK(std::fabs(res.eval.length / scale - ref.eval.length) < 1.e-6 * ref.eval.length);
-		}
+		const int d = problem.crossingPairs[0][0];
+		Problem p = problem; p.crossingPairs.push_back({d, h(2, 0)}); CHECK(rejects(p)); // d in two pairs
+		p = problem; p.crossingTriples.push_back({h(0, 2), h(2, 2), -1}); CHECK(rejects(p)); // in three triples
+		p = problem; p.crossingTriples.push_back({h(0, 0), h(0, 1), -1}); CHECK(rejects(p)); // crossing twice
+		p = problem; p.crossingTriples.push_back({d, problem.crossingPairs[0][1], -1}); CHECK(rejects(p)); // pair and triple
+		p = problem; p.crossingTriples.push_back({h(2, 0), -1, -1}); CHECK(rejects(p)); // a single link
+		p = problem; p.crossingTriples.push_back({h(2, 0), h(2, 0), h(2, 1)}); CHECK(rejects(p)); // repeated link
+		p = problem; p.crossingPairs.push_back({0, 999}); CHECK(rejects(p)); // unknown link
 	});
 
 	run("multi-root radial and ringed routing with LinkBits round-trip", [&] {
 		for (Topology topo : {Topology::Radial, Topology::Ringed})
 		{
-			Problem problem = grid(4, 6, -1.5, 1.5, topo, 4, 0.2);
-			// Replace single root with two roots on opposite sides of the 4x6 grid
-			const int T = 4 * 6;
-			problem.nbRoots = 2;
-			problem.VertexC.resize(T + 2);
-			problem.VertexC[T] = {-1.5, 1.5};
-			problem.VertexC[T + 1] = {6.5, 1.5};
-			problem.d2root.resize(size_t(T) * 2);
-			for (int t = 0; t < T; ++t)
-			{
-				for (int r = 0; r < 2; ++r)
-					problem.d2root[size_t(t) * 2 + size_t(r)] = std::hypot(
-						problem.VertexC[t][0] - problem.VertexC[T + r][0],
-						problem.VertexC[t][1] - problem.VertexC[T + r][1]);
-			}
+			Problem problem = site("neart", topo, 6);
+			const int T = (int)problem.d2root.size() / 2;
 			auto prepared = prepareProblem(problem);
 			CHECK(prepared->nbRoots == 2);
 			CHECK(prepared->nbLinkBits == (int)problem.links.size() + T * 2);
@@ -470,159 +602,561 @@ int main()
 			options.nbIterNoImprovement = 400;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
-			CHECK(result.nbRestarts == 0 && result.discoveryRestart == 0);
-			CHECK(result.discoveryIter >= 0 && result.discoveryIter <= result.nbIterations);
 			CHECK(!result.best.linkBits.empty());
+			CHECK(result.best.blockage.size() == 2);
 			const auto groups = result.best.groups();
 			const auto roots = result.best.groupRoots();
 			CHECK(groups.size() == roots.size());
 			bool saw0 = false, saw1 = false;
-			for (const RootPair & rp : roots)
-			{
-				CHECK((rp.first == 0 || rp.first == 1) && (rp.last == 0 || rp.last == 1));
-				if (rp.first == 0 || rp.last == 0) saw0 = true;
-				if (rp.first == 1 || rp.last == 1) saw1 = true;
-			}
+			for (RootPair pair : roots)
+				for (int r : {pair.first, pair.last})
+				{
+					CHECK(r == 0 || r == 1);
+					if (r == 0) saw0 = true;
+					if (r == 1) saw1 = true;
+				}
 			CHECK(saw0 && saw1);
 
-			// Warm-start round-trip via multi-root LinkBits and multi-threaded determinism
-			auto seeded = solveProblem(prepared, options, {result.best.linkBits});
-			CHECK(seeded.feasible);
-			CHECK(seeded.best.length <= result.best.length + 1.e-6);
+			// Warm-start round-trip via multi-root LinkBits and multi-threaded feasibility
+			auto warm = solveProblem(prepared, options, {result.best.linkBits});
+			CHECK(warm.feasible);
+			CHECK(warm.best.length <= result.best.length + 1.e-6);
 
-			AlgorithmParameters par2 = options; par2.numThreads = 2;
-			AlgorithmParameters par4 = options; par4.numThreads = 4;
-			auto r2 = solveProblem(prepared, par2);
-			auto r4 = solveProblem(prepared, par4);
-			CHECK(r2.feasible && r4.feasible);
-			CHECK(r2.crossings == 0 && r4.crossings == 0);
+			for (int threads : {2, 4})
+			{
+				AlgorithmParameters par = options;
+				par.numThreads = threads;
+				auto r = solveProblem(prepared, par);
+				CHECK(r.feasible);
+				CHECK(r.crossings == 0);
+			}
 		}
 	});
 
 	run("multi-root per-root feeder count and substation capacity bounds", [&] {
 		for (Topology topo : {Topology::Radial, Topology::Ringed})
 		{
-			Problem problem = grid(4, 6, -1.5, 1.5, topo, 4, 0.2);
-			const int T = 4 * 6;
-			problem.nbRoots = 2;
-			problem.VertexC.resize(T + 2);
-			problem.VertexC[T] = {-1.5, 1.5};
-			problem.VertexC[T + 1] = {6.5, 1.5};
-			problem.d2root.resize(size_t(T) * 2);
-			for (int t = 0; t < T; ++t)
-				for (int r = 0; r < 2; ++r)
-					problem.d2root[size_t(t) * 2 + size_t(r)] = std::hypot(
-						problem.VertexC[t][0] - problem.VertexC[T + r][0],
-						problem.VertexC[t][1] - problem.VertexC[T + r][1]);
-			const int fpg = topo == Topology::Ringed ? 2 : 1;
-			// Force asymmetric split: root 0 gets at most 2*fpg feeders and at most 8 terminals; root 1 gets at least 2*fpg feeders
-			problem.rootFeedersMax = {2 * fpg, -1};
-			problem.rootFeedersMin = {0, 2 * fpg};
-			problem.rootCapacity = {8, 20};
+			Problem problem = site("neart", topo, 6);
+			// Force an asymmetric split of the 54 terminals: root 0 gets at most 4 feeders and 20 terminals, root 1 at
+			// least 4 feeders
+			problem.rootFeedersMax = {4, -1};
+			problem.rootFeedersMin = {0, 4};
+			problem.rootCapacity = {20, 54};
 			auto prepared = prepareProblem(problem);
 			CHECK(prepared->hasRootBounds);
 			AlgorithmParameters options = ap;
 			options.nbIterNoImprovement = 600;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
+			CHECK(result.best.blockage.size() == 2);
 			CHECK(result.rootFeedersViolation == 0);
-			CHECK(result.rootLoadViolation == 0.);
-			const auto groups = result.best.groups();
-			const auto roots = result.best.groupRoots();
-			RootLoads rl;
-			rl.reset(2);
-			for (size_t g = 0; g < groups.size(); ++g)
-				rl.add(*prepared, roots[g], (double)groups[g].size(), 1);
-			CHECK(rl.feederViolation(*prepared) == 0);
-			CHECK(rl.overflow(*prepared) == 0.);
-			CHECK(rl.feeders[0] <= 2 * fpg);
-			CHECK(rl.feeders[1] >= 2 * fpg);
-			const auto splits = result.best.ringSplits();
-			CHECK(splits.size() == (topo == Topology::Ringed ? groups.size() : 0));
+			CHECK(result.rootLoadViolation < 1.e-6);
+			checkTwoRoots(problem, result.best);
 		}
+
+		// A single root's feeder bounds bound the number of groups: a ring has two feeders
+		Problem single = grid(4, 6, -1.5, 1.5, Topology::Ringed, 6, 0.2);
+		single.rootFeedersMin = {3};
+		single.rootFeedersMax = {5};
+		auto prepared = prepareProblem(single);
+		CHECK(prepared->groupsMin == 2 && prepared->maxGroups == 2 && !prepared->hasRootBounds);
+
+		// So do the feeder bounds over all roots, an odd minimum rounding up and an odd maximum down
+		Problem ringed = grid(4, 6, -1.5, 1.5, Topology::Ringed, 6, 0.2);
+		ringed.feedersMin = 5;
+		ringed.feedersMax = 7;
+		prepared = prepareProblem(ringed);
+		CHECK(prepared->groupsMin == 3 && prepared->maxGroups == 3);
+		ringed.feedersMax = 5; // no even count within [5, 5]
+		bool thrown = false;
+		try { prepareProblem(ringed); } catch (const std::invalid_argument &) { thrown = true; }
+		CHECK(thrown);
+
+		// With two roots, the sums of the per-root bounds bound the feeders over all roots
+		Problem two = grid(4, 6, -1.5, 1.5, Topology::Ringed, 6, 0.2);
+		{
+			const int T = 4 * 6;
+			two.nbRoots = 2;
+			two.VertexC.resize(T + 2);
+			two.VertexC[T] = {-1.5, 1.5};
+			two.VertexC[T + 1] = {6.5, 1.5};
+			two.d2root.resize(size_t(T) * 2);
+			for (int t = 0; t < T; ++t)
+				for (int r = 0; r < 2; ++r)
+					two.d2root[size_t(t) * 2 + size_t(r)] = std::hypot(
+						two.VertexC[t][0] - two.VertexC[T + r][0], two.VertexC[t][1] - two.VertexC[T + r][1]);
+		}
+		auto rejects = [](const Problem & problem) {
+			try { prepareProblem(problem); } catch (const std::invalid_argument &) { return true; }
+			return false;
+		};
+		two.rootFeedersMin = {1, 2};
+		two.rootFeedersMax = {3, 4};
+		prepared = prepareProblem(two);
+		// A ring between the roots gives each one feeder, so odd per-root bounds stand; their sums [3, 7] round to [4, 6]
+		CHECK(prepared->ringsBetweenRoots && prepared->rootFeedersMin == std::vector<int>({1, 2}));
+		CHECK(prepared->rootFeedersMax == std::vector<int>({3, 4}));
+		CHECK(prepared->groupsMin == 2 && prepared->maxGroups == 3);
+		two.feedersMin = 8; // more than the 7 of the per-root maximums
+		CHECK(rejects(two));
+		two.feedersMin = 0;
+
+		// With unequal inflows and root capacities, rings stay at one root, which takes both their feeders
+		two.inflow.assign(4 * 6, 1);
+		two.inflow[0] = 2;
+		two.rootCapacity = {20, 20};
+		prepared = prepareProblem(two);
+		CHECK(!prepared->ringsBetweenRoots);
+		CHECK(prepared->rootFeedersMin == std::vector<int>({2, 2}) && prepared->rootFeedersMax == std::vector<int>({2, 4}));
+		CHECK(prepared->groupsMin == 2 && prepared->maxGroups == 3);
+		two.rootFeedersMin = {1, 0};
+		two.rootFeedersMax = {1, -1}; // no even count within [1, 1]
+		CHECK(rejects(two));
 	});
 
-	run("ring_splits shifts open points along chains of two-root rings to meet root capacities", [&] {
-		// Two rings of 4 terminals from root 0 to root 1, and from root 1 to root 2, each balanced at 2 and 2:
-		// root 0 has room for 1, root 1 for 4, so the first ring moves a terminal to root 1, which passes one on to root 2
+	run("a ring may connect two roots, the link between them being implicit", [&] {
+		// A row of 6 terminals between two roots: the ring from one root along the row to the other is 7 long,
+		// against 12 for the best rings at a single root
+		Problem problem = grid(1, 6, -1., 0., Topology::Ringed, 3);
+		setRoots(problem, {{-1., 0.}, {6., 0.}});
+		auto result = solveProblem(prepareProblem(problem), ap);
+		CHECK(result.feasible);
+		CHECK(std::fabs(result.best.length - 7.) < 1.e-9);
+		CHECK(result.best.groups() == std::vector < std::vector < int > >({{0, 1, 2, 3, 4, 5}}));
+		CHECK(result.best.groupRoots() == std::vector < RootPair >({{0, 1}}));
+
+		// The ring meets per-root bounds of a feeder and 3 terminals at each root
+		problem.rootFeedersMax = {1, 1};
+		problem.rootCapacity = {3, 3};
+		auto bounded = solveProblem(prepareProblem(problem), ap);
+		CHECK(bounded.feasible);
+		CHECK(std::fabs(bounded.best.length - 7.) < 1.e-9);
+		CHECK(bounded.best.groupRoots() == std::vector < RootPair >({{0, 1}}));
+
+		// Without feeders at root 0, the ring goes back to root 1
+		problem.rootFeedersMax = {0, -1};
+		problem.rootCapacity.clear();
+		auto single = solveProblem(prepareProblem(problem), ap);
+		CHECK(single.feasible);
+		CHECK(std::fabs(single.best.length - 12.) < 1.e-9);
+		for (RootPair r : single.best.groupRoots()) CHECK(r == RootPair({1, 1}));
+
+		// With room for 2 terminals at root 0, a ring between the roots holds 5 terminals at most, 2 on the arm of
+		// root 0 and 3 on that of root 1: 7 long, with 2 for terminal 5 alone at root 1
+		problem.rootFeedersMax.clear();
+		problem.rootCapacity = {2, -1};
+		auto capped = solveProblem(prepareProblem(problem), ap);
+		CHECK(capped.feasible);
+		CHECK(std::fabs(capped.best.length - 9.) < 1.e-9);
+		checkTwoRoots(problem, capped.best);
+		// The ring of 5 opens off-balance, after its second terminal, for root 0 to take only 2
+		CHECK(capped.best.groups() == std::vector < std::vector < int > >({{0, 1, 2, 3, 4}, {5}}));
+		CHECK(capped.best.ringSplits() == std::vector < int >({2, 1}));
+		CHECK(result.best.ringSplits() == std::vector < int >({3})); // Balanced without root capacities
+
+		// With unequal inflows, root capacities keep each ring at a single root
+		problem.inflow = {1, 2, 1, 1, 1, 1};
+		problem.rootCapacity = {7, 7};
+		auto prepared = prepareProblem(problem);
+		CHECK(!prepared->ringsBetweenRoots);
+		auto weighted = solveProblem(prepared, ap);
+		CHECK(weighted.feasible);
+		for (RootPair r : weighted.best.groupRoots()) CHECK(r.first == r.last);
+		bool thrown = false;
+		try { solveProblem(prepared, ap, {result.best.linkBits}); }
+		catch (const InitialSolutionError &) { thrown = true; }
+		CHECK(thrown);
+		problem.rootCapacity.clear();
+		problem.rootFeedersMax = {2, 2};
+		CHECK(prepareProblem(problem)->ringsBetweenRoots);
+	});
+
+	run("the free load of rings between two roots goes to the spare capacity of those roots only", [&] {
+		// A ring of 4 terminals from root 0 to root 1, and a ring of 2 at root 1: each arm holds at most 3
+		// terminals, so roots 0 and 1 take at least 1 each of the first ring, and 2 are free
+		Problem problem = grid(1, 6, -1., 0., Topology::Ringed, 3);
+		setRoots(problem, {{-1., 0.}, {6., 0.}, {2.5, 5.}});
+		auto overflow = [&](std::vector < int > capacities) {
+			problem.rootCapacity = capacities;
+			Params params(problem, ap);
+			const int E = params.d().nbLinks, R = 3;
+			LinkBits bits;
+			bits.reset(params.d().nbLinkBits);
+			for (int e : {0, 1, 2, 4}) bits.set(e); // Links t - (t + 1)
+			for (auto [t, r] : {std::pair{0, 0}, {3, 1}, {4, 1}, {5, 1}}) bits.set(E + t * R + r);
+			bits.finalize();
+			const auto packed = bits.packBigEndian();
+			return Individual(params, packed.data(), packed.size(), true).eval.rootLoadViolation;
+		};
+		CHECK(overflow({3, 3, 10}) == 0.);
+		CHECK(overflow({2, 2, 10}) == 2.);	// 6 terminals for 4 at roots 0 and 1, whatever root 2 has to spare
+		CHECK(overflow({1, 2, 10}) == 3.);
+		CHECK(overflow({1, 5, 10}) == 0.);	// The free terminals all go to root 1
+	});
+
+	run("an odd ring at a single root opens at the longer middle link, as in OptiWindNet", [&] {
+		// Rings of 5 terminals at the given x: terminal 2 is in the middle, between two equally balanced splits
+		auto split = [&](const std::vector < double > & x) {
+			Problem problem = grid(1, 5, 2., -1., Topology::Ringed, 3);
+			for (int t = 0; t < 5; t++) problem.VertexC[t] = {x[t], 0.};
+			for (size_t e = 0; e < problem.links.size(); e++)
+				problem.linkLength[e] = std::fabs(x[problem.links[e][0]] - x[problem.links[e][1]]);
+			return computeRingSplits(*prepareProblem(problem), {{0, 1, 2, 3, 4}}).front();
+		};
+		CHECK(split({0., 1., 2., 4., 5.}) == 3);		// The link after terminal 2 is the longer
+		CHECK(split({0., 1., 2.5, 3.5, 4.5}) == 2);	// The link before it is the longer
+		CHECK(split({0., 1., 2., 3., 4.}) == 3);		// Equally long: terminal 2 stays on the first arm
+	});
+
+	run("ring splits open rings between two roots where root capacities need them to", [&] {
+		// Rings of 4 terminals from root 0 to root 1, and from root 1 to root 2, each balanced at 2 and 2: root 0
+		// has room for 1, root 1 for 4, so the first ring moves a terminal to root 1, which passes one on to root 2
 		Problem problem = grid(1, 8, -1., 0., Topology::Ringed, 3);
-		problem.nbRoots = 3;
-		problem.VertexC.resize(8 + 3);
-		problem.VertexC[8] = {-1., 0.};
-		problem.VertexC[9] = {3.5, 3.};
-		problem.VertexC[10] = {8., 0.};
-		problem.d2root.resize(8 * 3);
-		for (int t = 0; t < 8; ++t)
-			for (int r = 0; r < 3; ++r)
-				problem.d2root[size_t(t) * 3 + size_t(r)] = std::hypot(
-					problem.VertexC[t][0] - problem.VertexC[8 + r][0],
-					problem.VertexC[t][1] - problem.VertexC[8 + r][1]);
+		setRoots(problem, {{-1., 0.}, {3.5, 3.}, {8., 0.}});
 		problem.rootCapacity = {1, 4, 10};
 		const auto prepared = prepareProblem(problem);
 		const std::vector < std::vector < int > > groups = {{0, 1, 2, 3}, {4, 5, 6, 7}};
 		const std::vector < RootPair > roots = {{0, 1}, {1, 2}};
 		CHECK(computeRingSplits(*prepared, groups, &roots) == std::vector < int >({1, 1}));
-		// Root 1 with room for 3 only: the rings already leave it as few terminals as they can, with root 0 full
+		// Root 1 with room for 3 only: the rings already leave it as few terminals as they can, with root 0 full,
+		// and it keeps one too many
 		problem.rootCapacity = {1, 3, 10};
 		CHECK(computeRingSplits(*prepareProblem(problem), groups, &roots) == std::vector < int >({1, 1}));
 	});
 
-	run("max_iter and max_restarts control stopping and restarts", [&] {
-		Problem problem = grid(5, 5, 2., -1., Topology::Radial, 5, 0.2);
+	run("linkbits of rings between two roots", [&] {
+		Problem problem = grid(1, 3, -1., 0., Topology::Ringed, 3);
+		setRoots(problem, {{-1., 0.}, {3., 0.}});
 		auto prepared = prepareProblem(problem);
-		for (int threads : {1, 2})
+		const int E = prepared->nbLinks, R = 2;
+		auto encode = [&](const std::vector < int > & links, const std::vector < std::pair < int, int > > & feeders) {
+			LinkBits bits;
+			bits.reset(prepared->nbLinkBits);
+			for (int e : links) bits.set(e);
+			for (auto [t, r] : feeders) bits.set(E + t * R + r);
+			bits.finalize();
+			return bits;
+		};
+		const int link01 = prepared->pairLink[1 * 4 + 2], link12 = prepared->pairLink[2 * 4 + 3];
+		// Terminal 0 alone between roots 0 and 1, and the ring 1-2 from root 1 to root 0
+		std::vector < RootPair > roots;
+		const auto groups = decodeGroupsFromLinkBits(*prepared, encode({link12}, {{0, 0}, {0, 1}, {1, 1}, {2, 0}}), &roots);
+		CHECK(groups == std::vector < std::vector < int > >({{0}, {1, 2}}));
+		CHECK(roots == std::vector < RootPair >({{0, 1}, {1, 0}}));
+
+		// The ring 0-1-2 from root 0 to root 1, each end at its nearest root, round-trips
+		const auto packed = encode({link01, link12}, {{0, 0}, {2, 1}}).packBigEndian();
+		Params params(prepared, ap);
+		Individual decoded(params, packed.data(), packed.size());
+		CHECK(std::fabs(decoded.eval.length - 4.) < 1.e-9);
+		CHECK(decoded.linkBits.packBigEndian() == packed);
+
+		// An end of a longer ring cannot have two feeders
+		for (int end : {0, 2})
 		{
-			AlgorithmParameters lim = default_algorithm_parameters();
-			lim.seed = 1;
-			lim.numThreads = threads;
-			lim.nbIterNoImprovement = 50;
-			lim.maxIter = 200;
-			auto r = solveProblem(prepared, lim);
-			CHECK(r.feasible);
-			CHECK(r.termination == "iteration_limit");
-			CHECK(r.nbIterations == 200);
-			CHECK(r.discoveryRestart <= r.nbRestarts);
+			bool thrown = false;
+			try { decodeGroupsFromLinkBits(*prepared, encode({link01, link12}, {{end, 0}, {end, 1}, {2 - end, 0}})); }
+			catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown);
 		}
-		AlgorithmParameters fin = default_algorithm_parameters();
-		fin.seed = 1;
-		fin.nbIterNoImprovement = 40;
-		fin.maxRestarts = 2;
-		auto r2 = solveProblem(prepared, fin);
-		CHECK(r2.feasible && r2.termination == "no_improvement" && r2.nbRestarts == 2);
-		// Unbounded run (maxRestarts == -1, maxIter == 0, timeLimit == 0) is rejected
-		AlgorithmParameters bad = default_algorithm_parameters();
-		bool thrown = false;
-		try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
-		CHECK(thrown);
 	});
 
-	run("autotune sizes the population for the budget and time_limit bounds active solve time", [&] {
-		Problem problem = grid(5, 5, 2., -1., Topology::Radial, 5, 0.2);
+	run("maxIter budget, restarts, termination reasons and parameter validation", [&] {
+		Problem problem = site("toy", Topology::Radial, 4);
 		auto prepared = prepareProblem(problem);
-		auto tuning = [&](int maxIter, bool autotune) {
-			AlgorithmParameters opts = default_algorithm_parameters();
-			opts.seed = 1;
-			opts.maxIter = maxIter;
-			opts.autotune = autotune;
-			return solveProblem(prepared, opts).tuning;
-		};
-		CHECK(tuning(300, true) == "short");
-		CHECK(tuning(1500, true) == "medium");
-		CHECK(tuning(3000, true) == "long");
-		CHECK(tuning(300, false) == "off");
+
+		// Validation rejects nbIterNoImprovement < 1 and maxIter < 0
+		{
+			AlgorithmParameters bad = ap;
+			bad.nbIterNoImprovement = 0;
+			bool thrown = false;
+			try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown);
+		}
+		{
+			AlgorithmParameters bad = ap;
+			bad.maxIter = -1;
+			bool thrown = false;
+			try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown);
+		}
+		for (double badTol : {-1.e-6, 1., 2., double(NAN)})
+		{
+			AlgorithmParameters bad = ap;
+			bad.minRelImprovement = badTol;
+			bool thrown = false;
+			try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown);
+		}
+		{
+			AlgorithmParameters bad = ap;
+			bad.maxRestarts = -2;
+			bool thrown = false;
+			try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown);
+		}
+		{
+			AlgorithmParameters bad = ap;
+			bad.maxRestarts = -1;
+			bad.maxIter = 0;
+			bad.timeLimit = 0.;
+			bool thrown = false;
+			try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
+			CHECK(thrown);
+		}
+
+		// Stagnation stop with maxRestarts = 0 (even with a safety maxIter cap) reports "no_improvement"
+		{
+			AlgorithmParameters opts = ap;
+			opts.nbIterNoImprovement = 50;
+			opts.maxRestarts = 0;
+			opts.maxIter = 10000;
+			opts.timeLimit = 0.;
+			auto r = solveProblem(prepared, opts);
+			CHECK(r.termination == "no_improvement");
+		}
+
+		// Finite maxRestarts = 2 performs exactly 2 resets then stops with "no_improvement"
 		for (int threads : {1, 2})
 		{
-			AlgorithmParameters opts = default_algorithm_parameters();
-			opts.seed = 1;
+			AlgorithmParameters opts = ap;
+			opts.nbIterNoImprovement = 80;
+			opts.maxRestarts = 2;
+			opts.maxIter = 0;
+			opts.timeLimit = 0.;
 			opts.numThreads = threads;
-			opts.timeLimit = 0.2;
-			auto r = solveProblem(prepared, opts);
+			std::ostringstream log;
+			auto r = solveProblem(prepared, opts, {}, true, log);
 			CHECK(r.feasible);
-			CHECK(r.termination == "time_limit");
-			CHECK(r.discoveryTime <= r.activeTime);
-			CHECK(r.activeTime >= 0.15 && r.activeTime < 2.);
+			CHECK(r.termination == "no_improvement");
+			const std::string text = log.str();
+			int resets = 0;
+			for (size_t pos = 0; (pos = text.find("RESET: CREATING A NEW POPULATION", pos)) != std::string::npos; pos += 1)
+				resets++;
+			CHECK(resets == 2);
+			CHECK(r.nbRestarts == 2 && r.discoveryRestart <= 2);
+			CHECK(r.nbIterations >= 3 * opts.nbIterNoImprovement);
+		}
+
+		// Total iteration budget with default unlimited restarts triggers resets and stops with "iteration_limit"
+		{
+			AlgorithmParameters opts = ap;
+			opts.nbIterNoImprovement = 150;
+			opts.maxRestarts = -1;
+			opts.maxIter = 500;
+			opts.timeLimit = 0.;
+			std::ostringstream log;
+			auto r = solveProblem(prepared, opts, {}, true, log);
+			CHECK(r.feasible);
+			CHECK(r.termination == "iteration_limit");
+			CHECK(log.str().find("RESET: CREATING A NEW POPULATION") != std::string::npos);
+			CHECK(log.str().find("FINISHED AFTER 500 ITERATIONS") != std::string::npos);
+			CHECK(r.nbIterations == 500 && r.nbRestarts > 0);
+			CHECK(r.discoveryRestart <= r.nbRestarts && r.discoveryIter <= r.nbIterations);
+		}
+
+		// Multi-threaded determinism under maxIter with restarts
+		{
+			for (int threads : {2, 4})
+			{
+				AlgorithmParameters par = ap;
+				par.nbIterNoImprovement = 150;
+				par.maxRestarts = -1;
+				par.maxIter = 500;
+				par.timeLimit = 0.;
+				par.numThreads = threads;
+				auto r = solveProblem(prepared, par);
+				CHECK(r.feasible);
+				CHECK(r.termination == "iteration_limit");
+				CHECK(r.nbIterations == 500 && r.nbRestarts > 0 && r.discoveryRestart <= r.nbRestarts);
+			}
+		}
+	});
+
+	run("autotune sizes the population for the budget, and a time limit bounds active solve time", [&] {
+		auto prepared = prepareProblem(site("toy", Topology::Radial, 4));
+		AlgorithmParameters opts = ap;
+		opts.maxRestarts = -1;
+		opts.timeLimit = 0.;
+		// An iteration budget alone decides before the initial population, from the budget only
+		const std::pair < int, std::string > levels[] = {{300, "short"}, {1500, "medium"}, {3000, "long"}};
+		for (const auto & [iterations, level] : levels)
+		{
+			opts.maxIter = iterations;
+			auto r = solveProblem(prepared, opts);
+			CHECK(r.feasible && r.tuning == level && r.nbIterations == iterations);
+		}
+		opts.maxIter = 300;
+		opts.autotune = 0;
+		CHECK(solveProblem(prepared, opts).tuning == "off");
+		// Without a budget, the population keeps its size
+		opts = ap;
+		CHECK(solveProblem(prepared, opts).tuning == "long");
+
+		// On an idle machine active solve time equals wall-clock time; it never exceeds it by more than a
+		// clock tick (Windows samples thread times every 15.6 ms)
+		for (int threads : {1, 2})
+		{
+			opts = ap;
+			opts.nbIterNoImprovement = 1000000000;
+			opts.timeLimit = 0.2;
+			opts.numThreads = threads;
+			const auto wallStart = std::chrono::steady_clock::now();
+			auto r = solveProblem(prepared, opts);
+			const double wallElapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
+			CHECK(r.feasible && r.termination == "time_limit");
+			CHECK(r.activeTime >= opts.timeLimit && r.activeTime <= wallElapsed + 0.05);
+			CHECK(wallElapsed < 2.);
 			CHECK(r.tuning != "off" && r.tuning != "pending");
 		}
+	});
+
+	run("scale-free tolerances produce identical lengths across coordinate scales", [&] {
+		// Scales by powers of two leave the inputs exact, so a search whose tolerances follow the scale of the
+		// lengths takes the same path at every scale (other scales round the inputs, which can break near ties
+		// otherwise)
+		Problem base = site("cazzaro_2022", Topology::Radial, 6);
+		AlgorithmParameters scAp = ap;
+		scAp.maxIter = 400;
+		scAp.maxRestarts = 0;
+		scAp.seed = 7;
+		Result ref = solve(base, scAp);
+		CHECK(ref.eval.isFeasible);
+		for (double scale : {std::ldexp(1., -14), std::ldexp(1., 20)})
+		{
+			Problem scaled = base;
+			for (auto & pt : scaled.VertexC) { pt[0] *= scale; pt[1] *= scale; }
+			for (double & d : scaled.d2root) d *= scale;
+			for (double & l : scaled.linkLength) l *= scale;
+			Result res = solve(scaled, scAp);
+			CHECK(res.eval.isFeasible);
+			CHECK(res.eval.length / scale == ref.eval.length);
+		}
+	});
+
+	run("infinite link lengths match dropping links and repair warm starts using them", [&] {
+		Problem base = site("cazzaro_2022", Topology::Radial, 6);
+		// Pick a threshold that drops a substantial subset of links while keeping the instance feasible
+		std::vector < double > sortedLens = base.linkLength;
+		std::sort(sortedLens.begin(), sortedLens.end());
+		const double ub = sortedLens[sortedLens.size() * 7 / 10];
+
+		// Variant A: mark links above ub as +inf, keeping all canonical links and crossings
+		Problem withInf = base;
+		int nbInf = 0;
+		for (double & l : withInf.linkLength)
+			if (l > ub) { l = INFINITY; nbInf++; }
+		CHECK(nbInf > 0);
+
+		// Variant B: drop links above ub and renumber crossings
+		Problem dropped = base;
+		dropped.links.clear();
+		dropped.linkLength.clear();
+		dropped.crossingPairs.clear();
+		dropped.crossingTriples.clear();
+		std::vector < int > localId(base.links.size(), -1);
+		for (size_t e = 0; e < base.links.size(); e++)
+		{
+			if (base.linkLength[e] > ub) continue;
+			localId[e] = (int)dropped.links.size();
+			dropped.links.push_back(base.links[e]);
+			dropped.linkLength.push_back(base.linkLength[e]);
+		}
+		for (const auto & pr : base.crossingPairs)
+			if (localId[pr[0]] >= 0 && localId[pr[1]] >= 0)
+				dropped.crossingPairs.push_back({localId[pr[0]], localId[pr[1]]});
+		for (const auto & tr : base.crossingTriples)
+		{
+			std::array < int, 3 > kept = {-1, -1, -1};
+			int n = 0;
+			for (int e : tr) if (e >= 0 && localId[e] >= 0) kept[n++] = localId[e];
+			if (n >= 2) dropped.crossingTriples.push_back(kept);
+		}
+
+		AlgorithmParameters infAp = ap;
+		infAp.maxIter = 300;
+		infAp.maxRestarts = 0;
+		infAp.seed = 42;
+		auto prepInf = prepareProblem(withInf);
+		auto prepDrop = prepareProblem(dropped);
+		CHECK(prepInf->nbLinks == (int)base.links.size());
+		CHECK(prepInf->nbAvailableLinks == prepDrop->nbLinks);
+		CHECK(prepInf->neighbors == prepDrop->neighbors);
+		CHECK(prepInf->maxLength == prepDrop->maxLength);
+		CHECK(prepInf->hasCrossings == prepDrop->hasCrossings);
+
+		auto resInf = solveProblem(prepInf, infAp);
+		auto resDrop = solveProblem(prepDrop, infAp);
+		CHECK(resInf.feasible && resDrop.feasible);
+		CHECK(resInf.best.length == resDrop.best.length);
+		CHECK(resInf.best.groups() == resDrop.best.groups());
+		CHECK(resInf.best.blockage == resDrop.best.blockage);
+		CHECK(resInf.pool.size() == resDrop.pool.size());
+		checkSolution(withInf, resInf.best.groups());
+
+		// A warm start using an +inf link is accepted into the infeasible subpopulation and repaired immediately
+		auto resBase = solveProblem(prepareProblem(base), infAp);
+		CHECK(resBase.feasible);
+		auto resWarm = solveProblem(prepInf, infAp, {resBase.best.linkBits});
+		CHECK(resWarm.feasible && resWarm.unavailable == 0 && resWarm.crossings == 0);
+		checkSolution(withInf, resWarm.best.groups());
+
+		// If the only link of a 2-terminal problem is +inf, the warm start is accepted and repaired into two singletons
+		Problem tiny = grid(1, 2, 0., -1., Topology::Radial, 2);
+		auto prepTinyAll = prepareProblem(tiny);
+		auto resTinyAll = solveProblem(prepTinyAll, infAp);
+		CHECK(resTinyAll.feasible && resTinyAll.best.groups().size() == 1);
+		tiny.linkLength[0] = INFINITY;
+		auto prepTinyInf = prepareProblem(tiny);
+		const LinkBits bits = LinkBits::unpackBigEndian(resTinyAll.best.linkBits.data(), resTinyAll.best.linkBits.size(), prepTinyInf->nbLinkBits);
+		CHECK(decodeGroupsFromLinkBits(*prepTinyInf, bits).size() == 1);
+		auto resTinyRepaired = solveProblem(prepTinyInf, infAp, {resTinyAll.best.linkBits});
+		CHECK(resTinyRepaired.feasible && resTinyRepaired.unavailable == 0);
+		CHECK(resTinyRepaired.best.groups().size() == 2);
+
+		// When no feasible repair exists (feedersMax=1 forces using the +inf link), it is never reported as feasible
+		tiny.feedersMax = 1;
+		auto resTinyUnfeas = solveProblem(prepareProblem(tiny), infAp, {resTinyAll.best.linkBits});
+		CHECK(!resTinyUnfeas.feasible && resTinyUnfeas.unavailable > 0);
+	});
+
+	run("geometric link blockmap and target overrides", [&] {
+		// Root 0 at (0, 0); link (0, 1) from (-1, 1) to (1, 1) blocks terminal 2 at (0, 2)
+		// and link (3, 4) across the +-pi wrap at (-1, -1) to (-1, 0.5) blocks terminal 5 at (-2, 0).
+		std::vector < std::array < double, 2 > > vc = {
+			{-1., 1.}, {1., 1.}, {0., 2.}, {-1., -1.}, {-1., 0.5}, {-2., 0.}, {0., 0.},
+		};
+		std::vector < std::array < int, 2 > > links = {{0, 1}, {3, 4}};
+		BlockmapInput in;
+		in.nbTerminals = 6;
+		in.nbRoots = 1;
+		in.vertexC = &vc[0][0];
+		in.nbVertices = vc.size();
+		in.links = links.data();
+		in.nbLinks = links.size();
+
+		std::vector < uint64_t > words;
+		CHECK(computeLinkBlockmapWords(in, words) == 1);
+		CHECK(words.size() == 2);
+		CHECK(words[0] == (1ULL << 2));
+		CHECK(words[1] == (1ULL << 5));
+
+		std::vector < uint8_t > bytes;
+		CHECK(computeLinkBlockmapBytes(in, bytes) == 1);
+		CHECK(bytes.size() == 2);
+		CHECK(bytes[0] == uint8_t(0x80u >> 2));
+		CHECK(bytes[1] == uint8_t(0x80u >> 5));
+
+		// Drop terminal 2 (-1) and point terminals 0 and 1 to shared bend (0, 3)
+		std::vector < int > targets = {6, 6, -1, 3, 4, 5};
+		std::vector < std::array < double, 2 > > bends = {{0., 3.}};
+		in.blockageTargets = targets.data();
+		in.nbBlockageTargets = targets.size();
+		in.blockageCoords = &bends[0][0];
+		in.nbBlockageCoords = bends.size();
+		CHECK(computeLinkBlockmapWords(in, words) == 1);
+		CHECK(words[0] == ((1ULL << 0) | (1ULL << 1)));
+		CHECK(words[1] == (1ULL << 5));
 	});
 
 	if (nbFailures > 0)

@@ -13,20 +13,19 @@ import pytest
 
 import hgszerox
 
-from .grid import grid
+from . import instances
 
 SEEDS = range(1, 9)
-PROBLEM = grid(6, 6, (2.5, -1.0), 0.2)
+PROBLEM = instances.load('cazzaro_2022')
 
 
 def solve(seed, **kwargs):
-    # nb_iter_no_improvement with max_restarts=0 keeps each run deterministic.
-    VertexC, d2root, links, link_length, crossing_pairs = PROBLEM
+    # nb_iter_no_improvement with max_restarts=0 and time_limit=0 keeps each run deterministic.
     lines = []
     solution = hgszerox.solve(
-        VertexC, d2root, links, link_length, crossing_pairs=crossing_pairs, capacity=6,
-        seed=seed, nb_iter_no_improvement=300, max_restarts=0,
-        verbose=True, log_callback=lines.append, **kwargs,
+        **PROBLEM, capacity=6,
+        seed=seed, nb_iter_no_improvement=300, max_restarts=0, verbose=True,
+        log_callback=lines.append, **kwargs,
     )
     return solution, ''.join(lines)
 
@@ -77,22 +76,33 @@ def test_concurrent_pool_reads():
 
 
 def test_num_threads_must_be_positive():
-    VertexC, d2root, links, link_length, crossing_pairs = PROBLEM
     with pytest.raises(ValueError):
         hgszerox.solve(
-            VertexC, d2root, links, link_length, crossing_pairs=crossing_pairs,
-            capacity=6, nb_iter_no_improvement=10, max_restarts=0, num_threads=0,
+            **PROBLEM, capacity=6, nb_iter_no_improvement=10, max_restarts=0, num_threads=0,
         )
 
 
-def test_threaded_time_limit_is_wall_clock():
-    VertexC, d2root, links, link_length, crossing_pairs = PROBLEM
+@pytest.mark.parametrize('threads', [2, 4])
+def test_worker_threads_with_max_iter_and_restarts(threads):
+    sol = hgszerox.solve(
+        **PROBLEM, capacity=6, seed=1, nb_iter_no_improvement=150, max_iter=500,
+        time_limit=0.0, num_threads=threads,
+    )
+    assert sol.feasible
+    assert sol.termination == 'iteration_limit'
+
+
+@pytest.mark.parametrize('threads', [1, 2])
+def test_time_limit_bounds_active_solve_time(threads):
     start = time.monotonic()
-    hgszerox.solve(
-        VertexC, d2root, links, link_length, crossing_pairs=crossing_pairs,
-        capacity=6, seed=1, nb_iter_no_improvement=10**9, time_limit=0.5, num_threads=2,
+    sol = hgszerox.solve(
+        **PROBLEM, capacity=6, seed=1, nb_iter_no_improvement=10**9, time_limit=0.5,
+        num_threads=threads,
     )
     elapsed = time.monotonic() - start
-    # Measured as CPU time of the calling thread, which mostly waits on the
-    # workers, this limit would be reached far later.
+    assert sol.termination == 'time_limit'
+    assert sol.time >= 0.5
+    # On an idle machine active solve time equals wall-clock time; it never exceeds
+    # it by more than a clock tick (Windows samples thread times every 15.6 ms)
+    assert sol.time <= elapsed + 0.05
     assert 0.4 < elapsed < 3.0
