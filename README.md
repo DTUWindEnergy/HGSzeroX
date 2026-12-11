@@ -53,7 +53,8 @@ conflict_pairs = np.array([[7, 8]])  # links 0-4 and 1-3 cross
 
 solution = hgszerox.solve(
     VertexC, d2root, links, link_length,
-    conflict_pairs=conflict_pairs, capacity=3, time_limit=1.0, seed=1,
+    crossing_pairs=crossing_pairs, crossing_triples=crossing_triples,
+    capacity=3, time_limit=1.0, seed=1,
 )
 print(solution.length, solution.groups)
 for entry in solution.pool:
@@ -67,7 +68,7 @@ For several seeds or time budgets on the same instance, prepare the problem once
 ```python
 problem = hgszerox.prepare_problem(
     VertexC, d2root, links, link_length,
-    conflict_pairs=conflict_pairs, capacity=3,
+    crossing_pairs=crossing_pairs, crossing_triples=crossing_triples, capacity=3,
 )
 solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for seed in (1, 2)]
 ```
@@ -75,7 +76,7 @@ solutions = [hgszerox.solve_prepared(problem, seed=seed, time_limit=1.0) for see
 ### Representation details
 
 - **`d2root` & multi-root**: pass a 1D `(T,)` array for a single root (`VertexC` of shape `(T + 1, 2)`), or a 2D `(T, R)` array for `R` roots (`VertexC` of shape `(T + R, 2)` with roots in the last `R` rows). `group_roots` gives the 0-based root index of each group in `groups`.
-- **`conflict_pairs`**: `(N, 2)` array of mutually exclusive indices into `links`.
+- **Crossings**, as OptiWindNet models them: a link of the Delaunay triangulation crosses only the diagonal of the quadrilateral around it, and the diagonals across the sides of a triangle cross each other inside it. Pass `crossing_pairs` of shape `(P, 2)` (each link in at most one pair) and `crossing_triples` of shape `(Q, 3)` (`-1` for a missing member, each link in at most two triples); no two links may cross in more than one pair or triple.
 - **`linkbits`**: packed big-endian `bytes` (`E` terminal-link bits followed by `T * R` feeder bits in terminal-major order `E + t * R + r`, with valid bit count `n_link_bits`) exposed on feasible `Solution` and `PoolEntry` objects. `groups`, `group_roots`, and `ring_splits` are decoded lazily on first access.
 - **Rings (`topology='ringed'`)**: each arm of a ring has capacity `capacity` (total load up to `2 * capacity`). For rings with unequal terminal inflows, `capacity` bounds the load on each side of the open point. `ring_splits` gives where each ring opens, as the number of terminals on the first arm of the corresponding `groups`: where the arm loads balance best, except that under root capacities rings between two roots open off-balance where the capacities need them to. Of two equally balanced open points, a ring between two roots leaves the larger arm on the lower-index root, and a ring at a single root opens at the longer link, as OptiWindNet does.
 

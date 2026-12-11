@@ -15,7 +15,7 @@ def test_solution_uses_available_links_without_crossings(topology):
     VertexC, d2root, links, link_length, crossings = grid(6, 7, ROOT, 0.2)
     capacity = 5
     solution = hgszerox.solve(
-        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        VertexC, d2root, links, link_length, crossing_pairs=crossings,
         capacity=capacity, topology=topology, seed=1,
         nb_iter_no_improvement=1000, max_restarts=0,
     )
@@ -28,7 +28,7 @@ def test_solution_uses_available_links_without_crossings(topology):
 def test_radial_subtrees_start_from_the_shorter_feeder():
     VertexC, d2root, links, link_length, crossings = grid(4, 5, ROOT)
     solution = hgszerox.solve(VertexC, d2root, links, link_length,
-                               conflict_pairs=crossings, capacity=4, seed=1,
+                               crossing_pairs=crossings, capacity=4, seed=1,
                                nb_iter_no_improvement=500, max_restarts=0)
     for group in solution.groups:
         assert d2root[group[0]] <= d2root[group[-1]]
@@ -39,7 +39,7 @@ def test_pool_keeps_the_solutions_few_others_dominate(depth):
     VertexC, d2root, links, link_length, crossings = grid(6, 6, ROOT, 0.1)
     blockage = np.random.default_rng(1).integers(0, 20, len(links))
     solution = hgszerox.solve(
-        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        VertexC, d2root, links, link_length, crossing_pairs=crossings,
         link_blockage=blockage, capacity=5, seed=1,
         nb_iter_no_improvement=1000, max_restarts=0, pool_size=10,
         pool_depth=depth,
@@ -65,7 +65,7 @@ def test_pool_keeps_the_solutions_few_others_dominate(depth):
 def test_bounds_on_groups_and_loads():
     VertexC, d2root, links, link_length, crossings = grid(5, 5, ROOT, 0.3, seed=7)
     solution = hgszerox.solve(
-        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        VertexC, d2root, links, link_length, crossing_pairs=crossings,
         capacity=5, balanced=True, feeders_lb=5, feeders_ub=5, seed=1,
         nb_iter_no_improvement=1000, max_restarts=0,
     )
@@ -77,7 +77,7 @@ def test_bounds_on_groups_and_loads():
 def test_unequal_inflow():
     VertexC, d2root, links, link_length, crossings = grid(4, 5, ROOT)
     inflow = [1 + t % 3 for t in range(20)]
-    solution = hgszerox.solve(VertexC, d2root, links, link_length, conflict_pairs=crossings,
+    solution = hgszerox.solve(VertexC, d2root, links, link_length, crossing_pairs=crossings,
                                inflow=inflow, capacity=7, seed=1,
                                nb_iter_no_improvement=500, max_restarts=0)
     check(solution.groups, d2root, links, link_length, crossings,
@@ -89,7 +89,7 @@ def test_terminal_without_feeder_is_inside_its_subtree():
     d2root = d2root.copy()
     d2root[[0, 4, 8, 12]] = np.inf
     solution = hgszerox.solve(VertexC, d2root, links, link_length,
-                               conflict_pairs=crossings, capacity=6, seed=1,
+                               crossing_pairs=crossings, capacity=6, seed=1,
                                nb_iter_no_improvement=500, max_restarts=0)
     assert solution.feasible
     assert np.isfinite(check(solution.groups, d2root, links, link_length, crossings,
@@ -99,7 +99,7 @@ def test_terminal_without_feeder_is_inside_its_subtree():
 def test_initial_solutions_are_validated():
     VertexC, d2root, links, link_length, crossings = grid(2, 3, (1.0, -1.0))
     kwargs = {
-        'conflict_pairs': crossings, 'capacity': 3, 'seed': 1,
+        'crossing_pairs': crossings, 'capacity': 3, 'seed': 1,
         'nb_iter_no_improvement': 100, 'max_restarts': 0,
     }
     solution = hgszerox.solve(VertexC, d2root, links, link_length,
@@ -120,7 +120,7 @@ def test_initial_solutions_are_validated():
 def test_ring_feeder_bounds_round_to_even_counts():
     VertexC, d2root, links, link_length, crossings = grid(2, 4, ROOT)
     kwargs = {
-        'conflict_pairs': crossings, 'capacity': 4, 'topology': 'ringed',
+        'crossing_pairs': crossings, 'capacity': 4, 'topology': 'ringed',
         'seed': 1, 'nb_iter_no_improvement': 100, 'max_restarts': 0,
     }
     solution = hgszerox.solve(VertexC, d2root, links, link_length,
@@ -140,7 +140,7 @@ def test_malformed_problems_are_rejected():
         )
     with pytest.raises(ValueError, match='crossing'):
         hgszerox.solve(VertexC, d2root, links, link_length, capacity=2,
-                        conflict_pairs=[[0, 99]])
+                        crossing_pairs=[[0, 99]])
     with pytest.raises(ValueError, match='topology'):
         hgszerox.solve(VertexC, d2root, links, link_length, capacity=2,
                         topology='branched')
@@ -215,7 +215,7 @@ def test_seed_with_only_crossings_survives_as_fallback():
         [1.0, 1.0],
         capacity=2,
         feeders_ub=2,
-        conflict_pairs=[[0, 1]],
+        crossing_pairs=[[0, 1]],
         initial_solutions=[[[0, 2], [1, 3]]],
         allow_infeasible_initial=True,
         time_limit=1e-12,
@@ -264,7 +264,7 @@ def test_linkbits_export_and_warmstart_roundtrip(topology):
     VertexC, d2root, links, link_length, crossings = grid(4, 5, ROOT, 0.1)
     cap = 5
     p = hgszerox.prepare_problem(
-        VertexC, d2root, links, link_length, conflict_pairs=crossings,
+        VertexC, d2root, links, link_length, crossing_pairs=crossings,
         capacity=cap, topology=topology,
     )
     assert p.n_link_bits == len(links) + len(d2root)
@@ -299,7 +299,7 @@ def test_multi_root_solve_and_linkbits_roundtrip(topology):
         vc_mr[:T, 1:2] - roots[:, 1],
     )
     p = hgszerox.prepare_problem(
-        vc_mr, d2root, links, link_length, conflict_pairs=crossings,
+        vc_mr, d2root, links, link_length, crossing_pairs=crossings,
         capacity=4, topology=topology,
     )
     assert p.nb_roots == 2
@@ -346,7 +346,7 @@ def test_multi_root_per_root_bounds(topology):
     )
     fpg = 2 if topology == 'ringed' else 1
     sol = hgszerox.solve(
-        vc_mr, d2root, links, link_length, conflict_pairs=crossings,
+        vc_mr, d2root, links, link_length, crossing_pairs=crossings,
         capacity=4, topology=topology,
         root_feeders_lb=[0, 2 * fpg],
         root_feeders_ub=[2 * fpg, None],

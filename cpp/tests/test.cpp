@@ -72,7 +72,7 @@ static Problem grid(int rows, int cols, double rootX, double rootY, Topology top
 				const bool keep1 = uniform(rng) >= dropRate, keep2 = uniform(rng) >= dropRate;
 				int d1 = keep1 ? addLink(id(r, c), id(r + 1, c + 1)) : -1;
 				int d2 = keep2 ? addLink(id(r, c + 1), id(r + 1, c)) : -1;
-				if (d1 >= 0 && d2 >= 0) problem.conflictPairs.push_back({d1, d2});
+				if (d1 >= 0 && d2 >= 0) problem.crossingPairs.push_back({d1, d2});
 			}
 		}
 	problem.capacity = capacity;
@@ -149,8 +149,14 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 	const int feeders = (problem.topology == Topology::Ringed ? 2 : 1) * (int)groups.size();
 	CHECK(feeders >= problem.feedersMin);
 	CHECK(problem.feedersMax < 0 || feeders <= problem.feedersMax);
-	for (const auto & pair : problem.conflictPairs)
+	for (const auto & pair : problem.crossingPairs)
 		CHECK(!(used.count(pair[0]) && used.count(pair[1]))); // no crossings
+	for (const auto & triple : problem.crossingTriples)
+	{
+		int nb = 0;
+		for (int e : triple) if (e >= 0 && used.count(e)) nb++;
+		CHECK(nb <= 1);
+	}
 	return length;
 }
 
@@ -307,7 +313,7 @@ int main()
 		Problem base = grid(2, 2, 0.5, -1., Topology::Radial, 2);
 		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
 		p = base; p.links.push_back({0, 1}); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated link
-		p = base; p.conflictPairs.push_back({0, 99}); CHECK(rejects(p));
+		p = base; p.crossingPairs.push_back({0, 99}); CHECK(rejects(p));
 		p = base; p.feedersMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
 		p = base; p.VertexC.pop_back(); CHECK(rejects(p));
 		p = base; p.inflow = {1, 1, 3, 1}; CHECK(rejects(p)); // inflow above the group load
@@ -331,7 +337,7 @@ int main()
 		problem.links.clear();
 		problem.linkLength.clear();
 		problem.linkBlockage.clear();
-		problem.conflictPairs.clear();
+		problem.crossingPairs.clear();
 		auto prepared = prepareProblem(problem);
 		problem.d2root.assign(7, INFINITY);
 		for (int threads : {1, 2})
@@ -396,32 +402,27 @@ int main()
 		}
 	});
 
-	run("dense conflict graph uses bitset mask path accurately", [&] {
-		Problem problem = grid(5, 6, 2.5, -1., Topology::Radial, 6, 0.);
-		// Add many synthetic conflicts so avgDeg >> 12 and dense mask activates
-		const int E = (int)problem.links.size();
-		for (int e = 0; e < E; ++e)
-			for (int d = 3; d <= 20; ++d)
-				if (e + d < E) problem.conflictPairs.push_back({e, e + d});
+	run("crossing triples count pairwise crossings and validate structure", [&] {
+		Problem problem = grid(1, 6, 2.5, -2., Topology::Radial, 6);
+		problem.links = {{0, 1}, {2, 3}, {4, 5}, {1, 2}, {3, 4}};
+		problem.linkLength = {1., 1., 1., 1., 1.};
+		problem.linkBlockage.clear();
+		problem.crossingPairs = {{0, 3}};
+		problem.crossingTriples = {{0, 1, 2}, {2, 4, -1}};
 		auto prepared = prepareProblem(problem);
-		CHECK(prepared->conflictMaskWords > 0);
 		Params params(prepared, ap);
-		Individual indiv(params);
-		Split split(params);
-		split.generalSplit(indiv, params.maxGroups, params.ran, true);
-		const int counted = indiv.ensureCrossings(params);
-		// Cross-check against direct pair scan
-		std::set<int> used;
-		for (const auto & g : indiv.chromR)
-			for (size_t k = 1; k < g.size(); ++k)
-			{
-				int e = params.pairLink(g[k - 1], g[k]);
-				if (e >= 0) used.insert(e);
-			}
-		std::set<std::pair<int,int>> expected;
-		for (auto [e, f] : problem.conflictPairs)
-			if (used.count(e) && used.count(f)) expected.insert({std::min(e, f), std::max(e, f)});
-		CHECK(counted == (int)expected.size());
+		// Using links 0, 1, 2 (a full triple: 3 crossings) plus 3 (pair with 0: +1) and 4 (triple with 2: +1) = 5 crossings
+		Individual indiv(params, {{0, 1, 2, 3, 4, 5}}, true);
+		CHECK(indiv.eval.nbCrossings == 5);
+		// Reject link in two pairs, three triples, or crossing twice
+		auto rejects = [&](Problem p) {
+			try { prepareProblem(p); } catch (const std::invalid_argument &) { return true; }
+			return false;
+		};
+		Problem bad = problem; bad.crossingPairs.push_back({0, 4}); CHECK(rejects(bad));
+		bad = problem; bad.crossingTriples.push_back({2, 3, -1}); CHECK(rejects(bad));
+		bad = problem; bad.crossingTriples.push_back({0, 3, -1}); CHECK(rejects(bad));
+		bad = problem; bad.crossingTriples.push_back({4, -1, -1}); CHECK(rejects(bad));
 	});
 
 	run("scale-free tolerances produce identical relative lengths across coordinate scales", [&] {

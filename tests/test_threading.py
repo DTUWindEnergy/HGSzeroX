@@ -21,10 +21,10 @@ PROBLEM = grid(6, 6, (2.5, -1.0), 0.2)
 
 def solve(seed, **kwargs):
     # nb_iter_no_improvement with max_restarts=0 keeps each run deterministic.
-    VertexC, d2root, links, link_length, conflict_pairs = PROBLEM
+    VertexC, d2root, links, link_length, crossing_pairs = PROBLEM
     lines = []
     solution = hgszerox.solve(
-        VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs, capacity=6,
+        VertexC, d2root, links, link_length, crossing_pairs=crossing_pairs, capacity=6,
         seed=seed, nb_iter_no_improvement=300, max_restarts=0,
         verbose=True, log_callback=lines.append, **kwargs,
     )
@@ -77,19 +77,19 @@ def test_concurrent_pool_reads():
 
 
 def test_num_threads_must_be_positive():
-    VertexC, d2root, links, link_length, conflict_pairs = PROBLEM
+    VertexC, d2root, links, link_length, crossing_pairs = PROBLEM
     with pytest.raises(ValueError):
         hgszerox.solve(
-            VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs,
+            VertexC, d2root, links, link_length, crossing_pairs=crossing_pairs,
             capacity=6, nb_iter_no_improvement=10, max_restarts=0, num_threads=0,
         )
 
 
 def test_threaded_time_limit_is_wall_clock():
-    VertexC, d2root, links, link_length, conflict_pairs = PROBLEM
+    VertexC, d2root, links, link_length, crossing_pairs = PROBLEM
     start = time.monotonic()
     hgszerox.solve(
-        VertexC, d2root, links, link_length, conflict_pairs=conflict_pairs,
+        VertexC, d2root, links, link_length, crossing_pairs=crossing_pairs,
         capacity=6, seed=1, nb_iter_no_improvement=10**9, time_limit=0.5, num_threads=2,
     )
     elapsed = time.monotonic() - start

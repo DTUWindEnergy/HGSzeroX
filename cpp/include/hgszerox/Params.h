@@ -62,7 +62,11 @@ struct Problem
 	std::vector < std::array < int, 2 > > links;		// Available links, as pairs of terminals
 	std::vector < double > linkLength;					// Length of each link
 	std::vector < double > linkBlockage;				// Blockage of each link (empty if none): see Population::getFeasiblePool
-	std::vector<std::array<int, 2>> conflictPairs;       // Pairwise conflicts indexed by link row
+	// Crossings, as OptiWindNet models them: a link of the Delaunay triangulation crosses only the diagonal of the
+	// quadrilateral around it, and the diagonals across the sides of a triangle cross each other inside it
+	std::vector < std::array < int, 2 > > crossingPairs;	// Links that cross, each link in at most one pair (a Delaunay link and its diagonal)
+	std::vector < std::array < int, 3 > > crossingTriples;	// Links that cross pairwise, -1 for a missing member, each link in at most
+															// two triples (the diagonals across the sides of a triangle)
 	std::vector < int > inflow;							// Inflow (load) of each terminal (empty if one each)
 	int capacity = 0;									// Maximum load of a radial subtree or of each arm of a ring
 	bool balanced = false;								// Keep group loads within [floor(T / g), ceil(T / g)] (unit inflows only)
@@ -128,13 +132,35 @@ struct ProblemData
 
 	std::vector < int > linkU, linkV;					// Internal indices of the ends of each link
 	std::vector < double > linkBlockage;
-	std::vector < int > conflictStart;					// Symmetric CSR of crossing links (for LocalSearch)
-	std::vector < int > conflicts;
-	std::vector < int > evalConflictStart;				// Oriented half-CSR for evaluateCompleteCost (each conflict stored once on the higher-(degree, length, id) end)
-	std::vector < int > evalConflicts;
-	int conflictMaskWords = 0;							// Non-zero only on dense conflict graphs: words per upper-triangular row
-	std::vector < uint64_t > conflictMaskUpper;			// [e * conflictMaskWords + w] upper-triangular bitset of conflicts of link e
-	std::vector < int > conflictMaskLastWord;			// [e] highest non-zero word index in conflictMaskUpper row e (-1 if none)
+	// Crossings: a link crosses at most its mate and the other members of two triples, so at most five links
+	std::vector < int > crossMate;						// [e] Link crossing e in a crossing pair (-1 if none)
+	std::vector < std::array < int, 2 > > linkTriples;	// [e] Crossing triples of link e (-1 padded, the first slot filled first)
+	std::vector < std::array < int, 3 > > triples;		// [q] Links of crossing triple q (-1 padded, the missing member last)
+
+	// Whether link e crosses any link
+	bool hasCrossing(int e) const { return crossMate[e] >= 0 || linkTriples[e][0] >= 0; }
+
+	// Whether links e and f cross: they are mates or share a triple (two links share at most one)
+	bool isCrossing(int e, int f) const
+	{
+		if (crossMate[e] == f) return true;
+		const auto & te = linkTriples[e];
+		const auto & tf = linkTriples[f];
+		return (te[0] >= 0 && (te[0] == tf[0] || te[0] == tf[1])) || (te[1] >= 0 && (te[1] == tf[0] || te[1] == tf[1]));
+	}
+
+	// Calls visit(f) for each link f crossing link e, each once
+	template < class Visit >
+	void forEachCrossing(int e, Visit && visit) const
+	{
+		if (crossMate[e] >= 0) visit(crossMate[e]);
+		for (int q : linkTriples[e])
+		{
+			if (q < 0) break;
+			for (int f : triples[q])
+				if (f >= 0 && f != e) visit(f);
+		}
+	}
 
 	std::vector < std::vector < int > > neighbors;		// [i] Terminals linked to i, by increasing index
 };

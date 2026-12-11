@@ -585,11 +585,7 @@ int LocalSearch::crossingDelta(const LinkChange & change) const
 	const ProblemData & data = params.d();
 	int removed[8], added[8], nbRemoved, nbAdded;
 	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nbRemoved, added, nbAdded);
-	auto isCrossing = [&](int e, int f) {
-		const int beg = data.conflictStart[e], end = data.conflictStart[e + 1];
-		if (beg == end) return false;
-		return std::binary_search(data.conflicts.begin() + beg, data.conflicts.begin() + end, f);
-	};
+	auto isCrossing = [&](int e, int f) { return data.isCrossing(e, f); };
 	int delta = 0;
 	if (currentCrossings > 0)
 	{
@@ -606,7 +602,7 @@ int LocalSearch::crossingDelta(const LinkChange & change) const
 	for (int a = 0; a < nbAdded; a++)
 	{
 		const int ea = added[a];
-		if (data.conflictStart[ea] == data.conflictStart[ea + 1]) continue;
+		if (!data.hasCrossing(ea)) continue;
 		delta += crossCount[ea];
 		if (crossCount[ea] > 0)
 		{
@@ -622,16 +618,14 @@ int LocalSearch::crossingDelta(const LinkChange & change) const
 void LocalSearch::activateLink(int e, int sign, bool markAffected)
 {
 	const ProblemData & data = params.d();
-	for (int k = data.conflictStart[e]; k < data.conflictStart[e + 1]; k++)
-	{
-		const int f = data.conflicts[k];
+	data.forEachCrossing(e, [&](int f) {
 		crossCount[f] += sign;
 		if (markAffected)
 		{
 			terminals[data.linkU[f]].route->whenLastModified = nbMoves;
 			terminals[data.linkV[f]].route->whenLastModified = nbMoves;
 		}
-	}
+	});
 }
 
 void LocalSearch::applyLinkChange(const LinkChange & change)
@@ -1756,11 +1750,9 @@ double LocalSearch::penalizedCostFromScratch() const
 	{
 		const int e = (next[i] == 0) ? -1 : linkOf(i, next[i]);
 		if (e < 0) continue;
-		for (int k = data.conflictStart[e]; k < data.conflictStart[e + 1]; k++)
-		{
-			const int f = data.conflicts[k];
+		data.forEachCrossing(e, [&](int f) {
 			if (next[data.linkU[f]] == data.linkV[f] || next[data.linkV[f]] == data.linkU[f]) crossingEnds++;
-		}
+		});
 	}
 	if (currentCrossings != crossingEnds / 2)
 		throw std::logic_error("Incremental crossing count drifted: tracked " + std::to_string(currentCrossings)

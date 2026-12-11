@@ -99,7 +99,6 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 	linkBits.reset(data.nbLinkBits);
 
 	const bool needScan = data.hasCrossings && knownCrossings == EvalIndiv::UNKNOWN_CROSSINGS;
-	const bool useDenseMask = data.conflictMaskWords > 0;
 	int activeStack[512];
 	std::vector<int> activeHeap;
 	int * activePtr = activeStack;
@@ -129,8 +128,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			{
 				eval.blockage += data.linkBlockage[e];
 				linkBits.set(e);
-				if (needScan && (useDenseMask ? (data.conflictMaskLastWord[e] >= 0) : (data.evalConflictStart[e] < data.evalConflictStart[e + 1])))
-					activePtr[nbActive++] = e;
+				if (needScan && data.hasCrossing(e)) activePtr[nbActive++] = e;
 			}
 			else
 				eval.nbUnavailable++;
@@ -222,28 +220,12 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		eval.nbCrossings = EvalIndiv::UNKNOWN_CROSSINGS;
 	else
 	{
+		// Each crossing counted once, at its lower link: a triple with u links used counts their u(u-1)/2 crossings
 		int count = 0;
-		if (useDenseMask)
+		for (int idx = 0; idx < nbActive; ++idx)
 		{
-			const int W = data.conflictMaskWords;
-			const uint64_t * bits = linkBits.words.data();
-			for (int idx = 0; idx < nbActive; ++idx)
-			{
-				const int e = activePtr[idx];
-				const uint64_t * row = data.conflictMaskUpper.data() + size_t(e) * size_t(W);
-				const int lastW = data.conflictMaskLastWord[e];
-				for (int w = e >> 6; w <= lastW; ++w)
-					count += LinkBits::popcnt64(bits[w] & row[w]);
-			}
-		}
-		else
-		{
-			for (int idx = 0; idx < nbActive; ++idx)
-			{
-				const int e = activePtr[idx];
-				for (int k = data.evalConflictStart[e]; k < data.evalConflictStart[e + 1]; ++k)
-					count += linkBits.test(data.evalConflicts[k]);
-			}
+			const int e = activePtr[idx];
+			data.forEachCrossing(e, [&](int f) { if (f > e && linkBits.test(f)) count++; });
 		}
 		eval.nbCrossings = count;
 	}
@@ -274,12 +256,10 @@ int Individual::ensureCrossings(const Params & params)
 		{
 			const int e = params.pairLink(group[k - 1], group[k]);
 			if (e < 0) continue;
-			for (int c = data.evalConflictStart[e]; c < data.evalConflictStart[e + 1]; ++c)
-			{
-				const int f = data.evalConflicts[c];
+			data.forEachCrossing(e, [&](int f) {
 				const int u = data.linkU[f], v = data.linkV[f];
-				if (successors[u] == v || successors[v] == u) count++;
-			}
+				if (f > e && (successors[u] == v || successors[v] == u)) count++;
+			});
 		}
 	}
 	eval.nbCrossings = count;

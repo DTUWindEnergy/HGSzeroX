@@ -137,57 +137,53 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		D.maxLength = std::max<double>(D.maxLength, length);
 	}
 
-	// Crossings: pairwise mutually exclusive links
-	std::vector < std::set < int > > conflictSets(E);
-	for (const auto & pair : problem.conflictPairs)
+	// Crossings: each link in at most one pair and two triples, and no two links crossing twice
+	D.crossMate.assign(E, -1);
+	D.linkTriples.assign(E, {-1, -1});
+	auto checkLink = [&](int e) {
+		if (e < 0 || e >= E) throw std::invalid_argument("A crossing refers to an unknown link " + std::to_string(e) + ".");
+	};
+	auto linkPair = [](int e, int f) { return "Links " + std::to_string(e) + " and " + std::to_string(f); };
+	for (const auto & [e, f] : problem.crossingPairs)
 	{
-		const auto [e, f] = pair;
-		if (e < 0 || e >= E || f < 0 || f >= E) throw std::invalid_argument("A crossing refers to an unknown link.");
-		if (e != f) { conflictSets[e].insert(f); conflictSets[f].insert(e); }
+		checkLink(e);
+		checkLink(f);
+		if (e == f) throw std::invalid_argument("A crossing pair repeats link " + std::to_string(e) + ".");
+		for (int g : {e, f})
+			if (D.crossMate[g] >= 0) throw std::invalid_argument("Link " + std::to_string(g) + " is in more than one crossing pair.");
+		D.crossMate[e] = f;
+		D.crossMate[f] = e;
 	}
-	D.conflictStart.assign(E + 1, 0);
-	for (int e = 0; e < E; e++) D.conflictStart[e + 1] = D.conflictStart[e] + (int)conflictSets[e].size();
-	D.conflicts.reserve(D.conflictStart[E]);
-	for (int e = 0; e < E; e++) D.conflicts.insert(D.conflicts.end(), conflictSets[e].begin(), conflictSets[e].end());
-	D.hasCrossings = !D.conflicts.empty();
-
-	// Oriented half-CSR for evaluateCompleteCost: attach each conflict {e, f} once to the endpoint with
-	// higher (conflict degree, link length, index), giving short low-degree links (e.g. Delaunay edges) out-degree 0
-	D.evalConflictStart.assign(E + 1, 0);
-	if (D.hasCrossings)
+	D.triples.reserve(problem.crossingTriples.size());
+	for (const auto & triple : problem.crossingTriples)
 	{
-		std::vector < std::vector < int > > oriented(E);
-		for (int e = 0; e < E; e++)
+		std::array < int, 3 > members = {-1, -1, -1};
+		int n = 0;
+		for (int e : triple)
 		{
-			const auto keyE = std::make_tuple((int)conflictSets[e].size(), problem.linkLength[e], e);
-			for (int f : conflictSets[e])
+			if (e == -1) continue;
+			checkLink(e);
+			members[n++] = e;
+		}
+		if (n < 2) throw std::invalid_argument("A crossing triple must have at least two links.");
+		for (int a = 0; a < n; a++)
+			for (int b = a + 1; b < n; b++)
 			{
-				const auto keyF = std::make_tuple((int)conflictSets[f].size(), problem.linkLength[f], f);
-				if (keyE > keyF) oriented[e].push_back(f);
+				if (members[a] == members[b]) throw std::invalid_argument("A crossing triple repeats link " + std::to_string(members[a]) + ".");
+				// Counted once per pair or triple they are in, two links crossing twice would count two crossings
+				if (D.isCrossing(members[a], members[b]))
+					throw std::invalid_argument(linkPair(members[a], members[b]) + " cross in more than one crossing pair or triple.");
 			}
-		}
-		for (int e = 0; e < E; e++) D.evalConflictStart[e + 1] = D.evalConflictStart[e] + (int)oriented[e].size();
-		D.evalConflicts.reserve(D.evalConflictStart[E]);
-		for (int e = 0; e < E; e++) D.evalConflicts.insert(D.evalConflicts.end(), oriented[e].begin(), oriented[e].end());
-
-		// Dense upper-triangular bitset rows only when the conflict graph is genuinely dense
-		const int wordsE = (E + 63) / 64;
-		const double avgDeg = E > 0 ? double(D.conflicts.size()) / double(E) : 0.;
-		if (avgDeg >= std::max(12., 0.5 * wordsE) && size_t(E) * size_t(wordsE) * sizeof(uint64_t) <= (4u << 20))
+		const int q = (int)D.triples.size();
+		for (int k = 0; k < n; k++)
 		{
-			D.conflictMaskWords = wordsE;
-			D.conflictMaskUpper.assign(size_t(E) * size_t(wordsE), 0ULL);
-			D.conflictMaskLastWord.assign(E, -1);
-			for (int e = 0; e < E; e++)
-				for (int f : conflictSets[e])
-					if (f > e)
-					{
-						const int w = f >> 6;
-						D.conflictMaskUpper[size_t(e) * size_t(wordsE) + size_t(w)] |= (1ULL << (f & 63));
-						if (w > D.conflictMaskLastWord[e]) D.conflictMaskLastWord[e] = w;
-					}
+			auto & slots = D.linkTriples[members[k]];
+			if (slots[1] >= 0) throw std::invalid_argument("Link " + std::to_string(members[k]) + " is in more than two crossing triples.");
+			slots[slots[0] < 0 ? 0 : 1] = q;
 		}
+		D.triples.push_back(members);
 	}
+	D.hasCrossings = !problem.crossingPairs.empty() || !D.triples.empty();
 
 	// Neighborhood restriction of the local search: the terminals linked to each terminal
 	std::vector < std::set < int > > neighborSets(N);
@@ -375,7 +371,8 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 
 	if (verbose)
 		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nbTerminals << " TERMINALS, " << data->linkU.size() << " LINKS, "
-			<< data->conflicts.size() / 2 << " CROSSING PAIRS AND UP TO " << maxGroups << " GROUPS" << std::endl;
+			<< std::count_if(data->crossMate.begin(), data->crossMate.end(), [](int f) { return f >= 0; }) / 2 << " CROSSING PAIRS, "
+			<< data->triples.size() << " CROSSING TRIPLES AND UP TO " << maxGroups << " GROUPS" << std::endl;
 }
 
 double threadCpuSeconds()

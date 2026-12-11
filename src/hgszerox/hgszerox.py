@@ -240,7 +240,8 @@ def solve(
     topology: str = 'radial',
     inflow=None,
     link_blockage=None,
-    conflict_pairs=None,
+    crossing_pairs=None,
+    crossing_triples=None,
     balanced: bool = False,
     feeders_lb: int = 0,
     feeders_ub: int | None = None,
@@ -257,7 +258,7 @@ def solve(
     """Find a short network of groups connecting the terminals to the root.
 
     Only the given links and the finite feeders may be used, no two links of a
-    conflict pair may both be used, and the group count and loads must be
+    crossing pair or triple may both be used, and the feeder counts and loads must be
     within the bounds: the search penalizes solutions that break these rules
     and never returns one as feasible.
 
@@ -273,7 +274,13 @@ def solve(
         inflow: (T,) integer inflow of each terminal (one each if ``None``).
         link_blockage: (E,) blockage of each link (zero if ``None``), the
             second criterion of the pool.
-        conflict_pairs: (N, 2) array of mutually exclusive link indices.
+        crossing_pairs: (P, 2) links that cross, each link in at most one
+            pair: a Delaunay link and the diagonal of the quadrilateral around
+            it.
+        crossing_triples: (Q, 3) links that cross pairwise, ``-1`` for a
+            missing member, each link in at most two triples: the diagonals
+            across the sides of a triangle. No two links may cross in more
+            than one pair or triple.
         balanced: keep group loads within ``[floor(T / g), ceil(T / g)]``
             (unit inflows only).
         feeders_lb: minimum number of feeders, over all roots. A subtree has
@@ -315,7 +322,8 @@ def solve(
         topology=topology,
         inflow=inflow,
         link_blockage=link_blockage,
-        conflict_pairs=conflict_pairs,
+        crossing_pairs=crossing_pairs,
+        crossing_triples=crossing_triples,
         balanced=balanced,
         feeders_lb=feeders_lb,
         feeders_ub=feeders_ub,
@@ -344,7 +352,8 @@ def prepare_problem(
     topology='radial',
     inflow=None,
     link_blockage=None,
-    conflict_pairs=None,
+    crossing_pairs=None,
+    crossing_triples=None,
     balanced=False,
     feeders_lb=0,
     feeders_ub=None,
@@ -381,8 +390,13 @@ def prepare_problem(
     )
     pairs = (
         np.zeros((0, 2), dtype=np.int64)
-        if conflict_pairs is None
-        else np.ascontiguousarray(conflict_pairs, dtype=np.int64).reshape(-1, 2)
+        if crossing_pairs is None
+        else np.ascontiguousarray(crossing_pairs, dtype=np.int64).reshape(-1, 2)
+    )
+    triples = (
+        np.zeros((0, 3), dtype=np.int64)
+        if crossing_triples is None
+        else np.ascontiguousarray(crossing_triples, dtype=np.int64).reshape(-1, 3)
     )
     root_lb = (
         np.zeros(0, dtype=np.int64)
@@ -411,6 +425,7 @@ def prepare_problem(
         link_length,
         link_blockage,
         pairs,
+        triples,
         inflow,
         topology == 'ringed',
         capacity,

@@ -58,6 +58,7 @@ using DoubleArray = nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::dev
 using IntArray = nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 using CoordArray = nb::ndarray<const double, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
 using LinkArray = nb::ndarray<const int64_t, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
+using TripleArray = nb::ndarray<const int64_t, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
 
 NB_MODULE(_core, m) {
     // groups, ring_splits and linkbits are properties: groups/ring_splits decode from linkBits on demand.
@@ -134,7 +135,7 @@ NB_MODULE(_core, m) {
         .def_prop_ro("n_link_bits", [](const Prepared& p) { return p.data->nbLinkBits; })
         .def_prop_ro("nb_roots", [](const Prepared& p) { return p.data->nbRoots; });
     m.def("prepare", [](CoordArray VertexC, DoubleArray d2root, int nb_roots, LinkArray links, DoubleArray link_length,
-                      DoubleArray link_blockage, LinkArray conflicts, IntArray inflow,
+                      DoubleArray link_blockage, LinkArray crossing_pairs, TripleArray crossing_triples, IntArray inflow,
                       bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub,
                       IntArray root_feeders_lb, IntArray root_feeders_ub, IntArray root_capacity) {
         auto checked = [](int64_t value) {
@@ -151,8 +152,11 @@ NB_MODULE(_core, m) {
         for (size_t e = 0; e < links.shape(0); e++) problem.links[e] = {checked(links(e, 0)), checked(links(e, 1))};
         problem.linkLength.assign(link_length.data(), link_length.data() + link_length.shape(0));
         problem.linkBlockage.assign(link_blockage.data(), link_blockage.data() + link_blockage.shape(0));
-        for (size_t e = 0; e < conflicts.shape(0); ++e)
-            problem.conflictPairs.push_back({checked(conflicts(e, 0)), checked(conflicts(e, 1))});
+        for (size_t i = 0; i < crossing_pairs.shape(0); ++i)
+            problem.crossingPairs.push_back({checked(crossing_pairs(i, 0)), checked(crossing_pairs(i, 1))});
+        for (size_t i = 0; i < crossing_triples.shape(0); ++i)
+            problem.crossingTriples.push_back(
+                {checked(crossing_triples(i, 0)), checked(crossing_triples(i, 1)), checked(crossing_triples(i, 2))});
         for (size_t i = 0; i < inflow.shape(0); ++i) problem.inflow.push_back(checked(inflow(i)));
         problem.capacity = capacity;
         problem.balanced = balanced;
@@ -166,7 +170,7 @@ NB_MODULE(_core, m) {
         return Prepared{prepareProblem(problem)};
     },
     nb::arg("VertexC"), nb::arg("d2root"), nb::arg("nb_roots"), nb::arg("links"), nb::arg("link_length"),
-    nb::arg("link_blockage"), nb::arg("conflicts"), nb::arg("inflow"),
+    nb::arg("link_blockage"), nb::arg("crossing_pairs"), nb::arg("crossing_triples"), nb::arg("inflow"),
     nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),
     nb::arg("feeders_lb"), nb::arg("feeders_ub"),
     nb::arg("root_feeders_lb"), nb::arg("root_feeders_ub"), nb::arg("root_capacity"));
