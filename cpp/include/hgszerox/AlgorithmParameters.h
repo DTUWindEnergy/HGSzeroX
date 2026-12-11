@@ -37,8 +37,8 @@ struct AlgorithmParameters {
 	int useSwapStar;		// Use SWAP* local search or not. Default value: 1
 	int numThreads;			// Number of worker threads breeding and improving offspring. Default value: 1 (the serial algorithm)
 	int poolSize;			// Maximum number of solutions in the pool of feasible solutions (see Population::getFeasiblePool). Default value: 65
-	int poolDepth;			// Number of solutions that must dominate a solution in length and blockage to keep it out of the pool: 1 keeps only the Pareto front. Default value: 3
-	int autotune;			// Size mu, lambda and the initial population for the time or iteration budget. Default value: 1
+	int poolMaxDominators;	// Maximum number of other pool entries that may dominate a solution in length and per-root blockage. Default value: 2
+	int autotune;			// Size the population for the budget (see Population::decideTuning): 0 keeps mu, lambda and 4 * mu initial individuals. Default value: 1
 };
 
 AlgorithmParameters default_algorithm_parameters();

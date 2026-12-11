@@ -61,7 +61,8 @@ struct Problem
 	std::vector < double > d2root;						// Feeder length of each (terminal, root) pair, terminal-major [t * R + r] (+inf if unavailable)
 	std::vector < std::array < int, 2 > > links;		// Available links, as pairs of terminals
 	std::vector < double > linkLength;					// Length of each link
-	std::vector < double > linkBlockage;				// Blockage of each link (empty if none): see Population::getFeasiblePool
+	std::vector < int > blockageTargets;				// Optional terminal-major (T * R) blockage target indices for geometric blockage (-1 = excluded, 0..T-1 = terminal, T.. = blockageCoords[idx - T])
+	std::vector < std::array < double, 2 > > blockageCoords; // Optional stand-in blockage target coordinates referenced by blockageTargets >= T
 	// Crossings, as OptiWindNet models them: a link of the Delaunay triangulation crosses only the diagonal of the
 	// quadrilateral around it, and the diagonals across the sides of a triangle cross each other inside it
 	std::vector < std::array < int, 2 > > crossingPairs;	// Links that cross, each link in at most one pair (a Delaunay link and its diagonal)
@@ -131,7 +132,8 @@ struct ProblemData
 	int nbLinkBits = 0;									// nbLinks + nbTerminals * nbRoots
 
 	std::vector < int > linkU, linkV;					// Internal indices of the ends of each link
-	std::vector < double > linkBlockage;
+	int blockmapWords = 0;								// Words per (link, root) terminal blockage bitset (0 if none)
+	std::vector < uint64_t > linkBlockmap;				// [(e * R + r) * blockmapWords + w] LSB-first terminal blockage bitsets
 	// Crossings: a link crosses at most its mate and the other members of two triples, so at most five links
 	std::vector < int > crossMate;						// [e] Link crossing e in a crossing pair (-1 if none)
 	std::vector < std::array < int, 2 > > linkTriples;	// [e] Crossing triples of link e (-1 padded, the first slot filled first)

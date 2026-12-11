@@ -59,7 +59,6 @@ static Problem grid(int rows, int cols, double rootX, double rootY, Topology top
 		const auto & A = problem.VertexC[a];
 		const auto & B = problem.VertexC[b];
 		problem.linkLength.push_back(std::hypot(A[0] - B[0], A[1] - B[1]));
-		problem.linkBlockage.push_back(std::floor(10. * uniform(rng)));
 		return (int)problem.links.size() - 1;
 	};
 	for (int r = 0; r < rows; r++)
@@ -83,7 +82,7 @@ struct Result
 {
 	std::vector < std::vector < int > > groups;
 	EvalIndiv eval;
-	std::vector < std::pair < double, double > > pool;
+	std::vector < std::pair < double, std::vector < int > > > pool;
 	std::vector < std::vector < std::vector < int > > > poolGroups;
 };
 
@@ -160,7 +159,7 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 	return length;
 }
 
-static void checkPool(const Result & result, int poolSize, int poolDepth)
+static void checkPool(const Result & result, int poolSize, int poolMaxDominators)
 {
 	CHECK(!result.pool.empty());
 	CHECK((int)result.pool.size() <= poolSize);
@@ -171,9 +170,14 @@ static void checkPool(const Result & result, int poolSize, int poolDepth)
 		int nbDominating = 0;
 		const double eps = 1.e-8 * std::max(1., result.eval.length);
 		for (size_t j = 0; j < result.pool.size(); j++)
-			if (i != j && result.pool[j].first <= result.pool[i].first + eps && result.pool[j].second <= result.pool[i].second)
-				nbDominating++;
-		CHECK(nbDominating < poolDepth);
+		{
+			if (i == j || result.pool[j].first > result.pool[i].first + eps) continue;
+			bool blkDom = true;
+			for (size_t r = 0; r < result.pool[i].second.size(); r++)
+				if (result.pool[j].second[r] > result.pool[i].second[r]) { blkDom = false; break; }
+			if (blkDom) nbDominating++;
+		}
+		CHECK(nbDominating <= poolMaxDominators);
 	}
 }
 
@@ -190,16 +194,16 @@ int main()
 		const double length = checkSolution(problem, result.groups);
 		CHECK(std::fabs(length - result.eval.length) < 1.e-6);
 		CHECK(result.eval.isFeasible);
-		checkPool(result, ap.poolSize, ap.poolDepth);
+		checkPool(result, ap.poolSize, ap.poolMaxDominators);
 		for (const auto & groups : result.poolGroups) checkSolution(problem, groups);
 	});
 
-	run("a pool of depth 1 keeps only the Pareto front", [&] {
+	run("a pool with max dominators 0 keeps only the Pareto front", [&] {
 		Problem problem = grid(6, 7, -1.5, 2.5, Topology::Radial, 5, 0.2);
 		AlgorithmParameters ap2 = ap;
-		ap2.poolDepth = 1;
+		ap2.poolMaxDominators = 0;
 		Result result = solve(problem, ap2);
-		checkPool(result, ap2.poolSize, 1);
+		checkPool(result, ap2.poolSize, 0);
 		for (const auto & groups : result.poolGroups) checkSolution(problem, groups);
 	});
 
@@ -208,7 +212,7 @@ int main()
 		Result result = solve(problem, ap);
 		const double length = checkSolution(problem, result.groups);
 		CHECK(std::fabs(length - result.eval.length) < 1.e-6);
-		checkPool(result, ap.poolSize, ap.poolDepth);
+		checkPool(result, ap.poolSize, ap.poolMaxDominators);
 	});
 
 	run("a ring of a single terminal pays two feeders", [&] {
@@ -281,7 +285,7 @@ int main()
 		ap2.nbIterNoImprovement = 1000;
 		Result result = solve(problem, ap2);
 		checkSolution(problem, result.groups);
-		checkPool(result, ap2.poolSize, ap2.poolDepth);
+		checkPool(result, ap2.poolSize, ap2.poolMaxDominators);
 		std::cout << "       length " << result.eval.length << ", " << result.groups.size() << " groups, pool of " << result.pool.size() << std::endl;
 	});
 
@@ -336,7 +340,6 @@ int main()
 		Problem problem = grid(1, 7, 0., -1., Topology::Radial, 7);
 		problem.links.clear();
 		problem.linkLength.clear();
-		problem.linkBlockage.clear();
 		problem.crossingPairs.clear();
 		auto prepared = prepareProblem(problem);
 		problem.d2root.assign(7, INFINITY);
@@ -406,7 +409,6 @@ int main()
 		Problem problem = grid(1, 6, 2.5, -2., Topology::Radial, 6);
 		problem.links = {{0, 1}, {2, 3}, {4, 5}, {1, 2}, {3, 4}};
 		problem.linkLength = {1., 1., 1., 1., 1.};
-		problem.linkBlockage.clear();
 		problem.crossingPairs = {{0, 3}};
 		problem.crossingTriples = {{0, 1, 2}, {2, 4, -1}};
 		auto prepared = prepareProblem(problem);

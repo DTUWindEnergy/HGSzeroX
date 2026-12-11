@@ -1,4 +1,5 @@
 #include "Params.h"
+#include "Blockmap.h"
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -28,8 +29,6 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		throw std::invalid_argument("inflow must have one entry per terminal.");
 	if (problem.linkLength.size() != problem.links.size())
 		throw std::invalid_argument("linkLength must have one entry per link.");
-	if (!problem.linkBlockage.empty() && problem.linkBlockage.size() != problem.links.size())
-		throw std::invalid_argument("linkBlockage must be empty or have one entry per link.");
 
 	D.topology = problem.topology;
 	if (problem.capacity < 1) throw std::invalid_argument("capacity must be at least 1.");
@@ -111,7 +110,6 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 	D.nbLinkBits = E + T * R;
 	D.linkU.resize(E);
 	D.linkV.resize(E);
-	D.linkBlockage.assign(E, 0.);
 	for (int e = 0; e < E; e++)
 	{
 		const int u = problem.links[e][0], v = problem.links[e][1];
@@ -123,18 +121,28 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 		if (D.pairLink[i * N + j] >= 0) throw std::invalid_argument("Link " + std::to_string(e) + " repeats the link " + std::to_string(D.pairLink[i * N + j]) + ".");
 		D.linkU[e] = i;
 		D.linkV[e] = j;
-		if (!problem.linkBlockage.empty())
-		{
-			D.linkBlockage[e] = problem.linkBlockage[e];
-			if (!std::isfinite(D.linkBlockage[e]) || D.linkBlockage[e] < 0.)
-				throw std::invalid_argument("Link blockage must be finite and non-negative.");
-		}
 		for (auto k : {i * N + j, j * N + i})
 		{
 			D.pairLength[k] = length;
 			D.pairLink[k] = e;
 		}
 		D.maxLength = std::max<double>(D.maxLength, length);
+	}
+	{
+		BlockmapInput bmInput;
+		bmInput.nbTerminals = T;
+		bmInput.nbRoots = R;
+		bmInput.vertexC = problem.VertexC.empty() ? nullptr : &problem.VertexC[0][0];
+		bmInput.nbVertices = problem.VertexC.size();
+		bmInput.links = problem.links.empty() ? nullptr : problem.links.data();
+		bmInput.nbLinks = problem.links.size();
+		bmInput.linkLength = problem.linkLength.empty() ? nullptr : problem.linkLength.data();
+		bmInput.blockageTargets = problem.blockageTargets.empty() ? nullptr : problem.blockageTargets.data();
+		bmInput.nbBlockageTargets = problem.blockageTargets.size();
+		bmInput.blockageCoords = problem.blockageCoords.empty() ? nullptr : &problem.blockageCoords[0][0];
+		bmInput.nbBlockageCoords = problem.blockageCoords.size();
+		const int W = computeLinkBlockmapWords(bmInput, D.linkBlockmap, false);
+		D.blockmapWords = E > 0 ? W : 0;
 	}
 
 	// Crossings: each link in at most one pair and two triples, and no two links crossing twice
@@ -335,7 +343,7 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 
 	if (ap.numThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
-	if (ap.poolDepth < 1) throw std::invalid_argument("The pool depth must be at least 1.");
+	if (ap.poolMaxDominators < 0) throw std::invalid_argument("The pool max dominators must be non-negative.");
 
 	if (!data) throw std::invalid_argument("Prepared problem must not be null.");
 	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nbClose < 1 || ap.nbElite < 0 ||

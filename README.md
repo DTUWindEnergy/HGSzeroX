@@ -61,7 +61,7 @@ for entry in solution.pool:
     print(entry.length, entry.blockage, entry.linkbits, entry.groups)
 ```
 
-See `help(hgszerox.solve)` for all arguments: `topology` (`'radial'` or `'ringed'`), integer terminal `inflow`, `link_blockage`, `balanced`, feeder count bounds `feeders_lb`, `feeders_ub` (over all roots; with rings, odd bounds round to the even counts within them), per-root bounds `root_feeders_lb`, `root_feeders_ub` (feeders per root: one per subtree, two per ring at a single root, one at each root of a ring between two roots), `root_capacity` (a ring between two roots may open anywhere that keeps each arm within `capacity`, sharing its load as the root capacities require), initial seeds (`initial_solutions` or packed big-endian `initial_linkbits`), logging (`verbose`, `log_callback`), and search parameters (`hgszerox.DEFAULT_ALGO_PARAMS`).
+See `help(hgszerox.solve)` for all arguments: `topology` (`'radial'` or `'ringed'`), integer terminal `inflow`, `blockage_targets` and `blockage_coords` (geometric line-of-sight blockage is always computed in C++ from `VertexC` and finite `links`; `hgszerox.link_blockmap` exposes the same computation directly), `balanced`, feeder count bounds `feeders_lb`, `feeders_ub` (over all roots; with rings, odd bounds round to the even counts within them), per-root bounds `root_feeders_lb`, `root_feeders_ub` (feeders per root: one per subtree, two per ring at a single root, one at each root of a ring between two roots), `root_capacity` (a ring between two roots may open anywhere that keeps each arm within `capacity`, sharing its load as the root capacities require), initial seeds (`initial_solutions` or packed big-endian `initial_linkbits`), logging (`verbose`, `log_callback`), and search parameters (`hgszerox.DEFAULT_ALGO_PARAMS`).
 
 For several seeds or time budgets on the same instance, prepare the problem once. Each call to `solve_prepared()` creates an independent search and can share the prepared problem across concurrent threads (the GIL is released during solving):
 
@@ -108,7 +108,7 @@ Threads beyond the number of physical cores bring no gain, and the calling threa
 | `use_swap_star` | `True` | Enable SWAP* neighborhood in local search |
 | `num_threads` | `1` | Worker threads per solve (`1` = serial) |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
-| `pool_depth` | `3` | Dominance depth threshold in `(length, blockage)` for `pool` |
+| `pool_max_dominators` | `2` | Maximum other pool entries that may dominate a kept solution in `(length, blockage[0], ..., blockage[R-1])` (`0` = Pareto front) |
 | `autotune` | `True` | Size `mu`, `lambda_`, and the initial population for the time or iteration budget |
 
 ### Running Python tests

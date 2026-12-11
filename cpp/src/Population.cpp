@@ -69,7 +69,8 @@ void Population::decideTuning(double perIndividual, int built, double remainingT
 	}
 
 	// Active solve time of a GA iteration relative to an initial individual, whose local search starts from a
-	// random solution (median 0.46, 0.34 to 0.60 by size band; the decision tolerates errors of 3x either way)
+	// random solution (median 0.46, 0.34 to 0.60 by size band, on the measurements above; the decision
+	// tolerates errors of 3x either way)
 	constexpr double kIterationCostRatio = 0.45;
 	constexpr double kShortIterations = 1000.;
 	constexpr double kLongIterations = 2500.;
@@ -289,7 +290,7 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	double worstIndividualBiasedFitness = -std::numeric_limits<double>::infinity();
 	for (int i = 1; i < (int)pop.size(); i++)
 	{
-		bool isClone = (averageBrokenPairsDistanceClosest(*pop[i],1) < 1.e-9); // A distance equal to 0 indicates that a clone exists
+		bool isClone = (!pop[i]->indivsPerProximity.empty() && pop[i]->indivsPerProximity[0].first < 1.e-9); // A distance equal to 0 indicates that a clone exists
 		if ((isClone && !isWorstIndividualClone) || (isClone == isWorstIndividualClone && pop[i]->biasedFitness > worstIndividualBiasedFitness))
 		{
 			worstIndividualBiasedFitness = pop[i]->biasedFitness;
@@ -362,7 +363,6 @@ void Population::managePenalties()
 const Individual & Population::getBinaryTournament ()
 {
 	updateBiasedFitnesses();
-
 	// Picking two individuals with uniform distribution over the union of the feasible and infeasible subpopulations
 	std::uniform_int_distribution<> distr(0, feasibleSubpop.size() + infeasibleSubpop.size() - 1);
 	int place1 = distr(params.ran);
@@ -424,10 +424,17 @@ void Population::offerToPool(const Individual & indiv)
 {
 	if (!indiv.eval.isFeasible) return;
 	const double length = indiv.eval.length;
-	const double blockage = indiv.eval.blockage;
 	if ((int)feasiblePool.size() >= params.ap.poolSize && length > feasiblePool.back().length) return;
+	indiv.computeBlockage(params, blockageScratch, rootMaskScratch);
+	const std::vector<int> & blockage = blockageScratch;
 	const double eps = params.d().lengthEps;
-	auto dominates = [eps](double lenA, double blkA, double lenB, double blkB) { return lenA <= lenB + eps && blkA <= blkB; };
+	const int R = params.d().nbRoots;
+	auto dominates = [eps, R](double lenA, const std::vector<int> & blkA, double lenB, const std::vector<int> & blkB) {
+		if (lenA > lenB + eps) return false;
+		for (int r = 0; r < R; r++)
+			if (blkA[size_t(r)] > blkB[size_t(r)]) return false;
+		return true;
+	};
 
 	// Members are shorter first, so only those up to the length of indiv may dominate it
 	int nbDominating = 0;
@@ -437,7 +444,7 @@ void Population::offerToPool(const Individual & indiv)
 		if (!dominates(member.length, member.blockage, length, blockage)) continue;
 		if (member.length > length - eps && member.blockage == blockage && member.linkBits == indiv.linkBits)
 			return;
-		if (++nbDominating >= params.ap.poolDepth) return;
+		if (++nbDominating > params.ap.poolMaxDominators) return;
 	}
 
 	PoolRecord record;
@@ -450,18 +457,18 @@ void Population::offerToPool(const Individual & indiv)
 		[](double value, const PoolRecord & member) { return value < member.length; });
 	feasiblePool.insert(place, std::move(record));
 
-	// Evict the members that poolDepth others now dominate (the earlier of two equal ones counts as dominating the later one)
+	// Evict members over the limit. The earlier of two equal members counts as dominating the later one.
 	std::vector < char > isEvicted(feasiblePool.size(), 0);
 	for (size_t i = 0; i < feasiblePool.size(); i++)
 	{
 		int count = 0;
-		for (size_t j = 0; j < feasiblePool.size() && count < params.ap.poolDepth; j++)
+		for (size_t j = 0; j < feasiblePool.size() && count <= params.ap.poolMaxDominators; j++)
 		{
 			if (i == j || !dominates(feasiblePool[j].length, feasiblePool[j].blockage, feasiblePool[i].length, feasiblePool[i].blockage)) continue;
 			if (dominates(feasiblePool[i].length, feasiblePool[i].blockage, feasiblePool[j].length, feasiblePool[j].blockage) && j > i) continue;
 			count++;
 		}
-		isEvicted[i] = (count >= params.ap.poolDepth);
+		isEvicted[i] = (count > params.ap.poolMaxDominators);
 	}
 	size_t write = 0;
 	for (size_t i = 0; i < feasiblePool.size(); i++)

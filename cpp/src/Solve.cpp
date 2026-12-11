@@ -49,7 +49,7 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	auto makeEntryFromIndiv = [&](const Individual & individual) {
 		SolutionEntry entry;
 		entry.length = individual.eval.length;
-		entry.blockage = individual.eval.blockage;
+		entry.blockage = individual.computeBlockage(params);
 		entry.problemData = problem;
 		if (individual.eval.isSearchFeasible && !individual.linkBits.empty())
 		{
@@ -89,7 +89,7 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.discoveryRestart = best->discoveryRestart;
 	result.nbRestarts = solver.population.nbRestarts;
 	result.nbIterations = solver.nbIterations;
-	result.tuning = solver.population.tuningLevel();
+	result.tuning = solver.population.tuning;
 	result.termination = solver.termination;
 	const auto & pool = solver.population.getFeasiblePool();
 	result.pool.reserve(pool.size());

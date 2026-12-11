@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "AlgorithmParameters.h"
+#include "Blockmap.h"
 #include "Solve.h"
 
 namespace nb = nanobind;
@@ -64,7 +65,11 @@ NB_MODULE(_core, m) {
     // groups, ring_splits and linkbits are properties: groups/ring_splits decode from linkBits on demand.
     nb::class_<SolutionEntry>(m, "_Entry")
         .def_ro("length", &SolutionEntry::length)
-        .def_ro("blockage", &SolutionEntry::blockage)
+        .def_prop_ro("blockage", [](const SolutionEntry& self) {
+            nb::list out;
+            for (int v : self.blockage) out.append(v);
+            return nb::tuple(out);
+        })
         .def_prop_ro("linkbits", [](const SolutionEntry& self) -> nb::object {
             if (self.linkBits.empty()) return nb::none();
             return nb::bytes(reinterpret_cast<const char*>(self.linkBits.data()), self.linkBits.size());
@@ -126,16 +131,59 @@ NB_MODULE(_core, m) {
         d["use_swap_star"] = (bool)ap.useSwapStar;
         d["num_threads"] = ap.numThreads;
         d["pool_size"] = ap.poolSize;
-        d["pool_depth"] = ap.poolDepth;
+        d["pool_max_dominators"] = ap.poolMaxDominators;
         d["autotune"] = (bool)ap.autotune;
         return d;
     });
+
+    m.def("link_blockmap", [](CoordArray VertexC, int nb_roots, LinkArray links,
+                              IntArray blockage_targets, CoordArray blockage_coords) {
+        auto checked = [](int64_t value) {
+            if (value < INT_MIN || value > INT_MAX) throw std::invalid_argument("Index exceeds int range.");
+            return static_cast<int>(value);
+        };
+        const size_t E = links.shape(0);
+        std::vector<std::array<int, 2>> linkVec(E);
+        for (size_t e = 0; e < E; ++e) linkVec[e] = {checked(links(e, 0)), checked(links(e, 1))};
+        std::vector<int> targetsVec(blockage_targets.shape(0));
+        for (size_t i = 0; i < blockage_targets.shape(0); ++i) targetsVec[i] = checked(blockage_targets(i));
+
+        BlockmapInput input;
+        input.nbTerminals = static_cast<int>(static_cast<int64_t>(VertexC.shape(0)) - nb_roots);
+        input.nbRoots = nb_roots;
+        input.vertexC = VertexC.data();
+        input.nbVertices = VertexC.shape(0);
+        input.links = linkVec.empty() ? nullptr : linkVec.data();
+        input.nbLinks = E;
+        input.blockageTargets = targetsVec.empty() ? nullptr : targetsVec.data();
+        input.nbBlockageTargets = targetsVec.size();
+        input.blockageCoords = blockage_coords.shape(0) == 0 ? nullptr : blockage_coords.data();
+        input.nbBlockageCoords = blockage_coords.shape(0);
+
+        auto * out = new std::vector<uint8_t>();
+        int rowBytes = 0;
+        try {
+            nb::gil_scoped_release release;
+            rowBytes = computeLinkBlockmapBytes(input, *out);
+        } catch (...) {
+            delete out;
+            throw;
+        }
+        nb::capsule owner(out, [](void * p) noexcept {
+            delete static_cast<std::vector<uint8_t> *>(p);
+        });
+        size_t shape[3] = {E, size_t(nb_roots), size_t(rowBytes)};
+        return nb::ndarray<nb::numpy, uint8_t, nb::shape<-1, -1, -1>>(
+            out->data(), 3, shape, owner);
+    },
+    nb::arg("VertexC"), nb::arg("nb_roots"), nb::arg("links"),
+    nb::arg("blockage_targets"), nb::arg("blockage_coords"));
 
     nb::class_<Prepared>(m, "PreparedProblem")
         .def_prop_ro("n_link_bits", [](const Prepared& p) { return p.data->nbLinkBits; })
         .def_prop_ro("nb_roots", [](const Prepared& p) { return p.data->nbRoots; });
     m.def("prepare", [](CoordArray VertexC, DoubleArray d2root, int nb_roots, LinkArray links, DoubleArray link_length,
-                      DoubleArray link_blockage, LinkArray crossing_pairs, TripleArray crossing_triples, IntArray inflow,
+                      IntArray blockage_targets, CoordArray blockage_coords, LinkArray crossing_pairs, TripleArray crossing_triples, IntArray inflow,
                       bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub,
                       IntArray root_feeders_lb, IntArray root_feeders_ub, IntArray root_capacity) {
         auto checked = [](int64_t value) {
@@ -151,7 +199,9 @@ NB_MODULE(_core, m) {
         problem.links.resize(links.shape(0));
         for (size_t e = 0; e < links.shape(0); e++) problem.links[e] = {checked(links(e, 0)), checked(links(e, 1))};
         problem.linkLength.assign(link_length.data(), link_length.data() + link_length.shape(0));
-        problem.linkBlockage.assign(link_blockage.data(), link_blockage.data() + link_blockage.shape(0));
+        for (size_t i = 0; i < blockage_targets.shape(0); ++i) problem.blockageTargets.push_back(checked(blockage_targets(i)));
+        problem.blockageCoords.resize(blockage_coords.shape(0));
+        for (size_t i = 0; i < blockage_coords.shape(0); ++i) problem.blockageCoords[i] = {blockage_coords(i, 0), blockage_coords(i, 1)};
         for (size_t i = 0; i < crossing_pairs.shape(0); ++i)
             problem.crossingPairs.push_back({checked(crossing_pairs(i, 0)), checked(crossing_pairs(i, 1))});
         for (size_t i = 0; i < crossing_triples.shape(0); ++i)
@@ -170,7 +220,7 @@ NB_MODULE(_core, m) {
         return Prepared{prepareProblem(problem)};
     },
     nb::arg("VertexC"), nb::arg("d2root"), nb::arg("nb_roots"), nb::arg("links"), nb::arg("link_length"),
-    nb::arg("link_blockage"), nb::arg("crossing_pairs"), nb::arg("crossing_triples"), nb::arg("inflow"),
+    nb::arg("blockage_targets"), nb::arg("blockage_coords"), nb::arg("crossing_pairs"), nb::arg("crossing_triples"), nb::arg("inflow"),
     nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),
     nb::arg("feeders_lb"), nb::arg("feeders_ub"),
     nb::arg("root_feeders_lb"), nb::arg("root_feeders_ub"), nb::arg("root_capacity"));
@@ -180,7 +230,7 @@ NB_MODULE(_core, m) {
                       int nb_iter_penalty_management, double target_feasible, double penalty_decrease,
                       double penalty_increase, int seed, int nb_iter_no_improvement, double min_rel_improvement,
                       int max_restarts, int max_iter, int nb_iter_traces, double time_limit,
-                      bool use_swap_star, int num_threads, int pool_size, int pool_depth, bool autotune,
+                      bool use_swap_star, int num_threads, int pool_size, int pool_max_dominators, bool autotune,
                       bool verbose, nb::handle log_callback,
                       std::vector<std::vector<std::vector<int>>> initial_solutions,
                       std::vector<nb::bytes> initial_linkbits,
@@ -204,7 +254,7 @@ NB_MODULE(_core, m) {
         ap.useSwapStar = use_swap_star;
         ap.numThreads = num_threads;
         ap.poolSize = pool_size;
-        ap.poolDepth = pool_depth;
+        ap.poolMaxDominators = pool_max_dominators;
         ap.autotune = autotune;
 
         std::vector<std::vector<uint8_t>> seed_link_bits;
@@ -232,7 +282,7 @@ NB_MODULE(_core, m) {
     nb::arg("penalty_decrease"), nb::arg("penalty_increase"), nb::arg("seed"),
     nb::arg("nb_iter_no_improvement"), nb::arg("min_rel_improvement"),
     nb::arg("max_restarts"), nb::arg("max_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
-    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_depth"), nb::arg("autotune"),
+    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_max_dominators"), nb::arg("autotune"),
     nb::arg("verbose"), nb::arg("log_callback").none() = nb::none(),
     nb::arg("initial_solutions") = std::vector<std::vector<std::vector<int>>>(),
     nb::arg("initial_linkbits") = std::vector<nb::bytes>(),

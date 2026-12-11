@@ -29,13 +29,13 @@ SOFTWARE.*/
 
 typedef std::vector <Individual*> SubPopulation ;
 
-// Compact snapshot of a feasible solution kept in the Pareto/depth pool.
+// Compact snapshot of a feasible solution kept in the output pool.
 // linkBits alone identifies the topology and decodes groups/ringSplits on demand.
 struct PoolRecord
 {
    LinkBits linkBits;
    double length = 0.;
-   double blockage = 0.;
+   std::vector < int > blockage;
 };
 
 class Population
@@ -76,15 +76,16 @@ class Population
    Individual bestSolutionRestart;              // Best solution found during the current restart of the algorithm, as the genetic search sees it (crossings allowed)
    std::unique_ptr<Individual> crossingFallback;
    Individual bestSolutionOverall;              // Best feasible solution (without crossings) found during the complete execution of the algorithm
-   std::vector < PoolRecord > feasiblePool;     // Feasible solutions that few others dominate in length and blockage, ordered by increasing length
+   std::vector < PoolRecord > feasiblePool;     // Feasible solutions that few others dominate in (length, blockage[0..R-1]), ordered by increasing length
+   std::vector < int > blockageScratch;         // Scratch buffer for offerToPool blockage evaluation
+   std::vector < uint64_t > rootMaskScratch;    // Scratch buffer for offerToPool per-root terminal masks
    std::vector < uint64_t > repairedCrossingHashes; // Sorted linkBits hashes already submitted to repairCrossings in this restart
    std::vector < Individual * > freeIndividuals; // Recycled Individual slots to avoid per-iteration new/delete and chromR churn
-   int muGiven = 0;                             // params.ap.mu before autotune may halve it
-   int initialSize = -1;                        // Target initial population size (-1 until decideTuning runs)
-   std::string tuning;                          // Autotune level chosen: "short", "medium", "long", "off", or "pending"
+   int muGiven;                                 // ap.mu as given, before any autotune decision
+   int initialSize = -1;                        // Individuals of an initial population; -1 until autotune decides
 
-   // Records a copy of indiv in feasiblePool if it is feasible, distinct from the members and fewer
-   // than ap.poolDepth members dominate it, evicting the members that become dominated that often
+   // Records a feasible, distinct indiv if at most ap.poolMaxDominators members dominate it,
+   // evicting members whose number of dominators exceeds that limit.
    void offerToPool(const Individual & indiv);
 
    // Evaluates the biased fitness of all individuals in a subpopulation
@@ -115,12 +116,31 @@ class Population
    // Creates an initial population of individuals
    void generatePopulation();
 
-   // Autotune: once probeSize() initial individuals are built, decideTuning() chooses mu, lambda and the initial
-   // population size from the estimated GA iterations left in the budget.
-   int probeSize() const { return std::min(24, 2 * muGiven); }
+   /* AUTOTUNE (see AlgorithmParameters::autotune)
+    * The fewer GA iterations a budget affords, the better a smaller population does: below about 1,000
+    * iterations, halving mu and lambda and starting from 2 * mu individuals gives shorter networks, and up to
+    * about 2,500, starting from 2 * mu individuals instead of 4 * mu does (measurements of 2026-12-09 on
+    * OptiWindNet problems, artifacts/search-experiments/short_time). The decision is taken once per solve,
+    * after the first probeSize() initial individuals, which every level builds, from their cost and the
+    * budget left; it holds for the restarts. */
+   std::string tuning = "off";                  // "off", or the level chosen: "short", "medium" or "long" ("pending" until decided)
+
+   // Initial individuals built before autotune decides: those of the short level
+   int probeSize() const { return 2 * std::max(2, muGiven / 2); }
+
+   // Individuals of an initial population, or -1 while autotune has not decided
    int initialTarget() const { return initialSize; }
-   const std::string & tuningLevel() const { return tuning; }
+
+   // Chooses the level from the active solve time of one initial individual (0 if unmeasured), the individuals of
+   // the population so far and the active solve time left to the solve over all its workers (thread-seconds), and
+   // applies it to params.ap.mu, params.ap.lambda and the initial size. Without autotune, keeps the parameters
+   // and 4 * mu initial individuals
    void decideTuning(double perIndividual, int built, double remainingThreadSeconds);
+
+   // Whether to build initial individuals beyond the chosen size (autotune only): while the population holds
+   // fewer than 2 search-feasible individuals and no feasible solution, up to 4 * mu individuals and a quarter
+   // of the time limit, since the initial population is the main source of feasible material when the
+   // search rarely produces any (rings with non-unit inflows, say)
    bool needsMoreInitial(int built) const;
 
    // The genetic search does not penalize crossings, which lets it move through crossing solutions to
@@ -186,12 +206,13 @@ class Population
    // adapting, so it ranks these individuals against each other and means little on its own.
    const SubPopulation & getInfeasibleSubpop() const { return infeasibleSubpop; }
 
-   // Accesses the pool: the distinct feasible solutions added to the population since its construction
-   // that fewer than ap.poolDepth others dominate (with ap.poolDepth = 1, the Pareto front), ordered by
-   // increasing length, the shortest first (with the length of getBestFound, up to lengthEps). A
-   // solution dominates another if it is no longer (up to lengthEps) and has no more blockage (the
-   // sum of the blockage of its links); of two solutions equal in both, the earlier one dominates the
-   // later one. When more than ap.poolSize solutions qualify, the longest ones are left out.
+   // Accesses the pool of distinct feasible solutions, ordered by increasing length (the first has
+   // the length of getBestFound, up to lengthEps). A solution may be dominated by at most
+   // ap.poolMaxDominators other pool entries (0 keeps only undominated solutions). A
+   // solution dominates another if it is no longer (up to lengthEps) and has no more blockage for every
+   // root (for each root r, the sum over active links of blocked terminals connected to r); of two
+   // solutions equal in length and all roots' blockages, the earlier one dominates the later one. When
+   // more than ap.poolSize solutions qualify, the longest ones are left out.
    // Blockage measures how much the links obstruct the straight lines from the terminals to the root,
    // along which the feeders would run: a longer solution is only worth keeping if it obstructs less,
    // since obstructed feeders need detours. Unlike getFeasibleSubpop, the pool keeps the solutions of

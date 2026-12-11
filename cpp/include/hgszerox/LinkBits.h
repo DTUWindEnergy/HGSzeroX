@@ -12,8 +12,8 @@
 #include <intrin.h>
 #endif
 
-// Compact bitset encoding a single-root topology over ProblemData's E available terminal links
-// (bits 0 .. E - 1) followed by its T feeders (bits E .. E + T - 1).
+// Compact bitset encoding a topology over ProblemData's E terminal links
+// (bits 0 .. E - 1) followed by its T * R feeders (bits E .. E + T * R - 1, terminal-major).
 //
 // Words are stored LSB-first for native 64-bit bit-testing, popcount and trailing-zero iteration,
 // and converted to/from OptiWindNet's big-endian bitarray layout at the API boundary.
@@ -177,7 +177,6 @@ public:
 		return result;
 	}
 
-private:
 	static inline uint8_t bitReverse(uint8_t v)
 	{
 		static constexpr std::array<uint8_t, 256> TABLE = [] {

@@ -34,32 +34,34 @@ def test_radial_subtrees_start_from_the_shorter_feeder():
         assert d2root[group[0]] <= d2root[group[-1]]
 
 
-@pytest.mark.parametrize('depth', [1, 3])
-def test_pool_keeps_the_solutions_few_others_dominate(depth):
+@pytest.mark.parametrize('max_dom', [0, 2])
+def test_pool_keeps_the_solutions_few_others_dominate(max_dom):
     VertexC, d2root, links, link_length, crossings = grid(6, 6, ROOT, 0.1)
-    blockage = np.random.default_rng(1).integers(0, 20, len(links))
+    bm = hgszerox.link_blockmap(VertexC, links, nb_roots=1, packed=False)
     solution = hgszerox.solve(
         VertexC, d2root, links, link_length, crossing_pairs=crossings,
-        link_blockage=blockage, capacity=5, seed=1,
-        nb_iter_no_improvement=1000, max_restarts=0, pool_size=10,
-        pool_depth=depth,
+        capacity=5, seed=1, nb_iter_no_improvement=1000, max_restarts=0,
+        pool_size=10, pool_max_dominators=max_dom,
     )
     pool = solution.pool
     assert 1 <= len(pool) <= 10
     assert pool[0].length == pytest.approx(solution.length)
     lengths = [entry.length for entry in pool]
     assert lengths == sorted(lengths)
+    link_to_idx = {frozenset(uv): e for e, uv in enumerate(links.tolist())}
     for i, a in enumerate(pool):
         check(a.groups, d2root, links, link_length, crossings, capacity=5)
-        assert a.blockage == sum(
-            blockage[e] for e, (u, v) in enumerate(links.tolist())
-            for g in a.groups for x, y in itertools.pairwise(g) if {x, y} == {u, v}
+        expected_blk = sum(
+            int(bm[link_to_idx[frozenset((x, y))], 0].sum())
+            for g in a.groups for x, y in itertools.pairwise(g)
         )
+        assert a.blockage == (expected_blk,)
         dominating = sum(
-            b.length <= a.length + 1e-5 and b.blockage <= a.blockage
+            b.length <= a.length + 1e-5
+            and all(bx <= ax for bx, ax in zip(b.blockage, a.blockage))
             for j, b in enumerate(pool) if i != j
         )
-        assert dominating < depth
+        assert dominating <= max_dom
 
 
 def test_bounds_on_groups_and_loads():

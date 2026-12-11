@@ -4,6 +4,7 @@ set(CMAKE_CXX_STANDARD 17)
 
 set(
         src_files
+        src/Blockmap.cpp
         src/Genetic.cpp
         src/GeneticParallel.cpp
         src/Individual.cpp
@@ -17,6 +18,7 @@ set(
 set(
         public_headers
         include/hgszerox/AlgorithmParameters.h
+        include/hgszerox/Blockmap.h
         include/hgszerox/Genetic.h
         include/hgszerox/Individual.h
         include/hgszerox/LinkBits.h

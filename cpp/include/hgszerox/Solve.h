@@ -8,7 +8,7 @@ struct SolutionEntry
 	std::vector<uint8_t> linkBits;        // Packed big-endian (E terminal-link bits + T feeder bits); empty if !isSearchFeasible
 	int nbLinkBits = 0;                   // Number of valid bits in linkBits (0 when linkBits is empty)
 	double length = 0.;
-	double blockage = 0.;
+	std::vector<int> blockage;
 
 	// Reconstruct canonical 0-based groups (fed end first; rings oriented with front < back) on demand from linkBits,
 	// or return the directly stored groups when linkBits is empty.

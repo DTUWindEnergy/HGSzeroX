@@ -22,6 +22,7 @@ __all__ = (
     'PoolEntry',
     'PreparedProblem',
     'Solution',
+    'link_blockmap',
     'prepare_problem',
     'solve',
     'solve_prepared',
@@ -230,6 +231,83 @@ class Solution:
         )
 
 
+def _blockage_target_args(blockage_targets, blockage_coords, nb_terminals, nb_roots):
+    """Validate and normalize optional blockage target/coordinate arrays."""
+    if blockage_targets is None:
+        targets_flat = np.zeros(0, dtype=np.int64)
+    else:
+        arr = np.asarray(blockage_targets)
+        if not np.issubdtype(arr.dtype, np.integer):
+            raise ValueError(
+                f'blockage_targets must have an integer dtype, got {arr.dtype}'
+            )
+        if arr.ndim == 1 and nb_roots == 1:
+            if arr.shape != (nb_terminals,):
+                raise ValueError(
+                    f'1D blockage_targets must have shape {(nb_terminals,)}, '
+                    f'got {arr.shape}'
+                )
+        elif arr.ndim == 2:
+            expected = (nb_terminals, nb_roots)
+            if arr.shape != expected:
+                raise ValueError(
+                    f'2D blockage_targets must have shape {expected}, got {arr.shape}'
+                )
+        else:
+            raise ValueError(
+                'blockage_targets must be 2D (T, R) (or 1D (T,) when R == 1), '
+                f'got shape {arr.shape}'
+            )
+        targets_flat = np.ascontiguousarray(arr, dtype=np.int64).reshape(-1)
+    if blockage_coords is None:
+        coords_arr = np.zeros((0, 2), dtype=np.float64)
+    else:
+        coords_arr = np.ascontiguousarray(blockage_coords, dtype=np.float64)
+        if coords_arr.size == 0:
+            coords_arr = coords_arr.reshape(0, 2)
+        elif coords_arr.ndim != 2 or coords_arr.shape[1] != 2:
+            raise ValueError(
+                f'blockage_coords must have shape (M, 2), got {coords_arr.shape}'
+            )
+    return targets_flat, coords_arr
+
+
+def link_blockmap(
+    VertexC,
+    links,
+    nb_roots: int = 1,
+    *,
+    blockage_targets=None,
+    blockage_coords=None,
+    packed: bool = True,
+) -> np.ndarray:
+    """Compute geometric line-of-sight blockage bitmaps for terminal links."""
+    if nb_roots < 1:
+        raise ValueError(f'nb_roots must be at least 1, got {nb_roots}')
+    VertexC = np.ascontiguousarray(VertexC, dtype=np.float64)
+    if VertexC.ndim != 2 or VertexC.shape[1] != 2:
+        raise ValueError(f'VertexC must have shape (T + R, 2), got {VertexC.shape}')
+    T = VertexC.shape[0] - nb_roots
+    if T < 1:
+        raise ValueError('VertexC must have at least one terminal plus nb_roots roots.')
+    links = np.ascontiguousarray(links, dtype=np.int64)
+    if links.size == 0:
+        links = links.reshape(0, 2)
+    elif links.ndim != 2 or links.shape[1] != 2:
+        raise ValueError(f'links must have shape (E, 2), got {links.shape}')
+    targets_flat, coords_arr = _blockage_target_args(
+        blockage_targets, blockage_coords, T, nb_roots
+    )
+    packed_arr = _core.link_blockmap(
+        VertexC, nb_roots, links, targets_flat, coords_arr
+    )
+    if packed:
+        return packed_arr
+    if links.shape[0] == 0:
+        return np.zeros((0, nb_roots, T), dtype=bool)
+    return np.unpackbits(packed_arr, axis=2, count=T, bitorder='big').astype(bool)
+
+
 def solve(
     VertexC,
     d2root,
@@ -239,7 +317,8 @@ def solve(
     capacity: int,
     topology: str = 'radial',
     inflow=None,
-    link_blockage=None,
+    blockage_targets=None,
+    blockage_coords=None,
     crossing_pairs=None,
     crossing_triples=None,
     balanced: bool = False,
@@ -321,7 +400,8 @@ def solve(
         capacity=capacity,
         topology=topology,
         inflow=inflow,
-        link_blockage=link_blockage,
+        blockage_targets=blockage_targets,
+        blockage_coords=blockage_coords,
         crossing_pairs=crossing_pairs,
         crossing_triples=crossing_triples,
         balanced=balanced,
@@ -351,7 +431,8 @@ def prepare_problem(
     capacity,
     topology='radial',
     inflow=None,
-    link_blockage=None,
+    blockage_targets=None,
+    blockage_coords=None,
     crossing_pairs=None,
     crossing_triples=None,
     balanced=False,
@@ -378,10 +459,8 @@ def prepare_problem(
         )
     links = np.ascontiguousarray(links, dtype=np.int64).reshape(-1, 2)
     link_length = np.ascontiguousarray(link_length, dtype=np.float64)
-    link_blockage = (
-        np.zeros(0)
-        if link_blockage is None
-        else np.ascontiguousarray(link_blockage, dtype=np.float64)
+    targets_flat, coords_arr = _blockage_target_args(
+        blockage_targets, blockage_coords, d2root_arr.shape[0], nb_roots
     )
     inflow = (
         np.zeros(0, dtype=np.int64)
@@ -423,7 +502,8 @@ def prepare_problem(
         nb_roots,
         links,
         link_length,
-        link_blockage,
+        targets_flat,
+        coords_arr,
         pairs,
         triples,
         inflow,

@@ -73,7 +73,6 @@ struct EvalIndiv
 	double rootLoadViolation = 0.;	// Sum over roots of total inflow above rootCapacity
 	int nbUnavailable = 0;			// Number of connections that are not available links or feeders
 	int nbCrossings = 0;			// Number of pairs of crossing links (UNKNOWN_CROSSINGS when deferred on an infeasible individual)
-	double blockage = 0.;			// Sum of the blockage of the links
 	bool isFeasible = false;		// Whether there is no violation
 	bool isSearchFeasible = false;	// Whether there is no violation but crossings: the feasibility that the genetic search works with
 
@@ -90,7 +89,7 @@ class Individual
 {
 public:
 
-  double discoveryTime = 0.;												// Seconds elapsed when recorded as a candidate solution
+  double discoveryTime = 0.;												// Active solve seconds when recorded as a candidate solution
   int discoveryIter = 0;													// Iterations of restart discoveryRestart when recorded, counting the one in progress (0: while building its population)
   int discoveryRestart = 0;												// Restarts performed when recorded
   EvalIndiv eval;															// Solution cost parameters
@@ -109,6 +108,11 @@ public:
 
   // Computes eval.nbCrossings if it was deferred (UNKNOWN_CROSSINGS), updating penalizedCost.
   int ensureCrossings(const Params & params);
+
+  // Computes the per-root blockage vector (length R): for each active link e and root r,
+  // counts terminals connected to root r whose straight line to r is blocked by e.
+  void computeBlockage(const Params & params, std::vector<int> & out, std::vector<uint64_t> & rootMask) const;
+  std::vector<int> computeBlockage(const Params & params) const;
 
   // The groups as sequences of terminals numbered from 0 (as in Problem), each starting from a terminal
   // connected by a feeder: for a radial subtree, the end whose feeder is available, or the shorter
@@ -153,7 +157,7 @@ std::vector < int > computeRingSplits(const ProblemData & data, const std::vecto
 // does not depend on the direction the ring is listed in
 inline bool largerArmFirst(RootPair roots) { return roots.first <= roots.last; }
 
-// Best root (0..R-1) for a same-root ring with endpoints first and last (internal indices):
+// Best root (0..R-1) for a same-root ring (under per-root bounds) with endpoints first and last (internal indices):
 // prefers roots where both feeders are available, then one available, then shortest total length.
 inline int bestRingRoot(const ProblemData & data, int first, int last)
 {
@@ -189,7 +193,9 @@ inline bool isFedAtLastForRoot(const ProblemData & data, int first, int last, in
 	return data.feederLength[kl] < data.feederLength[kf];
 }
 
-// Feeder cost of a group at fixed roots
+// Feeder cost of a group attached to fixed roots: for a ring, the feeder of its first terminal to roots.first
+// and that of its last terminal to roots.last; for a radial subtree, that of one of its ends to roots.first,
+// as isFedAtLastForRoot chooses
 inline double groupFeederCostForRoots(const ProblemData & data, int first, int last, int nbTerminals, RootPair roots, double linkPenalty)
 {
 	if (nbTerminals == 0) return 0.;
@@ -225,7 +231,6 @@ inline double groupFeederCost(const ProblemData & data, int first, int last, int
 		return data.hasAvailableFeeder[first] ? costFirst : costLast;
 	return std::min<double>(costFirst, costLast);
 }
-
 // Roots of a group with these ends when they are not given: a radial subtree at the best root of the end
 // it is fed at, a ring at the best root of each end, or, where rings may not connect two roots, at the best
 // single root (see bestRingRoot)
