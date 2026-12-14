@@ -365,6 +365,20 @@ private:
 		return delta - armGain < -moveEps;
 	}
 
+	// A link that a move adds (sign 1) or removes (sign -1), listed in the order of the move's cost formula
+	struct SignedLink { int a, b, sign; };
+	static constexpr SignedLink added(int a, int b) { return {a, b, 1}; }
+	static constexpr SignedLink removed(int a, int b) { return {a, b, -1}; }
+
+	// Prices a move of routeU and routeV (a single route when intraRouteMove) and applies it if it improves.
+	// links: the links it changes; crossingsRemoved: the crossings of the links it removes; touchesRoot: whether
+	// it may change the ends of the routes, which ends() then returns as a pair (that of routeV ignored within a
+	// route); newLoads(): the loads of the routes after it, as a pair; apply(): the change of the nodes. The ends
+	// and the loads are only computed for the moves that the cheaper bounds do not prune.
+	template < bool HasCrossings, bool ArmPriced, size_t N >
+	bool tryMove(const std::array < SignedLink, N > & links, int crossingsRemoved, bool touchesRoot, auto && ends,
+		auto && newLoads, auto && apply);
+
 	// Prepares the cost matrix for the current penalties.link
 	void selectCostMatrix();
 
@@ -430,7 +444,7 @@ private:
 	/* RELOCATE MOVES */
 	// (Legacy notations: move1...move9 from Prins 2004)
 	template < bool HasCrossings, bool ArmPriced > bool move1(); // If U is a terminal node, remove U and insert it after V
-	template < bool HasCrossings, bool ArmPriced, bool Reverse > bool move23(); // If U and X are terminal nodes, remove them and insert (U,X) or (X,U) after V
+	template < bool HasCrossings, bool ArmPriced > bool relocatePair(bool tryReversed = true); // If U and X are terminal nodes, remove them and insert (U,X) after V, or else (X,U) if tryReversed
 
 	/* SWAP MOVES */
 	template < bool HasCrossings, bool ArmPriced > bool move4(); // If U and V are terminal nodes, swap U and V
