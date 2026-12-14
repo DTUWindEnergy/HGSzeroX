@@ -49,7 +49,6 @@ class Population
       size_t head = 0;
       int countTrue = 0;
 
-      FeasibilityWindow() = default;
       explicit FeasibilityWindow(int size) : values(size_t(size), 1), head(0), countTrue(size) {}
 
       void push(bool value)

@@ -24,7 +24,6 @@ SOFTWARE.*/
 #define GENETIC_H
 
 #include "Population.h"
-#include "Individual.h"
 
 struct SREXScratch
 {
@@ -54,7 +53,6 @@ public:
 	// Selective Route Exchange (SREX) crossover operating directly on route sets:
 	// Nagata & Kobayashi (2010), PPSN XI; Wouda, Lan & Kool (2024), INFORMS Journal on Computing (PyVRP).
 	static void crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, SREXScratch & scratch);
-	static void crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params);
 
     // Run the genetic algorithm until timeLimit, maxIter, or stagnation after maxRestarts restarts (see AlgorithmParameters)
     void run() ;

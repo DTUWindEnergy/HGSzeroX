@@ -1,4 +1,5 @@
 #include "Individual.h"
+#include <sstream>
 #include <stdexcept>
 
 namespace
@@ -319,7 +320,6 @@ int Individual::ensureCrossings(const Params & params)
 	}
 	eval.nbCrossings = count;
 	eval.penalizedCost = eval.penalized(params.penalties);
-	eval.isFeasible = eval.isSearchFeasible && eval.nbCrossings == 0;
 	return count;
 }
 

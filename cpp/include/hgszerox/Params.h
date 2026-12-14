@@ -26,17 +26,11 @@ SOFTWARE.*/
 #include "AlgorithmParameters.h"
 #include <algorithm>
 #include <array>
-#include <climits>
-#include <functional>
-#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <iostream>
-#include <limits>
 #include <memory>
-#include <ostream>
 #include <random>
-#include <sstream>
-#include <string>
 #include <vector>
 
 // Electrical topology of the groups: a radial subtree is a path from a root through its terminals,

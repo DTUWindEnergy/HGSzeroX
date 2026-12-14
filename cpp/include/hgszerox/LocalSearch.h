@@ -84,37 +84,6 @@ struct ThreeBestInsert
 	int whenLastCalculated = -1;
 	double bestCost[3];
 	Node * bestLocation[3];
-
-	void compareAndAdd(double costInsert, Node * placeInsert)
-	{
-		if (costInsert >= bestCost[2]) return;
-		else if (costInsert >= bestCost[1])
-		{
-			bestCost[2] = costInsert; bestLocation[2] = placeInsert;
-		}
-		else if (costInsert >= bestCost[0])
-		{
-			bestCost[2] = bestCost[1]; bestLocation[2] = bestLocation[1];
-			bestCost[1] = costInsert; bestLocation[1] = placeInsert;
-		}
-		else
-		{
-			bestCost[2] = bestCost[1]; bestLocation[2] = bestLocation[1];
-			bestCost[1] = bestCost[0]; bestLocation[1] = bestLocation[0];
-			bestCost[0] = costInsert; bestLocation[0] = placeInsert;
-		}
-	}
-
-	// Resets the structure (no insertion calculated)
-	void reset()
-	{
-		constexpr double inf = std::numeric_limits<double>::infinity();
-		bestCost[0] = inf; bestLocation[0] = NULL;
-		bestCost[1] = inf; bestLocation[1] = NULL;
-		bestCost[2] = inf; bestLocation[2] = NULL;
-	}
-
-	ThreeBestInsert() { reset(); };
 };
 
 // Structured used to keep track of the best SWAP* move
@@ -127,7 +96,7 @@ struct SwapStarElement
 	Node * bestPositionV = NULL;
 };
 
-// Main local learch structure.
+// Main local search structure.
 //
 // The penalized cost of a solution is the sum over its routes of the costs of their links, feeders and
 // load penalties, plus the penalties of the groups missing below groupsMin and of the crossings. The
@@ -166,9 +135,9 @@ private:
 	std::vector < int > adjacentStamp;			// Timestamp per route for granular-neighbor adjacency in SWAP*
 	std::vector < int > adjacentRoutes;			// Scratch list of routes adjacent to routeU in SWAP*
 	int adjacentMark = 0;						// Monotonic stamp for adjacentStamp
-	std::vector < int > repairRouteStamp;		// Timestamp per route for scoped crossing repair
-	std::vector < int > repairRoutes;			// Scratch list of routes active in scoped crossing repair
-	std::vector < int > repairNodes;			// Scratch list of terminals active in scoped crossing repair
+	std::vector < int > repairRouteStamp;		// Timestamp per route for scoped repair / SWAP*
+	std::vector < int > repairRoutes;			// Scratch list of routes active in scoped repair
+	std::vector < int > repairNodes;			// Scratch list of terminals active in scoped repair
 	int repairMark = 0;							// Monotonic stamp for repairRouteStamp
 	int nbNonEmpty = 0;							// Number of non-empty routes
 	int firstEmptyRoute = 0;					// Lower bound on the smallest index of an empty route
@@ -384,7 +353,7 @@ private:
 	template < bool HasCrossings, bool ArmPriced = false >
 	void runRISweep(const std::vector < int > & nodeList, bool tryEmpty, bool ignoreWhenLastModified);
 
-	// Runs SWAP* over routeList (restricted to pairs where at least one route was modified after minModified)
+	// Runs SWAP* over routeList (unless ignoreWhenLastModified, restricted to pairs modified since last tested)
 	void runSwapStarSweep(const std::vector < int > & routeList, bool ignoreWhenLastModified);
 
 	// Runs RI sweeps over orderNodes, root changes and SWAP* over the whole solution until no move improves
@@ -468,9 +437,11 @@ private:
 	static void reverseSegment(Node * first, Node * last);	// Solution update: Reverse the sequence from first to last (same route, first visited before last)
 	void updateRouteData(Route * myRoute);			// Updates the preprocessed data of a route
 
+#ifdef HGS_CHECK_MOVES
 	// Penalized cost of the solution, recomputed from scratch (for checking the move evaluations)
 	double penalizedCostFromScratch() const;
 	double runningCost = 0.;						// Penalized cost tracked through the move evaluations (with HGS_CHECK_MOVES)
+#endif
 
 	public:
 

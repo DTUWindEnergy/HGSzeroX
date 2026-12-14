@@ -52,14 +52,14 @@ class Split
 
  // Least cost of cutting the tour into groups, with the number of groups unconstrained; returns that
  // number, or -1 if no cut stays within the load allowance
- int splitUnlimited(bool isLoadBounded);
+ int splitUnlimited();
 
  // Least cost of cutting the tour into k groups for every k up to maxK, written to row k of potential
  // (including the penalty of the groups missing below groupsMin); returns whether any cut stays within
  // the load allowance
  bool splitLimited(int maxK, bool isLoadBounded);
 
- // Calls visit(i, j, cost) for every group of the terminals at positions i + 1 to j of the tour
+ // Calls visit(j, cost) for every group of the terminals at positions i + 1 to j of the tour
  template < class Visitor >
  void forEachGroup(int i, bool isLoadBounded, Visitor visit) const;
 

@@ -33,7 +33,6 @@ struct RootPair
 	int first = 0;
 	int last = 0;
 	bool operator==(const RootPair & other) const { return first == other.first && last == other.last; }
-	bool operator!=(const RootPair & other) const { return !(*this == other); }
 };
 
 // Feeders and loads of the roots of a solution, for the per-root bounds. A radial subtree puts its feeder and

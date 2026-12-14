@@ -1,5 +1,4 @@
 #include "Population.h"
-#include <functional>
 #include <tuple>
 #include <iomanip>
 #include <sstream>
@@ -422,7 +421,6 @@ const std::vector < PoolRecord > & Population::getFeasiblePool() const
 
 void Population::offerToPool(const Individual & indiv)
 {
-	if (!indiv.eval.isFeasible) return;
 	const double length = indiv.eval.length;
 	if ((int)feasiblePool.size() >= params.ap.poolSize && length > feasiblePool.back().length) return;
 	indiv.computeBlockage(params, blockageScratch, rootMaskScratch);

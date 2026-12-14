@@ -97,8 +97,6 @@ public:
 		return hash == other.hash && nBits == other.nBits && words == other.words;
 	}
 
-	bool operator!=(const LinkBits & other) const { return !(*this == other); }
-
 	int hammingDistance(const LinkBits & other) const
 	{
 		int diff = 0;

@@ -1,5 +1,7 @@
 #include "LocalSearch.h"
+#include <climits>
 #include <iterator>
+#include <sstream>
 #include <stdexcept>
 
 void LocalSearch::selectCostMatrix()
@@ -147,7 +149,7 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	ArmScope armScope(*this, data->armCapacity > 0, data->armCapacity > 0);
 	this->penalties = penalties;
 	updateMoveEps();
-	hasCrossings = params.d().hasCrossings && penalties.crossing > 0.;
+	hasCrossings = false;
 	selectCostMatrix();
 	// The arm overflow is priced at penalties.load, which may be low enough to trade it for length: keep a
 	// feasible individual if the search loses its feasibility
@@ -161,20 +163,6 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	for (int i = 1; i <= params.nbTerminals; i++)
 		if (params.ran() % 20 == 0)
 			std::shuffle(params.correlatedVertices[i].begin(), params.correlatedVertices[i].end(), params.ran);
-
-	if (hasCrossings)
-	{
-		// Try the ends of currently crossing links first during repair.
-		std::stable_partition(orderNodes.begin(), orderNodes.end(), [&](int i) {
-			const Node & node = terminals[i];
-			for (int neighbor : {node.prev->cour, node.next->cour})
-			{
-				int e = linkOf(i, neighbor);
-				if (e >= 0 && crossCount[e]) return true;
-			}
-			return false;
-		});
-	}
 
 	runFullSearch();
 
@@ -192,8 +180,7 @@ void LocalSearch::runFullSearch()
 			searchCompleted = true;
 
 		/* CLASSICAL ROUTE IMPROVEMENT (RI) MOVES SUBJECT TO A PROXIMITY RESTRICTION */
-		if (hasCrossings) runRISweep<true>(orderNodes, loopID > 0, loopID == 0);
-		else if (armPriced) runRISweep<false, true>(orderNodes, loopID > 0, loopID == 0);
+		if (armPriced) runRISweep<false, true>(orderNodes, loopID > 0, loopID == 0);
 		else runRISweep<false>(orderNodes, loopID > 0, loopID == 0);
 
 		if (hasRootBounds)
@@ -203,7 +190,7 @@ void LocalSearch::runFullSearch()
 					moveChangeRoot(&routes[r]);
 		}
 
-		if (params.ap.useSwapStar == 1 && (!hasCrossings || currentCrossings == 0))
+		if (params.ap.useSwapStar == 1)
 		{
 			/* (SWAP*) MOVES (Vidal 2022) FILTERED BY GRANULAR-NEIGHBOR ROUTE ADJACENCY (as in PyVRP, Wouda et al. 2024) */
 			activeRoutes.clear();
@@ -264,8 +251,6 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 	hasCrossings = false;
 	selectCostMatrix();
 
-	std::unique_ptr<Individual> before;
-	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
 	loadIndividual(indiv);
 
 	// Groups shortfall can be fixed by splitting any route, so run full LS directly
@@ -365,7 +350,6 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 	}
 
 	exportIndividual(indiv);
-	if (before && !indiv.eval.isFeasible) indiv = std::move(*before);
 	return indiv.eval.isSearchFeasible;
 }
 
@@ -379,8 +363,6 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 	selectCostMatrix();
 	ArmScope armScope(*this, data->armCapacity > 0, false);
 
-	std::unique_ptr<Individual> before;
-	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
 	loadIndividual(indiv);
 
 	const int startMoves = nbMoves;
@@ -483,7 +465,6 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 	}
 
 	exportIndividual(indiv);
-	if (before && !indiv.eval.isFeasible) indiv = std::move(*before);
 	return indiv.eval.isFeasible;
 }
 
@@ -987,7 +968,7 @@ bool LocalSearch::move8()
 	if (nodeX->isRoot && nodeV->isRoot) return false;
 
 	double delta = cost(nodeUIndex, nodeVIndex) + cost(nodeXIndex, nodeYIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
-	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, routeV) : 0.;
 	const double gain = (HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.) + armGain;
 
 	if (!hasRootBounds && routeV->nbTerminals > 0
@@ -1014,7 +995,7 @@ bool LocalSearch::move8()
 		c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUIndex, nodeVIndex); c.add(nodeXIndex, nodeYIndex);
 	})) return false;
-	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
+	if (armGuard) armSnapshot(routeU, routeV);
 
 	Node * rootU = routeU->root;
 	Node * rootV = routeV->root;
@@ -1083,7 +1064,7 @@ bool LocalSearch::move9()
 	if (nodeX->isRoot && nodeY->isRoot) return false;
 
 	double delta = cost(nodeUIndex, nodeYIndex) + cost(nodeVIndex, nodeXIndex) - cost(nodeUIndex, nodeXIndex) - cost(nodeVIndex, nodeYIndex);
-	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, routeV) : 0.;
 	const double gain = (HasCrossings ? penalties.crossing * (crossNextU + crossNextV) : 0.) + armGain;
 
 	if (!hasRootBounds && routeV->nbTerminals > 0
@@ -1110,7 +1091,7 @@ bool LocalSearch::move9()
 		c.remove(nodeUIndex, nodeXIndex); c.remove(nodeVIndex, nodeYIndex);
 		c.add(nodeUIndex, nodeYIndex); c.add(nodeVIndex, nodeXIndex);
 	})) return false;
-	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
+	if (armGuard) armSnapshot(routeU, routeV);
 
 	Node * rootU = routeU->root;
 	Node * rootV = routeV->root;
@@ -1718,6 +1699,7 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	}
 }
 
+#ifdef HGS_CHECK_MOVES
 double LocalSearch::penalizedCostFromScratch() const
 {
 	const ProblemData & data = params.d();
@@ -1759,6 +1741,7 @@ double LocalSearch::penalizedCostFromScratch() const
 			+ ", actual " + std::to_string(crossingEnds / 2));
 	return total + penalties.crossing * (crossingEnds / 2);
 }
+#endif
 
 void LocalSearch::loadIndividual(const Individual & indiv)
 {

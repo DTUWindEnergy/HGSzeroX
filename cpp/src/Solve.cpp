@@ -45,7 +45,6 @@ std::vector<RootPair> SolutionEntry::groupRoots() const
 
 std::vector<int> SolutionEntry::ringSplits() const
 {
-	if (!problemData) return {};
 	return decode().ringSplits;
 }
 

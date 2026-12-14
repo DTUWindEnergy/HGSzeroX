@@ -46,7 +46,7 @@ void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 	}
 }
 
-int Split::splitUnlimited(bool isLoadBounded)
+int Split::splitUnlimited()
 {
 	const int T = params.nbTerminals;
 	nbGroups[0] = 0;
@@ -55,7 +55,7 @@ int Split::splitUnlimited(bool isLoadBounded)
 	for (int i = 0; i < T; i++)
 	{
 		if (!std::isfinite(potential[i])) continue;
-		forEachGroup(i, isLoadBounded, [&](int j, double cost) {
+		forEachGroup(i, true, [&](int j, double cost) {
 			if (potential[i] + cost < potential[j])
 			{
 				potential[j] = potential[i] + cost;
@@ -137,7 +137,7 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 	};
 
 	// First without bounding the number of groups, which is cheap and usually within the bounds
-	int nbGroups = splitUnlimited(true);
+	int nbGroups = splitUnlimited();
 	if (nbGroups > 0 && nbGroups <= params.maxGroups && nbGroups >= data.groupsMin)
 	{
 		fill(nbGroups, T, [&](int, int end) { return pred[end]; });

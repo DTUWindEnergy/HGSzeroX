@@ -11,6 +11,7 @@
 #include <time.h>
 #endif
 #include "Blockmap.h"
+#include <climits>
 #include <stdexcept>
 
 std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)

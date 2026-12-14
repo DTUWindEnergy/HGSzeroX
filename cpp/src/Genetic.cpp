@@ -1,5 +1,4 @@
 #include "Genetic.h"
-#include <cstring>
 
 void Genetic::run()
 {	
@@ -77,12 +76,6 @@ void Genetic::run()
 // Selective Route Exchange (SREX) crossover (Nagata & Kobayashi 2010; Wouda, Lan & Kool 2024 / PyVRP):
 // exchanges overlapping route subsets between parent1 and parent2 and repairs unvisited terminals by
 // greedy cheapest insertion, avoiding any single-origin giant-tour ordering across routes.
-void Genetic::crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params)
-{
-	SREXScratch scratch;
-	crossoverSREX(result, parent1, parent2, params, scratch);
-}
-
 void Genetic::crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, SREXScratch & scratch)
 {
 	const ProblemData & data = params.d();
