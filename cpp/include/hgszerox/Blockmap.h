@@ -33,6 +33,9 @@ struct BlockmapInput
 	size_t nbBlockageCoords = 0;
 };
 
+// Validates nbRoots, nbTerminals, vertexC finiteness/size, and link endpoint bounds.
+void validateBlockmapGeometry(const BlockmapInput & input);
+
 // Computes LSB-first uint64_t blockage words of shape (E, R, ceil(T / 64)).
 // Resizes and fills out; returns wordsPerRow = ceil(T / 64).
 // When validateGeometry is false, assumes T, R, vertexC, and links were already validated by the caller

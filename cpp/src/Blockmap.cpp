@@ -6,6 +6,26 @@
 #include <stdexcept>
 #include <string>
 
+void validateBlockmapGeometry(const BlockmapInput & input)
+{
+	const int T = input.nbTerminals;
+	const int R = input.nbRoots;
+	if (R < 1) throw std::invalid_argument("The problem must have at least one root.");
+	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
+	if (input.nbVertices != size_t(T) + size_t(R))
+		throw std::invalid_argument("VertexC must have one row per terminal plus one per root ("
+			+ std::to_string(T + R) + "), got " + std::to_string(input.nbVertices) + ".");
+	for (size_t v = 0; v < input.nbVertices; v++)
+		if (!std::isfinite(input.vertexC[2 * v]) || !std::isfinite(input.vertexC[2 * v + 1]))
+			throw std::invalid_argument("Coordinates must be finite.");
+	for (size_t e = 0; e < input.nbLinks; e++)
+	{
+		const int u = input.links[e][0], v = input.links[e][1];
+		if (u < 0 || u >= T || v < 0 || v >= T || u == v)
+			throw std::invalid_argument("Link " + std::to_string(e) + " must join two distinct terminals in [0, " + std::to_string(T) + ").");
+	}
+}
+
 namespace
 {
 
@@ -24,23 +44,7 @@ void validateBlockmapInput(const BlockmapInput & input, bool validateGeometry)
 {
 	const int T = input.nbTerminals;
 	const int R = input.nbRoots;
-	if (validateGeometry)
-	{
-		if (R < 1) throw std::invalid_argument("The problem must have at least one root.");
-		if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
-		if (input.nbVertices != size_t(T) + size_t(R))
-			throw std::invalid_argument("VertexC must have one row per terminal plus one per root ("
-				+ std::to_string(T + R) + "), got " + std::to_string(input.nbVertices) + ".");
-		for (size_t v = 0; v < input.nbVertices; v++)
-			if (!std::isfinite(input.vertexC[2 * v]) || !std::isfinite(input.vertexC[2 * v + 1]))
-				throw std::invalid_argument("Coordinates must be finite.");
-		for (size_t e = 0; e < input.nbLinks; e++)
-		{
-			const int u = input.links[e][0], v = input.links[e][1];
-			if (u < 0 || u >= T || v < 0 || v >= T || u == v)
-				throw std::invalid_argument("Link " + std::to_string(e) + " must join two distinct terminals in [0, " + std::to_string(T) + ").");
-		}
-	}
+	if (validateGeometry) validateBlockmapGeometry(input);
 	for (size_t m = 0; m < input.nbBlockageCoords; m++)
 		if (!std::isfinite(input.blockageCoords[2 * m]) || !std::isfinite(input.blockageCoords[2 * m + 1]))
 			throw std::invalid_argument("blockageCoords must be finite.");
@@ -227,11 +231,6 @@ int computeLinkBlockmapBytes(const BlockmapInput & input, std::vector < uint8_t 
 	const size_t nbRows = E * size_t(R);
 	out.assign(nbRows * size_t(rowBytes), 0);
 	for (size_t row = 0; row < nbRows; row++)
-	{
-		const uint64_t * src = words.data() + row * size_t(W);
-		uint8_t * dst = out.data() + row * size_t(rowBytes);
-		for (int b = 0; b < rowBytes; b++)
-			dst[b] = LinkBits::bitReverse(uint8_t((src[b >> 3] >> ((b & 7) * 8)) & 0xFFu));
-	}
+		LinkBits::packBigEndianWords(words.data() + row * size_t(W), out.data() + row * size_t(rowBytes), size_t(rowBytes));
 	return rowBytes;
 }

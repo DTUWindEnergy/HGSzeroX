@@ -12,8 +12,7 @@ set(
         src/Params.cpp
         src/Population.cpp
         src/Split.cpp
-        src/Solve.cpp
-        src/AlgorithmParameters.cpp)
+        src/Solve.cpp)
 
 set(
         public_headers

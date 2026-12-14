@@ -138,16 +138,19 @@ public:
 		}
 	}
 
+	// Pack LSB-first 64-bit words into big-endian bitarray bytes (bit 0 = 0x80 of byte 0).
+	static void packBigEndianWords(const uint64_t * src, uint8_t * dst, size_t nBytes)
+	{
+		for (size_t b = 0; b < nBytes; ++b)
+			dst[b] = bitReverse(uint8_t((src[b >> 3] >> ((b & 7) * 8)) & 0xFFu));
+	}
+
 	// Pack into big-endian bitarray bytes (bit 0 = 0x80 of byte 0), matching OptiWindNet's bitarray(endian='big').
 	std::vector<uint8_t> packBigEndian() const
 	{
 		const size_t nBytes = (size_t(nBits) + 7) / 8;
 		std::vector<uint8_t> out(nBytes, 0);
-		for (size_t b = 0; b < nBytes; ++b)
-		{
-			const uint8_t v = uint8_t((words[b >> 3] >> ((b & 7) * 8)) & 0xFFu);
-			out[b] = bitReverse(v);
-		}
+		packBigEndianWords(words.data(), out.data(), nBytes);
 		return out;
 	}
 

@@ -23,24 +23,12 @@ DecodedSolution SolutionEntry::decode() const
 
 std::vector<std::vector<int>> SolutionEntry::groups() const
 {
-	if (!linkBits.empty() && problemData)
-	{
-		const LinkBits bits = LinkBits::unpackBigEndian(linkBits.data(), linkBits.size(), nbLinkBits);
-		return decodeGroupsFromLinkBits(*problemData, bits);
-	}
-	return directGroups;
+	return decode().groups;
 }
 
 std::vector<RootPair> SolutionEntry::groupRoots() const
 {
-	if (!linkBits.empty() && problemData)
-	{
-		const LinkBits bits = LinkBits::unpackBigEndian(linkBits.data(), linkBits.size(), nbLinkBits);
-		std::vector<RootPair> roots;
-		decodeGroupsFromLinkBits(*problemData, bits, &roots);
-		return roots;
-	}
-	return directGroupRoots;
+	return decode().groupRoots;
 }
 
 std::vector<int> SolutionEntry::ringSplits() const

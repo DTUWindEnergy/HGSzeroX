@@ -24,6 +24,7 @@ SOFTWARE.*/
 #define PARAMS_H
 
 #include "AlgorithmParameters.h"
+#include "Blockmap.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -77,22 +78,12 @@ struct Problem
 
 // Non-owning view of a Problem's arrays, allowing callers (such as Python bindings) to pass contiguous buffers
 // straight to prepareProblem() without copying them into intermediate std::vectors.
-struct ProblemView
+struct ProblemView : BlockmapInput
 {
 	Topology topology = Topology::Radial;
-	int nbRoots = 1;
-	const double * vertexC = nullptr;					// Flattened (nbVertices, 2) row-major coordinates
-	size_t nbVertices = 0;
 	const double * d2root = nullptr;
 	size_t nbD2root = 0;
-	const std::array < int, 2 > * links = nullptr;
-	size_t nbLinks = 0;
-	const double * linkLength = nullptr;
 	size_t nbLinkLength = 0;
-	const int * blockageTargets = nullptr;
-	size_t nbBlockageTargets = 0;
-	const double * blockageCoords = nullptr;
-	size_t nbBlockageCoords = 0;
 	const std::array < int, 2 > * crossingPairs = nullptr;
 	size_t nbCrossingPairs = 0;
 	const std::array < int, 3 > * crossingTriples = nullptr;
@@ -175,14 +166,16 @@ struct ProblemData
 	// Whether link e crosses any link
 	bool hasCrossing(int e) const { return crossMate[e] >= 0 || linkTriples[e][0] >= 0; }
 
-	// Whether links e and f cross: they are mates or share a triple (two links share at most one)
-	bool isCrossing(int e, int f) const
+	static bool crossesIn(const std::vector < int > & mate, const std::vector < std::array < int, 2 > > & triplesOf, int e, int f)
 	{
-		if (crossMate[e] == f) return true;
-		const auto & te = linkTriples[e];
-		const auto & tf = linkTriples[f];
+		if (mate[e] == f) return true;
+		const auto & te = triplesOf[e];
+		const auto & tf = triplesOf[f];
 		return (te[0] >= 0 && (te[0] == tf[0] || te[0] == tf[1])) || (te[1] >= 0 && (te[1] == tf[0] || te[1] == tf[1]));
 	}
+
+	// Whether links e and f cross: they are mates or share a triple (two links share at most one)
+	bool isCrossing(int e, int f) const { return crossesIn(crossMate, linkTriples, e, f); }
 
 	// Calls visit(f) for each link f crossing link e, each once
 	template < class Visit >

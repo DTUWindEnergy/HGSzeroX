@@ -1,5 +1,26 @@
 #include "Individual.h"
 #include <sstream>
+
+namespace
+{
+struct SmallIntBuffer
+{
+	int stack[512];
+	std::vector<int> heap;
+	int * ptr = stack;
+	int size = 0;
+
+	explicit SmallIntBuffer(int maxCount)
+	{
+		if (maxCount > 512)
+		{
+			heap.resize(size_t(maxCount));
+			ptr = heap.data();
+		}
+	}
+	void push_back(int v) { ptr[size++] = v; }
+};
+}
 #include <stdexcept>
 
 namespace
@@ -100,15 +121,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 	linkBits.reset(data.nbLinkBits);
 
 	const bool needScan = data.hasCrossings && knownCrossings == EvalIndiv::UNKNOWN_CROSSINGS;
-	int activeStack[512];
-	std::vector<int> activeHeap;
-	int * activePtr = activeStack;
-	int nbActive = 0;
-	if (needScan && params.nbTerminals > 512)
-	{
-		activeHeap.resize(params.nbTerminals);
-		activePtr = activeHeap.data();
-	}
+	SmallIntBuffer active(needScan ? params.nbTerminals : 0);
 
 	const int R = data.nbRoots;
 	RootLoads rootLoads;
@@ -128,7 +141,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			if (e >= 0)
 			{
 				linkBits.set(e);
-				if (needScan && data.hasCrossing(e)) activePtr[nbActive++] = e;
+				if (needScan && data.hasCrossing(e)) active.push_back(e);
 			}
 			else
 				eval.nbUnavailable++;
@@ -210,9 +223,9 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 	{
 		// Each crossing counted once, at its lower link: a triple with u links used counts their u(u-1)/2 crossings
 		int count = 0;
-		for (int idx = 0; idx < nbActive; ++idx)
+		for (int idx = 0; idx < active.size; ++idx)
 		{
-			const int e = activePtr[idx];
+			const int e = active.ptr[idx];
 			data.forEachCrossing(e, [&](int f) { if (f > e && linkBits.test(f)) count++; });
 		}
 		eval.nbCrossings = count;
@@ -231,15 +244,7 @@ void Individual::computeBlockage(const Params & params, std::vector<int> & out, 
 	if (W == 0) return;
 
 	rootMask.assign(size_t(R) * size_t(W), 0ULL);
-	int activeStack[512];
-	std::vector<int> activeHeap;
-	int * activePtr = activeStack;
-	int nbActive = 0;
-	if (data.nbTerminals > 512)
-	{
-		activeHeap.resize(size_t(data.nbTerminals));
-		activePtr = activeHeap.data();
-	}
+	SmallIntBuffer active(data.nbTerminals);
 
 	for (int g = 0; g < params.maxGroups; g++)
 	{
@@ -264,16 +269,16 @@ void Individual::computeBlockage(const Params & params, std::vector<int> & out, 
 			if (k > 0)
 			{
 				const int e = params.pairLink(group[k - 1], group[k]);
-				if (e >= 0) activePtr[nbActive++] = e;
+				if (e >= 0) active.push_back(e);
 			}
 		}
 	}
 
 	const uint64_t * bmBase = data.linkBlockmap.data();
 	const size_t linkStride = size_t(R) * size_t(W);
-	for (int idx = 0; idx < nbActive; idx++)
+	for (int idx = 0; idx < active.size; idx++)
 	{
-		const uint64_t * linkBm = bmBase + size_t(activePtr[idx]) * linkStride;
+		const uint64_t * linkBm = bmBase + size_t(active.ptr[idx]) * linkStride;
 		for (int r = 0; r < R; r++)
 		{
 			const uint64_t * bm = linkBm + size_t(r) * size_t(W);
@@ -531,7 +536,7 @@ void Individual::allocateChromosomes(const Params & params)
 	eval.penalizedCost = std::numeric_limits<double>::infinity();
 }
 
-void Individual::initFromGroups(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, const std::vector < RootPair > * groupRoots)
+void Individual::initFromGroups(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, const std::vector < RootPair > * groupRoots)
 {
 	allocateChromosomes(params);
 	const ProblemData & data = params.d();
@@ -600,12 +605,12 @@ void Individual::initFromGroups(Params & params, const std::vector < std::vector
 	}
 }
 
-Individual::Individual(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible)
+Individual::Individual(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible)
 {
 	initFromGroups(params, groups, allowInfeasible);
 }
 
-Individual::Individual(Params & params, const uint8_t * packedLinkBits, size_t nBytes, bool allowInfeasible)
+Individual::Individual(const Params & params, const uint8_t * packedLinkBits, size_t nBytes, bool allowInfeasible)
 {
 	const ProblemData & data = params.d();
 	const LinkBits bits = LinkBits::unpackBigEndian(packedLinkBits, nBytes, data.nbLinkBits);

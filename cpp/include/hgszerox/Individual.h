@@ -126,16 +126,16 @@ public:
 
   // Constructor of an individual from groups given as sequences of terminals numbered from 0 (as in
   // Problem and as returned by groups()).
-  Individual(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible = false);
+  Individual(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible = false);
 
   // Constructor of an individual from packed big-endian linkbits (E terminal-link bits + T feeder bits).
-  Individual(Params & params, const uint8_t * packedLinkBits, size_t nBytes, bool allowInfeasible = false);
+  Individual(const Params & params, const uint8_t * packedLinkBits, size_t nBytes, bool allowInfeasible = false);
 
 private:
 
   // Allocates the chromosome structures for an empty solution, without drawing from params.ran
   void allocateChromosomes(const Params & params);
-  void initFromGroups(Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, const std::vector < RootPair > * groupRoots = nullptr);
+  void initFromGroups(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, const std::vector < RootPair > * groupRoots = nullptr);
 };
 
 // Reconstruct canonical 0-based groups from a valid LinkBits encoding (fed end first; rings oriented with front < back).
@@ -226,9 +226,7 @@ inline double groupFeederCost(const ProblemData & data, int first, int last, int
 	const double costLast = data.bestFeederLength[last] + (data.hasAvailableFeeder[last] ? 0. : linkPenalty);
 	if (data.topology == Topology::Ringed) return costFirst + costLast;
 	if (nbTerminals == 1) return costFirst;
-	if (data.hasAvailableFeeder[first] != data.hasAvailableFeeder[last])
-		return data.hasAvailableFeeder[first] ? costFirst : costLast;
-	return std::min<double>(costFirst, costLast);
+	return isFedAtLast(data, first, last) ? costLast : costFirst;
 }
 // Roots of a group with these ends when they are not given: a radial subtree at the best root of the end
 // it is fed at, a ring at the best root of each end, or, where rings may not connect two roots, at the best

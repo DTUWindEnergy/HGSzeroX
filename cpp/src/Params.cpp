@@ -61,9 +61,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	const int T = (int)(problem.nbD2root / size_t(R));
 	if (T > 46339)
 		throw std::invalid_argument("Too many terminals for dense matrix indices.");
-	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
-	if ((int)problem.nbVertices != T + R)
-		throw std::invalid_argument("VertexC must have one row per terminal plus one per root (" + std::to_string(T + R) + "), got " + std::to_string(problem.nbVertices) + ".");
+	BlockmapInput bmInput = problem;
+	bmInput.nbTerminals = T;
+	validateBlockmapGeometry(bmInput);
 	if (problem.nbInflow != 0 && (int)problem.nbInflow != T)
 		throw std::invalid_argument("inflow must have one entry per terminal.");
 	if (problem.nbLinkLength != problem.nbLinks)
@@ -76,9 +76,6 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	const int N = T + 1;
 
 	// Terminals, then roots, in the rows of VertexC: used to price unavailable connections and compute geometric blockage
-	for (size_t v = 0; v < problem.nbVertices; v++)
-		if (!std::isfinite(problem.vertexC[2 * v]) || !std::isfinite(problem.vertexC[2 * v + 1]))
-			throw std::invalid_argument("Coordinates must be finite.");
 	D.inflow.assign(N, 0.);
 	D.totalInflow = 0.;
 	D.maxInflow = 0.;
@@ -157,8 +154,6 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	for (int e = 0; e < E; e++)
 	{
 		const int u = problem.links[e][0], v = problem.links[e][1];
-		if (u < 0 || u >= T || v < 0 || v >= T || u == v)
-			throw std::invalid_argument("Link " + std::to_string(e) + " must join two distinct terminals in [0, " + std::to_string(T) + ").");
 		const double length = problem.linkLength[e];
 		if (std::isnan(length) || length < 0.)
 			throw std::invalid_argument("The length of link " + std::to_string(e) + " must be non-negative or +inf.");
@@ -179,22 +174,8 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 			D.nbAvailableLinks++;
 		}
 	}
-	{
-		BlockmapInput bmInput;
-		bmInput.nbTerminals = T;
-		bmInput.nbRoots = R;
-		bmInput.vertexC = problem.vertexC;
-		bmInput.nbVertices = problem.nbVertices;
-		bmInput.links = problem.links;
-		bmInput.nbLinks = problem.nbLinks;
-		bmInput.linkLength = problem.linkLength;
-		bmInput.blockageTargets = problem.blockageTargets;
-		bmInput.nbBlockageTargets = problem.nbBlockageTargets;
-		bmInput.blockageCoords = problem.blockageCoords;
-		bmInput.nbBlockageCoords = problem.nbBlockageCoords;
-		const int W = computeLinkBlockmapWords(bmInput, D.linkBlockmap, false);
-		D.blockmapWords = E > 0 ? W : 0;
-	}
+	const int W = computeLinkBlockmapWords(bmInput, D.linkBlockmap, false);
+	D.blockmapWords = E > 0 ? W : 0;
 
 	// Crossings: each link in at most one pair and two triples, and no two links crossing twice.
 	// Validate over all links, then retain only crossings between available (finite-length) links
@@ -207,12 +188,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		if (e < 0 || e >= E) throw std::invalid_argument("A crossing refers to an unknown link " + std::to_string(e) + ".");
 	};
 	auto linkPair = [](int e, int f) { return "Links " + std::to_string(e) + " and " + std::to_string(f); };
-	auto alreadyCrosses = [&](int e, int f) {
-		if (seenMate[e] == f) return true;
-		const auto & te = seenTriplesOf[e];
-		const auto & tf = seenTriplesOf[f];
-		return (te[0] >= 0 && (te[0] == tf[0] || te[0] == tf[1])) || (te[1] >= 0 && (te[1] == tf[0] || te[1] == tf[1]));
-	};
+	auto alreadyCrosses = [&](int e, int f) { return ProblemData::crossesIn(seenMate, seenTriplesOf, e, f); };
 	bool hasCrossingPair = false;
 	for (size_t p = 0; p < problem.nbCrossingPairs; p++)
 	{
@@ -306,52 +282,32 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	D.rootFeedersMax.assign(R, INT_MAX);
 	D.rootCapacity.assign(R, std::numeric_limits<double>::infinity());
 	D.hasRootBounds = false;
-	if (problem.nbRootFeedersMin != 0)
-	{
-		if ((int)problem.nbRootFeedersMin != R)
-			throw std::invalid_argument("rootFeedersMin must be empty or have one entry per root.");
+	auto checkRootBound = [&](const int * arr, size_t n, const char * name, int minVal, const char * rangeMsg, auto && apply) {
+		if (n == 0) return;
+		if ((int)n != R) throw std::invalid_argument(std::string(name) + " must be empty or have one entry per root.");
 		for (int r = 0; r < R; r++)
 		{
-			if (problem.rootFeedersMin[r] < 0)
-				throw std::invalid_argument("rootFeedersMin entries must be non-negative.");
-			D.rootFeedersMin[r] = problem.rootFeedersMin[r];
-			if (problem.rootFeedersMin[r] > 0) D.hasRootBounds = true;
+			if (arr[r] < minVal) throw std::invalid_argument(std::string(name) + " entries must be " + rangeMsg + ".");
+			apply(r, arr[r]);
 		}
-	}
-	if (problem.nbRootFeedersMax != 0)
-	{
-		if ((int)problem.nbRootFeedersMax != R)
-			throw std::invalid_argument("rootFeedersMax must be empty or have one entry per root.");
-		for (int r = 0; r < R; r++)
-		{
-			if (problem.rootFeedersMax[r] < -1)
-				throw std::invalid_argument("rootFeedersMax entries must be non-negative or -1.");
-			if (problem.rootFeedersMax[r] >= 0)
-			{
-				D.rootFeedersMax[r] = problem.rootFeedersMax[r];
-				if (D.rootFeedersMax[r] < D.rootFeedersMin[r])
-					throw std::invalid_argument("rootFeedersMax is below rootFeedersMin for some root.");
-				D.hasRootBounds = true;
-			}
-		}
-	}
+	};
+	checkRootBound(problem.rootFeedersMin, problem.nbRootFeedersMin, "rootFeedersMin", 0, "non-negative", [&](int r, int v) {
+		D.rootFeedersMin[r] = v;
+		if (v > 0) D.hasRootBounds = true;
+	});
+	checkRootBound(problem.rootFeedersMax, problem.nbRootFeedersMax, "rootFeedersMax", -1, "non-negative or -1", [&](int r, int v) {
+		if (v < 0) return;
+		D.rootFeedersMax[r] = v;
+		if (v < D.rootFeedersMin[r]) throw std::invalid_argument("rootFeedersMax is below rootFeedersMin for some root.");
+		D.hasRootBounds = true;
+	});
 	bool hasRootCapacity = false;
-	if (problem.nbRootCapacity != 0)
-	{
-		if ((int)problem.nbRootCapacity != R)
-			throw std::invalid_argument("rootCapacity must be empty or have one entry per root.");
-		for (int r = 0; r < R; r++)
-		{
-			if (problem.rootCapacity[r] < -1)
-				throw std::invalid_argument("rootCapacity entries must be non-negative or -1.");
-			if (problem.rootCapacity[r] > 0)
-			{
-				D.rootCapacity[r] = problem.rootCapacity[r];
-				D.hasRootBounds = true;
-				hasRootCapacity = true;
-			}
-		}
-	}
+	checkRootBound(problem.rootCapacity, problem.nbRootCapacity, "rootCapacity", -1, "non-negative or -1", [&](int r, int v) {
+		if (v <= 0) return;
+		D.rootCapacity[r] = v;
+		D.hasRootBounds = true;
+		hasRootCapacity = true;
+	});
 
 	// A single root's bounds fold entirely into the global ones (below), so they need no tracking per root
 	if (R == 1) D.hasRootBounds = hasRootCapacity = false;
@@ -456,7 +412,6 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	penalties.load = length / data->maxInflow;
 	penalties.groups = length;
 	penalties.link = length;
-	penalties.crossing = 0.;
 	penaltiesMin = penalties.scaled(1.e-4);
 	penaltiesMax = penalties.scaled(1.e4);
 
