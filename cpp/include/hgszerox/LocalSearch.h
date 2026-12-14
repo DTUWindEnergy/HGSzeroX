@@ -390,6 +390,8 @@ private:
 		LocalSearch & ls; bool guard, priced;
 		ArmScope(LocalSearch & ls, bool newGuard, bool newPriced) : ls(ls), guard(ls.armGuard), priced(ls.armPriced) { ls.armGuard = newGuard; ls.armPriced = newPriced; }
 		~ArmScope() { ls.armGuard = guard; ls.armPriced = priced; }
+		ArmScope(const ArmScope &) = delete;	// A copy would restore the flags a second time
+		ArmScope & operator=(const ArmScope &) = delete;
 	};
 	Route * armRouteU = NULL;					// Routes recorded by armSnapshot (armRouteV is NULL for a move within one route)
 	Route * armRouteV = NULL;
@@ -464,6 +466,10 @@ private:
 
 	// Constructor
 	LocalSearch(Params & params);
+
+	// Not copyable: the nodes and routes link to each other by pointers into this object's vectors
+	LocalSearch(const LocalSearch &) = delete;
+	LocalSearch & operator=(const LocalSearch &) = delete;
 };
 
 #endif

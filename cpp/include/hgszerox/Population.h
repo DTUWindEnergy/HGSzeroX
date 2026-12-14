@@ -244,6 +244,10 @@ class Population
 
    // Destructor
    ~Population();
+
+   // Not copyable: the subpopulations own their individuals, which a copy would delete a second time
+   Population(const Population &) = delete;
+   Population & operator=(const Population &) = delete;
 };
 
 #endif
