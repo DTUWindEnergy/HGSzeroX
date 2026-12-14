@@ -59,6 +59,10 @@ public:
 
 private:
 
+	// Updates stagnation tracking, penalty/trace cadence, and returns whether a restart should occur
+	bool finishIteration(int nbIter, int & nbIterNoImprovement, bool isNewBest);
+	void logFinished(int nbIter) const;
+
 	// The genetic algorithm with params.ap.numThreads worker threads (see GeneticParallel.cpp)
 	void runParallel();
 

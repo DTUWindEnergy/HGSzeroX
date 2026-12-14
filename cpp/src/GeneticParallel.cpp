@@ -78,7 +78,7 @@ public:
 	{
 		for (int w = 0; w < nbWorkers; w++)
 		{
-			workers.emplace_back(new Worker(params, workerSeed(params.ap.seed, (uint64_t)w + 1)));
+			workers.push_back(std::make_unique<Worker>(params, workerSeed(params.ap.seed, (uint64_t)w + 1)));
 			workers.back()->params.verbose = false;
 		}
 		try
@@ -268,9 +268,6 @@ void Genetic::runParallel()
 	const Clock::time_point startTime = Clock::now();
 	const bool hasTimeLimit = params.ap.timeLimit > 0.;
 
-	auto isPopulationEmpty = [&] { return population.getBestFeasible() == NULL && population.getBestInfeasible() == NULL; };
-	auto isTimeUp = [&] { return params.isTimeUp(); };
-
 	// Individuals given before the run count towards the initial population, as in generatePopulation()
 	const int nbGiven = (int)(population.getFeasibleSubpop().size() + population.getInfeasibleSubpop().size());
 	if (params.verbose)
@@ -285,7 +282,7 @@ void Genetic::runParallel()
 	std::vector < Job * > freeSlots;
 	for (int s = 0; s < maxInFlight; s++)
 	{
-		slotStorage.emplace_back(new Job(prototype));
+		slotStorage.push_back(std::make_unique<Job>(prototype));
 		freeSlots.push_back(slotStorage.back().get());
 	}
 	WorkerPool pool(params, nbWorkers);
@@ -302,7 +299,6 @@ void Genetic::runParallel()
 	auto initialGoal = [&] { return population.initialTarget() >= 0 ? population.initialTarget() : population.probeSize(); };
 	int nbGivenInEpoch = nbGiven;	// Given solutions in the population of the current epoch (none after a restart)
 	int nbRandomDispatched = 0;		// Initial individuals dispatched in the current epoch
-	int inFlightRandoms = 0;		// Initial individuals in flight
 	int nbRandomCommitted = 0;		// Initial individuals committed before autotune decides, and their CPU time
 	double probeSeconds = 0.;
 	bool isGeneticStarted = false;	// Whether an offspring has been dispatched in the current epoch
@@ -310,8 +306,8 @@ void Genetic::runParallel()
 	std::deque < Individual > pendingRepairs;
 	std::vector < Job * > doneBatch;
 	int inFlight = 0;
-	int inFlightRepairs = 0;
-	int inFlightOffspring = 0;
+	int inFlightByKind[3] = {0, 0, 0};
+	auto inFlightOf = [&](JobKind kind) -> int & { return inFlightByKind[int(kind)]; };
 	int epoch = 0;
 	int nbRandomPending = std::max<int>(0, initialGoal() - nbGiven);
 	int nbIter = 0;
@@ -339,7 +335,9 @@ void Genetic::runParallel()
 			dst.chromR[r].clear();
 	};
 
-	auto dispatchOne = [&](Job * job, JobKind kind) {
+	auto dispatchOne = [&](JobKind kind) {
+		Job * job = freeSlots.back();
+		freeSlots.pop_back();
 		job->kind = kind;
 		job->epoch = epoch;
 		job->penalties = params.penalties;
@@ -348,38 +346,39 @@ void Genetic::runParallel()
 			job->child = std::move(pendingRepairs.front());
 			pendingRepairs.pop_front();
 			job->repairFeasible = false;
-			inFlightRepairs++;
-			inFlight++;
-			nbDispatched++;
-			pool.submit(job, true);
 		}
 		else if (kind == JobKind::Random)
 		{
 			nbRandomPending--;
 			nbRandomDispatched++;
-			inFlightRandoms++;
-			inFlight++;
-			nbDispatched++;
-			pool.submit(job, false);
 		}
 		else
 		{
-			const Individual & p1 = population.getBinaryTournament();
-			const Individual & p2 = population.getBinaryTournament();
-			copyParentCompact(job->parent1, p1);
-			copyParentCompact(job->parent2, p2);
+			copyParentCompact(job->parent1, population.getBinaryTournament());
+			copyParentCompact(job->parent2, population.getBinaryTournament());
 			isGeneticStarted = true;
-			inFlightOffspring++;
-			inFlight++;
-			nbDispatched++;
-			pool.submit(job, false);
 		}
+		inFlightOf(kind)++;
+		inFlight++;
+		nbDispatched++;
+		pool.submit(job, kind == JobKind::CrossingRepair);
+	};
+
+	auto finishJob = [&](Job * job) {
+		inFlight--;
+		inFlightOf(job->kind)--;
+	};
+
+	auto commitRepair = [&](Job * job) -> bool {
+		if (!job->repairFeasible) return false;
+		job->child.eval.penalizedCost = job->child.eval.penalized(params.penalties);
+		return population.addIndividual(std::move(job->child), false);
 	};
 
 	while (true)
 	{
-		const bool isPopulationNonEmpty = !isPopulationEmpty();
-		const bool timeUp = isTimeUp();
+		const bool isPopulationNonEmpty = population.getBestFeasible() != nullptr || population.getBestInfeasible() != nullptr;
+		const bool timeUp = params.isTimeUp();
 		if (isPopulationNonEmpty && timeUp) { termination = "time_limit"; break; }
 		if (isPopulationNonEmpty && params.ap.maxIter > 0 && nbIter >= params.ap.maxIter) { termination = "iteration_limit"; break; }
 		if (isPopulationNonEmpty && nbIterNoImprovement > params.ap.nbIterNoImprovement) { termination = "no_improvement"; break; }
@@ -388,33 +387,25 @@ void Genetic::runParallel()
 		while (!freeSlots.empty())
 		{
 			if (!pendingRepairs.empty())
-			{
-				Job * job = freeSlots.back(); freeSlots.pop_back();
-				dispatchOne(job, JobKind::CrossingRepair);
-			}
+				dispatchOne(JobKind::CrossingRepair);
 			else if (nbRandomPending > 0)
 			{
 				if (timeUp && inFlight > 0) break;
-				Job * job = freeSlots.back(); freeSlots.pop_back();
-				dispatchOne(job, JobKind::Random);
+				dispatchOne(JobKind::Random);
 			}
 			// The feasibility guard (see Population::needsMoreInitial) judges the population once its initial
 			// individuals are back, and builds more, up to one per worker at a time, before the genetic search starts
 			else if (!isGeneticStarted && !timeUp && population.initialTarget() >= 0
 				&& population.needsMoreInitial(nbGivenInEpoch + nbRandomDispatched))
 			{
-				if (inFlightRandoms >= nbWorkers) break;
+				if (inFlightOf(JobKind::Random) >= nbWorkers) break;
 				nbRandomPending = 1;
-				Job * job = freeSlots.back(); freeSlots.pop_back();
-				dispatchOne(job, JobKind::Random);
+				dispatchOne(JobKind::Random);
 			}
 			// Each offspring in flight is an iteration once committed: never exceed the iteration budget
 			else if (isPopulationNonEmpty && !timeUp
-				&& (params.ap.maxIter == 0 || nbIter + inFlightOffspring < params.ap.maxIter))
-			{
-				Job * job = freeSlots.back(); freeSlots.pop_back();
-				dispatchOne(job, JobKind::Offspring);
-			}
+				&& (params.ap.maxIter == 0 || nbIter + inFlightOf(JobKind::Offspring) < params.ap.maxIter))
+				dispatchOne(JobKind::Offspring);
 			else
 				break;
 		}
@@ -433,10 +424,7 @@ void Genetic::runParallel()
 
 		for (Job * job : doneBatch)
 		{
-			inFlight--;
-			if (job->kind == JobKind::Random) inFlightRandoms--;
-			if (job->kind == JobKind::CrossingRepair) inFlightRepairs--;
-			if (job->kind == JobKind::Offspring) inFlightOffspring--;
+			finishJob(job);
 			if (job->error) std::rethrow_exception(job->error);
 
 			if (job->epoch != epoch)
@@ -449,19 +437,14 @@ void Genetic::runParallel()
 			nbCommitted++;
 			if (job->kind == JobKind::CrossingRepair)
 			{
-				if (job->repairFeasible)
-				{
-					job->child.eval.penalizedCost = job->child.eval.penalized(params.penalties);
-					if (population.addIndividual(std::move(job->child), false))
-						nbIterNoImprovement = 1;
-				}
+				if (commitRepair(job)) nbIterNoImprovement = 1;
 				freeSlots.push_back(job);
 				continue;
 			}
 
 			// The penalties may have changed since the dispatch
-			for (Individual * indiv : {&job->child, &job->repaired})
-				indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
+			job->child.eval.penalizedCost = job->child.eval.penalized(params.penalties);
+			if (job->hasRepaired) job->repaired.eval.penalizedCost = job->repaired.eval.penalized(params.penalties);
 			const Individual & candidate = job->hasRepaired ? job->repaired : job->child;
 			if (population.needsCrossingRepair(candidate))
 			{
@@ -487,15 +470,7 @@ void Genetic::runParallel()
 
 			if (job->kind == JobKind::Offspring)
 			{
-				if (isNewBest) nbIterNoImprovement = 1;
-				else nbIterNoImprovement++;
-
-				if (nbIter % params.ap.nbIterPenaltyManagement == 0) population.managePenalties();
-				if (nbIter % params.ap.nbIterTraces == 0) population.printState(nbIter, nbIterNoImprovement);
-
-				if (nbIterNoImprovement > params.ap.nbIterNoImprovement
-					&& (params.ap.maxRestarts < 0 || population.nbRestarts < params.ap.maxRestarts)
-					&& (params.ap.maxIter == 0 || nbIter + 1 < params.ap.maxIter))
+				if (finishIteration(nbIter, nbIterNoImprovement, isNewBest))
 				{
 					population.nbRestarts++;
 					population.iterInRestart = 0;
@@ -506,10 +481,7 @@ void Genetic::runParallel()
 					pool.setEpoch(epoch, recycled);
 					for (Job * r : recycled)
 					{
-						inFlight--;
-						if (r->kind == JobKind::Random) inFlightRandoms--;
-						if (r->kind == JobKind::CrossingRepair) inFlightRepairs--;
-						if (r->kind == JobKind::Offspring) inFlightOffspring--;
+						finishJob(r);
 						nbDiscarded++;
 						freeSlots.push_back(r);
 					}
@@ -528,29 +500,20 @@ void Genetic::runParallel()
 	// On iteration/stagnation stop, finish any queued or in-flight crossing repairs of the current epoch
 	if (termination != "time_limit")
 	{
-		while (inFlightRepairs > 0 || !pendingRepairs.empty())
+		while (inFlightOf(JobKind::CrossingRepair) > 0 || !pendingRepairs.empty())
 		{
 			while (!pendingRepairs.empty() && !freeSlots.empty())
-			{
-				Job * job = freeSlots.back(); freeSlots.pop_back();
-				dispatchOne(job, JobKind::CrossingRepair);
-			}
+				dispatchOne(JobKind::CrossingRepair);
 			doneBatch.clear();
 			const Clock::time_point waitStart = Clock::now();
 			pool.takeDone(doneBatch, false, Clock::now());
 			waitingSeconds += std::chrono::duration<double>(Clock::now() - waitStart).count();
 			for (Job * job : doneBatch)
 			{
-				inFlight--;
-				if (job->kind == JobKind::Random) inFlightRandoms--;
-				if (job->kind == JobKind::CrossingRepair) inFlightRepairs--;
-				if (job->kind == JobKind::Offspring) inFlightOffspring--;
+				finishJob(job);
 				if (job->error) std::rethrow_exception(job->error);
-				if (job->epoch == epoch && job->kind == JobKind::CrossingRepair && job->repairFeasible)
-				{
-					job->child.eval.penalizedCost = job->child.eval.penalized(params.penalties);
-					population.addIndividual(std::move(job->child), false);
-				}
+				if (job->epoch == epoch && job->kind == JobKind::CrossingRepair)
+					commitRepair(job);
 				freeSlots.push_back(job);
 			}
 		}
@@ -563,7 +526,7 @@ void Genetic::runParallel()
 	if (params.verbose)
 	{
 		const double totalSeconds = std::chrono::duration<double>(Clock::now() - startTime).count();
-		params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << activeTime << std::endl;
+		logFinished(nbIter);
 		params.log() << "----- PARALLEL STATS | threads " << nbWorkers << " slots " << maxInFlight
 			<< " | jobs dispatched " << nbDispatched << " committed " << nbCommitted << " discarded " << nbDiscarded << " abandoned " << inFlight
 			<< " | restarts " << population.nbRestarts

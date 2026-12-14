@@ -162,6 +162,10 @@ class Population
    // whether it is a new best solution of the run (as addIndividual)
    bool repairCrossings(const Individual & indiv);
 
+   // Educates indiv with local search, inserts it into the population, repairs crossings, and
+   // repairs half of search-infeasible individuals; returns whether a new best was found
+   bool educateAndAdd(Individual & indiv);
+
    // Add an individual in the population (survivor selection is automatically triggered whenever the population reaches its maximum size)
    // The genetic search ignores crossings: an individual goes to the feasible subpopulation if it breaks
    // no other rule, and it is recorded as a solution of the run (see offerOutput) only if it does not cross.

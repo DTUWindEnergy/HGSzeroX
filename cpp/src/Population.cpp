@@ -41,17 +41,7 @@ void Population::generatePopulation()
 
 		Individual randomIndiv(params);
 		split.generalSplit(randomIndiv, params.maxGroups, params.ran, false);
-		localSearch.run(randomIndiv, params.penalties);
-		addIndividual(randomIndiv, true);
-		repairCrossings(randomIndiv);
-		if (!randomIndiv.eval.isSearchFeasible && params.ran() % 2 == 0)  // Repair half of the solutions in case of infeasibility
-		{
-			if (localSearch.repairInfeasible(randomIndiv, params.infeasibleRepairPenalties(params.penalties)))
-			{
-				addIndividual(randomIndiv, false);
-				repairCrossings(randomIndiv);
-			}
-		}
+		educateAndAdd(randomIndiv);
 	}
 
 	// A budget spent before the probe ends leaves no time for the genetic algorithm: the smallest level
@@ -112,37 +102,44 @@ bool Population::needsMoreInitial(int built) const
 	return params.ap.timeLimit <= 0. || params.activeSeconds() < 0.25 * params.ap.timeLimit;
 }
 
-bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
+bool Population::educateAndAdd(Individual & indiv)
 {
-	Individual * slot = nullptr;
+	localSearch.run(indiv, params.penalties);
+	bool isNewBest = addIndividual(indiv, true);
+	isNewBest = repairCrossings(indiv) || isNewBest;
+	if (!indiv.eval.isSearchFeasible && params.ran() % 2 == 0) // Repair half of the solutions in case of infeasibility
+	{
+		if (localSearch.repairInfeasible(indiv, params.infeasibleRepairPenalties(params.penalties)))
+		{
+			isNewBest = addIndividual(indiv, false) || isNewBest;
+			isNewBest = repairCrossings(indiv) || isNewBest;
+		}
+	}
+	return isNewBest;
+}
+
+template < class T >
+static Individual * acquireSlot(std::vector < Individual * > & freeIndividuals, T && indiv)
+{
 	if (!freeIndividuals.empty())
 	{
-		slot = freeIndividuals.back();
+		Individual * slot = freeIndividuals.back();
 		freeIndividuals.pop_back();
-		*slot = indiv;
+		if constexpr (std::is_rvalue_reference_v<T &&>) std::swap(*slot, indiv); // Hand recycled buffers back to caller
+		else *slot = indiv;
+		return slot;
 	}
-	else
-	{
-		slot = new Individual(indiv);
-	}
-	return addIndividual(slot, updateFeasible);
+	return new Individual(std::forward<T>(indiv));
+}
+
+bool Population::addIndividual(const Individual & indiv, bool updateFeasible)
+{
+	return addIndividual(acquireSlot(freeIndividuals, indiv), updateFeasible);
 }
 
 bool Population::addIndividual(Individual && indiv, bool updateFeasible)
 {
-	Individual * slot = nullptr;
-	if (!freeIndividuals.empty())
-	{
-		slot = freeIndividuals.back();
-		freeIndividuals.pop_back();
-		// Swapping hands the recycled slot's pre-allocated chromR buffers back to the caller
-		std::swap(*slot, indiv);
-	}
-	else
-	{
-		slot = new Individual(std::move(indiv));
-	}
-	return addIndividual(slot, updateFeasible);
+	return addIndividual(acquireSlot(freeIndividuals, std::move(indiv)), updateFeasible);
 }
 
 bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
@@ -470,16 +467,12 @@ void Population::offerToPool(const Individual & indiv)
 	}
 	size_t write = 0;
 	for (size_t i = 0; i < feasiblePool.size(); i++)
-	{
 		if (!isEvicted[i])
 		{
 			if (write != i) feasiblePool[write] = std::move(feasiblePool[i]);
 			write++;
 		}
-	}
-	feasiblePool.resize(write);
-	if ((int)feasiblePool.size() > params.ap.poolSize)
-		feasiblePool.resize(params.ap.poolSize);
+	feasiblePool.resize(std::min(write, size_t(params.ap.poolSize)));
 }
 
 void Population::printState(int nbIter, int nbIterNoImprovement)

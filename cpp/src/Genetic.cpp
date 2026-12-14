@@ -34,30 +34,10 @@ void Genetic::run()
 		crossoverSREX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params, srexScratch);
 
 		/* LOCAL SEARCH */
-		localSearch.run(offspring, params.penalties);
-		bool isNewBest = population.addIndividual(offspring,true);
-		isNewBest = (population.repairCrossings(offspring) || isNewBest);
-		if (!offspring.eval.isSearchFeasible && params.ran()%2 == 0) // Repair half of the solutions in case of infeasibility
-		{
-			if (localSearch.repairInfeasible(offspring, params.infeasibleRepairPenalties(params.penalties)))
-			{
-				isNewBest = (population.addIndividual(offspring,false) || isNewBest);
-				isNewBest = (population.repairCrossings(offspring) || isNewBest);
-			}
-		}
-
-		/* TRACKING THE NUMBER OF ITERATIONS SINCE LAST SOLUTION IMPROVEMENT */
-		if (isNewBest) nbIterNoImprovement = 1;
-		else nbIterNoImprovement++;
-
-		/* DIVERSIFICATION, PENALTY MANAGEMENT AND TRACES */
-		if (nbIter % params.ap.nbIterPenaltyManagement == 0) population.managePenalties();
-		if (nbIter % params.ap.nbIterTraces == 0) population.printState(nbIter, nbIterNoImprovement);
+		const bool isNewBest = population.educateAndAdd(offspring);
 
 		/* RESTART ON STAGNATION WHILE RESTARTS REMAIN AND ITERATION BUDGET IS NOT EXHAUSTED */
-		if (nbIterNoImprovement > params.ap.nbIterNoImprovement
-			&& (params.ap.maxRestarts < 0 || population.nbRestarts < params.ap.maxRestarts)
-			&& (params.ap.maxIter == 0 || nbIter + 1 < params.ap.maxIter))
+		if (finishIteration(nbIter, nbIterNoImprovement, isNewBest))
 		{
 			population.nbRestarts++;
 			population.iterInRestart = 0;
@@ -70,7 +50,26 @@ void Genetic::run()
 	if (params.isTimeUp()) termination = "time_limit";
 	else if (params.ap.maxIter > 0 && nbIter >= params.ap.maxIter) termination = "iteration_limit";
 	else termination = "no_improvement";
-	if (params.verbose) params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << activeTime << std::endl;
+	logFinished(nbIter);
+}
+
+bool Genetic::finishIteration(int nbIter, int & nbIterNoImprovement, bool isNewBest)
+{
+	if (isNewBest) nbIterNoImprovement = 1;
+	else nbIterNoImprovement++;
+
+	if (nbIter % params.ap.nbIterPenaltyManagement == 0) population.managePenalties();
+	if (nbIter % params.ap.nbIterTraces == 0) population.printState(nbIter, nbIterNoImprovement);
+
+	return nbIterNoImprovement > params.ap.nbIterNoImprovement
+		&& (params.ap.maxRestarts < 0 || population.nbRestarts < params.ap.maxRestarts)
+		&& (params.ap.maxIter == 0 || nbIter + 1 < params.ap.maxIter);
+}
+
+void Genetic::logFinished(int nbIter) const
+{
+	if (params.verbose)
+		params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << activeTime << std::endl;
 }
 
 // Selective Route Exchange (SREX) crossover (Nagata & Kobayashi 2010; Wouda, Lan & Kool 2024 / PyVRP):
@@ -259,35 +258,25 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			}
 		};
 
+		auto addSelected = [&](const Individual & parent, const std::vector<int> & routeIds, const std::vector<uint8_t> & mask, bool match, bool intact) {
+			for (int i = 0; i < (int)routeIds.size(); i++)
+			{
+				if (bool(mask[size_t(i)]) != match) continue;
+				const int idx = routeIds[size_t(i)];
+				const RootPair rootId = hasRootBounds ? parent.chromRoot[size_t(idx)] : RootPair();
+				if (intact) addIntact(parent.chromR[size_t(idx)], rootId);
+				else addFiltered(parent.chromR[size_t(idx)], rootId);
+			}
+		};
 		if (keepSBIntact)
 		{
-			for (int i = 0; i < mB; i++)
-				if (inSB[size_t(i)])
-				{
-					const int idx = routesB[size_t(i)];
-					addIntact(parent2.chromR[size_t(idx)], hasRootBounds ? parent2.chromRoot[size_t(idx)] : RootPair());
-				}
-			for (int i = 0; i < mA; i++)
-				if (!inSA[size_t(i)])
-				{
-					const int idx = routesA[size_t(i)];
-					addFiltered(parent1.chromR[size_t(idx)], hasRootBounds ? parent1.chromRoot[size_t(idx)] : RootPair());
-				}
+			addSelected(parent2, routesB, inSB, true, true);
+			addSelected(parent1, routesA, inSA, false, false);
 		}
 		else
 		{
-			for (int i = 0; i < mA; i++)
-				if (!inSA[size_t(i)])
-				{
-					const int idx = routesA[size_t(i)];
-					addIntact(parent1.chromR[size_t(idx)], hasRootBounds ? parent1.chromRoot[size_t(idx)] : RootPair());
-				}
-			for (int i = 0; i < mB; i++)
-				if (inSB[size_t(i)])
-				{
-					const int idx = routesB[size_t(i)];
-					addFiltered(parent2.chromR[size_t(idx)], hasRootBounds ? parent2.chromRoot[size_t(idx)] : RootPair());
-				}
+			addSelected(parent1, routesA, inSA, false, true);
+			addSelected(parent2, routesB, inSB, true, false);
 		}
 
 		// Respect maxGroups by releasing the shortest excess routes back into the repair pool
