@@ -52,9 +52,8 @@ def _algorithm_args(overrides):
     unknown = set(overrides) - set(DEFAULT_ALGO_PARAMS)
     if unknown:
         raise TypeError(f'Unknown algorithm parameters: {sorted(unknown)}')
-    resolved = {**DEFAULT_ALGO_PARAMS, **overrides}
     return {
-        key: type(DEFAULT_ALGO_PARAMS[key])(value) for key, value in resolved.items()
+        key: type(DEFAULT_ALGO_PARAMS[key])(value) for key, value in overrides.items()
     }
 
 
@@ -184,7 +183,7 @@ class _Pool(Sequence[PoolEntry]):
         return f'<pool of {self._n}>'
 
 
-class Solution:
+class Solution(PoolEntry):
     """Outcome of :func:`solve`.
 
     The best candidate is the shortest feasible solution or, failing one, the
@@ -251,10 +250,7 @@ class Solution:
     """
 
     def __init__(self, result):
-        best = PoolEntry(result.best)
-        self._best = best
-        self.length = best.length
-        self.blockage = best.blockage
+        super().__init__(result.best)
         self.feasible = result.feasible
         self.n_crossings = result.n_crossings
         self.n_unavailable = result.n_unavailable
@@ -273,32 +269,30 @@ class Solution:
         self.log = result.log
         self.pool = _Pool(result.n_pool, result.pool_member)
 
-    @property
-    def linkbits(self) -> bytes | None:
-        """Packed big-endian linkbits of the best candidate, or None."""
-        return self._best.linkbits
-
-    @property
-    def groups(self) -> list[list[int]]:
-        """Groups of the best candidate, decoded lazily from linkbits when available."""
-        return self._best.groups
-
-    @property
-    def group_roots(self) -> list[int] | list[tuple[int, int]]:
-        """Root of each subtree, or ``(first, last)`` roots of each ring, in ``groups``."""
-        return self._best.group_roots
-
-    @property
-    def ring_splits(self) -> list[int]:
-        """Ring splits of the best candidate (see :class:`PoolEntry`)."""
-        return self._best.ring_splits
-
     def __repr__(self):
         return (
             f'Solution(length={self.length}, feasible={self.feasible}, '
             f'pool={len(self.pool)}, iterations={self.iterations}, '
             f'n_restarts={self.n_restarts})'
         )
+
+
+def _as_2d_array(values, dtype, name, shape_label, *, allow_empty=False):
+    arr = np.ascontiguousarray(values, dtype=dtype)
+    if allow_empty and arr.size == 0:
+        return arr.reshape(0, 2)
+    if arr.ndim != 2 or arr.shape[1] != 2:
+        raise ValueError(f'{name} must have shape {shape_label}, got {arr.shape}')
+    return arr
+
+
+def _opt_int32(values, *, cols=None, none_as_neg1=False):
+    if values is None:
+        return np.zeros((0, cols) if cols else 0, dtype=np.int32)
+    if none_as_neg1:
+        values = [-1 if v is None else v for v in values]
+    arr = np.ascontiguousarray(values, dtype=np.int32)
+    return arr.reshape(-1, cols) if cols else arr
 
 
 def _blockage_target_args(blockage_targets, blockage_coords, nb_terminals, nb_roots):
@@ -329,16 +323,13 @@ def _blockage_target_args(blockage_targets, blockage_coords, nb_terminals, nb_ro
                 f'got shape {arr.shape}'
             )
         targets_flat = np.ascontiguousarray(arr, dtype=np.int32).reshape(-1)
-    if blockage_coords is None:
-        coords_arr = np.zeros((0, 2), dtype=np.float64)
-    else:
-        coords_arr = np.ascontiguousarray(blockage_coords, dtype=np.float64)
-        if coords_arr.size == 0:
-            coords_arr = coords_arr.reshape(0, 2)
-        elif coords_arr.ndim != 2 or coords_arr.shape[1] != 2:
-            raise ValueError(
-                f'blockage_coords must have shape (M, 2), got {coords_arr.shape}'
-            )
+    coords_arr = (
+        np.zeros((0, 2), dtype=np.float64)
+        if blockage_coords is None
+        else _as_2d_array(
+            blockage_coords, np.float64, 'blockage_coords', '(M, 2)', allow_empty=True
+        )
+    )
     return targets_flat, coords_arr
 
 
@@ -383,18 +374,10 @@ def link_blockmap(
         ``packed=True``, or ``bool`` array of shape ``(E, R, T)`` when
         ``packed=False``.
     """
-    VertexC_arr = np.ascontiguousarray(VertexC, dtype=np.float64)
-    if VertexC_arr.ndim != 2 or VertexC_arr.shape[1] != 2:
-        raise ValueError(
-            f'VertexC must have shape (T + R, 2), got {VertexC_arr.shape}'
-        )
+    VertexC_arr = _as_2d_array(VertexC, np.float64, 'VertexC', '(T + R, 2)')
     R = int(nb_roots)
     T = int(VertexC_arr.shape[0]) - R
-    links_arr = np.ascontiguousarray(links, dtype=np.int32)
-    if links_arr.size == 0:
-        links_arr = links_arr.reshape(0, 2)
-    elif links_arr.ndim != 2 or links_arr.shape[1] != 2:
-        raise ValueError(f'links must have shape (E, 2), got {links_arr.shape}')
+    links_arr = _as_2d_array(links, np.int32, 'links', '(E, 2)', allow_empty=True)
     targets_flat, coords_arr = _blockage_target_args(
         blockage_targets, blockage_coords, T, R
     )
@@ -532,65 +515,9 @@ def solve(
         ValueError: the problem is malformed or its bounds cannot be met, or a
             search parameter is invalid.
     """
-    problem = _problem_args(
-        VertexC,
-        d2root,
-        links,
-        link_length,
-        capacity=capacity,
-        topology=topology,
-        inflow=inflow,
-        blockage_targets=blockage_targets,
-        blockage_coords=blockage_coords,
-        crossing_pairs=crossing_pairs,
-        crossing_triples=crossing_triples,
-        balanced=balanced,
-        feeders_lb=feeders_lb,
-        feeders_ub=feeders_ub,
-        root_feeders_lb=root_feeders_lb,
-        root_feeders_ub=root_feeders_ub,
-        root_capacity=root_capacity,
-    )
-    algorithm = _algorithm_args(algorithm_parameters)
-    initial_linkbits = (
-        []
-        if initial_linkbits is None
-        else [bytes(bits) for bits in initial_linkbits]
-    )
-    result = _core.solve(
-        **problem,
-        **algorithm,
-        verbose=verbose,
-        log_callback=log_callback,
-        initial_linkbits=initial_linkbits,
-    )
-    return Solution(result)
-
-
-def _problem_args(
-    VertexC,
-    d2root,
-    links,
-    link_length,
-    *,
-    capacity,
-    topology,
-    inflow,
-    blockage_targets,
-    blockage_coords,
-    crossing_pairs,
-    crossing_triples,
-    balanced,
-    feeders_lb,
-    feeders_ub,
-    root_feeders_lb,
-    root_feeders_ub,
-    root_capacity,
-):
-    """Return the problem arguments of the native solve, as contiguous arrays."""
     if topology not in ('radial', 'ringed'):
         raise ValueError(f"topology must be 'radial' or 'ringed', got {topology!r}")
-    VertexC = np.ascontiguousarray(VertexC, dtype=np.float64)
+    VertexC_arr = _as_2d_array(VertexC, np.float64, 'VertexC', '(T + R, 2)')
     d2root_arr = np.ascontiguousarray(d2root, dtype=np.float64)
     if d2root_arr.ndim == 1:
         nb_roots = 1
@@ -602,63 +529,37 @@ def _problem_args(
         raise ValueError(
             f'd2root must be 1D (T,) or 2D (T, R), got shape {d2root_arr.shape}'
         )
-    links = np.ascontiguousarray(links, dtype=np.int32).reshape(-1, 2)
-    link_length = np.ascontiguousarray(link_length, dtype=np.float64)
-    nb_terminals = int(d2root_arr.shape[0])
     targets_flat, coords_arr = _blockage_target_args(
-        blockage_targets, blockage_coords, nb_terminals, nb_roots
+        blockage_targets, blockage_coords, int(d2root_arr.shape[0]), nb_roots
     )
-    inflow = (
-        np.zeros(0, dtype=np.int32)
-        if inflow is None
-        else np.ascontiguousarray(inflow, dtype=np.int32)
+    algorithm = _algorithm_args(algorithm_parameters)
+    initial_linkbits = (
+        []
+        if initial_linkbits is None
+        else [bytes(bits) for bits in initial_linkbits]
     )
-    pairs = (
-        np.zeros((0, 2), dtype=np.int32)
-        if crossing_pairs is None
-        else np.ascontiguousarray(crossing_pairs, dtype=np.int32).reshape(-1, 2)
+    result = _core.solve(
+        VertexC=VertexC_arr,
+        d2root=d2root_flat,
+        nb_roots=nb_roots,
+        links=np.ascontiguousarray(links, dtype=np.int32).reshape(-1, 2),
+        link_length=np.ascontiguousarray(link_length, dtype=np.float64),
+        blockage_targets=targets_flat,
+        blockage_coords=coords_arr,
+        crossing_pairs=_opt_int32(crossing_pairs, cols=2),
+        crossing_triples=_opt_int32(crossing_triples, cols=3),
+        inflow=_opt_int32(inflow),
+        ringed=topology == 'ringed',
+        capacity=capacity,
+        balanced=bool(balanced),
+        feeders_lb=feeders_lb,
+        feeders_ub=-1 if feeders_ub is None else feeders_ub,
+        root_feeders_lb=_opt_int32(root_feeders_lb),
+        root_feeders_ub=_opt_int32(root_feeders_ub, none_as_neg1=True),
+        root_capacity=_opt_int32(root_capacity, none_as_neg1=True),
+        algorithm_parameters=algorithm,
+        verbose=verbose,
+        log_callback=log_callback,
+        initial_linkbits=initial_linkbits,
     )
-    triples = (
-        np.zeros((0, 3), dtype=np.int32)
-        if crossing_triples is None
-        else np.ascontiguousarray(crossing_triples, dtype=np.int32).reshape(-1, 3)
-    )
-    root_lb = (
-        np.zeros(0, dtype=np.int32)
-        if root_feeders_lb is None
-        else np.ascontiguousarray(root_feeders_lb, dtype=np.int32)
-    )
-    root_ub = (
-        np.zeros(0, dtype=np.int32)
-        if root_feeders_ub is None
-        else np.ascontiguousarray(
-            [-1 if v is None else v for v in root_feeders_ub], dtype=np.int32
-        )
-    )
-    root_cap = (
-        np.zeros(0, dtype=np.int32)
-        if root_capacity is None
-        else np.ascontiguousarray(
-            [-1 if v is None else v for v in root_capacity], dtype=np.int32
-        )
-    )
-    return {
-        'VertexC': VertexC,
-        'd2root': d2root_flat,
-        'nb_roots': nb_roots,
-        'links': links,
-        'link_length': link_length,
-        'blockage_targets': targets_flat,
-        'blockage_coords': coords_arr,
-        'crossing_pairs': pairs,
-        'crossing_triples': triples,
-        'inflow': inflow,
-        'ringed': topology == 'ringed',
-        'capacity': capacity,
-        'balanced': bool(balanced),
-        'feeders_lb': feeders_lb,
-        'feeders_ub': -1 if feeders_ub is None else feeders_ub,
-        'root_feeders_lb': root_lb,
-        'root_feeders_ub': root_ub,
-        'root_capacity': root_cap,
-    }
+    return Solution(result)

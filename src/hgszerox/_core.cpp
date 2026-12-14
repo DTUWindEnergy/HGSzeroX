@@ -63,6 +63,50 @@ using CoordArray = nb::ndarray<const double, nb::shape<-1, 2>, nb::c_contig, nb:
 using LinkArray = nb::ndarray<const int32_t, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
 using TripleArray = nb::ndarray<const int32_t, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
 
+template <class Fn>
+static void forEachAlgoParam(AlgorithmParameters& ap, Fn&& fn) {
+    fn("mu", ap.mu);
+    fn("lambda_", ap.lambda);
+    fn("nb_elite", ap.nbElite);
+    fn("nb_close", ap.nbClose);
+    fn("nb_iter_penalty_management", ap.nbIterPenaltyManagement);
+    fn("target_feasible", ap.targetFeasible);
+    fn("penalty_decrease", ap.penaltyDecrease);
+    fn("penalty_increase", ap.penaltyIncrease);
+    fn("seed", ap.seed);
+    fn("nb_iter_no_improvement", ap.nbIterNoImprovement);
+    fn("min_rel_improvement", ap.minRelImprovement);
+    fn("max_restarts", ap.maxRestarts);
+    fn("max_iter", ap.maxIter);
+    fn("nb_iter_traces", ap.nbIterTraces);
+    fn("time_limit", ap.timeLimit);
+    fn("use_swap_star", ap.useSwapStar, true);
+    fn("num_threads", ap.numThreads);
+    fn("pool_size", ap.poolSize);
+    fn("pool_max_dominators", ap.poolMaxDominators);
+    fn("autotune", ap.autotune, true);
+}
+
+static nb::dict algoParamsToDict(AlgorithmParameters ap) {
+    nb::dict d;
+    forEachAlgoParam(ap, [&](const char* name, auto& field, bool asBool = false) {
+        if (asBool) d[name] = static_cast<bool>(field);
+        else d[name] = field;
+    });
+    return d;
+}
+
+static AlgorithmParameters algoParamsFromDict(const nb::dict& overrides) {
+    AlgorithmParameters ap = default_algorithm_parameters();
+    forEachAlgoParam(ap, [&](const char* name, auto& field, bool asBool = false) {
+        if (!overrides.contains(name)) return;
+        nb::object val = overrides[name];
+        if (asBool) field = static_cast<int>(nb::cast<bool>(val));
+        else field = nb::cast<std::decay_t<decltype(field)>>(val);
+    });
+    return ap;
+}
+
 NB_MODULE(_core, m) {
     // A ValueError, like the other invalid arguments, that callers can single out to retry without the initial solutions
     nb::exception<InitialSolutionError>(m, "InitialSolutionError", PyExc_ValueError);
@@ -110,29 +154,7 @@ NB_MODULE(_core, m) {
         .def("pool_member", &PyResult::pool_member, nb::arg("index"), nb::rv_policy::reference_internal);
 
     m.def("default_algorithm_parameters", []() {
-        AlgorithmParameters ap = default_algorithm_parameters();
-        nb::dict d;
-        d["mu"] = ap.mu;
-        d["lambda_"] = ap.lambda;
-        d["nb_elite"] = ap.nbElite;
-        d["nb_close"] = ap.nbClose;
-        d["nb_iter_penalty_management"] = ap.nbIterPenaltyManagement;
-        d["target_feasible"] = ap.targetFeasible;
-        d["penalty_decrease"] = ap.penaltyDecrease;
-        d["penalty_increase"] = ap.penaltyIncrease;
-        d["seed"] = ap.seed;
-        d["nb_iter_no_improvement"] = ap.nbIterNoImprovement;
-        d["min_rel_improvement"] = ap.minRelImprovement;
-        d["max_restarts"] = ap.maxRestarts;
-        d["max_iter"] = ap.maxIter;
-        d["nb_iter_traces"] = ap.nbIterTraces;
-        d["time_limit"] = ap.timeLimit;
-        d["use_swap_star"] = (bool)ap.useSwapStar;
-        d["num_threads"] = ap.numThreads;
-        d["pool_size"] = ap.poolSize;
-        d["pool_max_dominators"] = ap.poolMaxDominators;
-        d["autotune"] = (bool)ap.autotune;
-        return d;
+        return algoParamsToDict(default_algorithm_parameters());
     });
 
     m.def("link_blockmap", [](CoordArray VertexC, int nb_roots, LinkArray links,
@@ -151,21 +173,19 @@ NB_MODULE(_core, m) {
         input.blockageCoords = blockage_coords.data();
         input.nbBlockageCoords = blockage_coords.shape(0);
 
-        auto * out = new std::vector<uint8_t>();
+        auto out = std::make_unique<std::vector<uint8_t>>();
         int rowBytes = 0;
-        try {
+        {
             nb::gil_scoped_release release;
             rowBytes = computeLinkBlockmapBytes(input, *out);
-        } catch (...) {
-            delete out;
-            throw;
         }
-        nb::capsule owner(out, [](void * p) noexcept {
+        uint8_t* dataPtr = out->data();
+        nb::capsule owner(out.release(), [](void * p) noexcept {
             delete static_cast<std::vector<uint8_t> *>(p);
         });
         size_t shape[3] = {E, size_t(nb_roots), size_t(rowBytes)};
         return nb::ndarray<nb::numpy, uint8_t, nb::shape<-1, -1, -1>>(
-            out->data(), 3, shape, owner);
+            dataPtr, 3, shape, owner);
     },
     nb::arg("VertexC"), nb::arg("nb_roots"), nb::arg("links"),
     nb::arg("blockage_targets"), nb::arg("blockage_coords"));
@@ -177,10 +197,7 @@ NB_MODULE(_core, m) {
                       LinkArray crossing_pairs, TripleArray crossing_triples, IntArray inflow,
                       bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub,
                       IntArray root_feeders_lb, IntArray root_feeders_ub, IntArray root_capacity,
-                      int mu, int lambda_, int nb_elite, int nb_close,
-                      int nb_iter_penalty_management, double target_feasible, double penalty_decrease,
-                      double penalty_increase, int seed, int nb_iter_no_improvement, double min_rel_improvement, int max_restarts, int max_iter, int nb_iter_traces, double time_limit,
-                      bool use_swap_star, int num_threads, int pool_size, int pool_max_dominators, bool autotune,
+                      nb::dict algorithm_parameters,
                       bool verbose, nb::handle log_callback,
                       std::vector<nb::bytes> initial_linkbits) {
         ProblemView problem;
@@ -215,27 +232,7 @@ NB_MODULE(_core, m) {
         problem.rootCapacity = root_capacity.data();
         problem.nbRootCapacity = root_capacity.shape(0);
 
-        AlgorithmParameters ap{};
-        ap.mu = mu;
-        ap.lambda = lambda_;
-        ap.nbElite = nb_elite;
-        ap.nbClose = nb_close;
-        ap.nbIterPenaltyManagement = nb_iter_penalty_management;
-        ap.targetFeasible = target_feasible;
-        ap.penaltyDecrease = penalty_decrease;
-        ap.penaltyIncrease = penalty_increase;
-        ap.seed = seed;
-        ap.nbIterNoImprovement = nb_iter_no_improvement;
-        ap.minRelImprovement = min_rel_improvement;
-        ap.maxRestarts = max_restarts;
-        ap.maxIter = max_iter;
-        ap.nbIterTraces = nb_iter_traces;
-        ap.timeLimit = time_limit;
-        ap.useSwapStar = use_swap_star;
-        ap.numThreads = num_threads;
-        ap.poolSize = pool_size;
-        ap.poolMaxDominators = pool_max_dominators;
-        ap.autotune = autotune;
+        const AlgorithmParameters ap = algoParamsFromDict(algorithm_parameters);
 
         std::vector<std::vector<uint8_t>> initial_link_bits;
         initial_link_bits.reserve(initial_linkbits.size());
@@ -262,11 +259,7 @@ NB_MODULE(_core, m) {
     nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),
     nb::arg("feeders_lb"), nb::arg("feeders_ub"),
     nb::arg("root_feeders_lb"), nb::arg("root_feeders_ub"), nb::arg("root_capacity"),
-    nb::arg("mu"), nb::arg("lambda_"), nb::arg("nb_elite"), nb::arg("nb_close"),
-    nb::arg("nb_iter_penalty_management"), nb::arg("target_feasible"),
-    nb::arg("penalty_decrease"), nb::arg("penalty_increase"), nb::arg("seed"),
-    nb::arg("nb_iter_no_improvement"), nb::arg("min_rel_improvement"), nb::arg("max_restarts"), nb::arg("max_iter"), nb::arg("nb_iter_traces"), nb::arg("time_limit"),
-    nb::arg("use_swap_star"), nb::arg("num_threads"), nb::arg("pool_size"), nb::arg("pool_max_dominators"), nb::arg("autotune"),
-    nb::arg("verbose"), nb::arg("log_callback").none() = nb::none(),
-    nb::arg("initial_linkbits") = std::vector<nb::bytes>());
+    nb::arg("algorithm_parameters"),
+    nb::arg("verbose"), nb::arg("log_callback").none(),
+    nb::arg("initial_linkbits"));
 }
