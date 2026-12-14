@@ -194,22 +194,6 @@ inline bool isFedAtLastForRoot(const ProblemData & data, int first, int last, in
 	return data.feederLength[kl] < data.feederLength[kf];
 }
 
-// Feeder cost of a group attached to fixed roots: for a ring, the feeder of its first terminal to roots.first
-// and that of its last terminal to roots.last; for a radial subtree, that of one of its ends to roots.first,
-// as isFedAtLastForRoot chooses
-inline double groupFeederCostForRoots(const ProblemData & data, int first, int last, int nbTerminals, RootPair roots, double linkPenalty)
-{
-	if (nbTerminals == 0) return 0.;
-	const int R = data.nbRoots;
-	auto cost = [&](int end, int root) {
-		const size_t k = size_t(end) * size_t(R) + size_t(root);
-		return data.feederLength[k] + (data.isFeederAvailable[k] ? 0. : linkPenalty);
-	};
-	if (data.topology == Topology::Ringed) return cost(first, roots.first) + cost(last, roots.last);
-	if (nbTerminals == 1) return cost(first, roots.first);
-	return cost(isFedAtLastForRoot(data, first, last, roots.first) ? last : first, roots.first);
-}
-
 // Whether a radial subtree with these ends is connected at its last terminal rather than its first
 inline bool isFedAtLast(const ProblemData & data, int first, int last)
 {
@@ -217,19 +201,6 @@ inline bool isFedAtLast(const ProblemData & data, int first, int last)
 	return data.bestFeederLength[last] < data.bestFeederLength[first];
 }
 
-// Feeder cost of a group from its first and last terminals (internal indices) and its size: for a
-// radial subtree, the cheaper of the available feeders of its ends across all roots (with linkPenalty
-// added if neither end has an available feeder); for a ring, the cheapest feeder of each end, to any root
-// (twice the same one if it has a single terminal)
-inline double groupFeederCost(const ProblemData & data, int first, int last, int nbTerminals, double linkPenalty)
-{
-	if (nbTerminals == 0) return 0.;
-	const double costFirst = data.bestFeederLength[first] + (data.hasAvailableFeeder[first] ? 0. : linkPenalty);
-	const double costLast = data.bestFeederLength[last] + (data.hasAvailableFeeder[last] ? 0. : linkPenalty);
-	if (data.topology == Topology::Ringed) return costFirst + costLast;
-	if (nbTerminals == 1) return costFirst;
-	return isFedAtLast(data, first, last) ? costLast : costFirst;
-}
 // Roots of a group with these ends when they are not given: a radial subtree at the best root of the end
 // it is fed at, a ring at the best root of each end, or, where rings may not connect two roots, at the best
 // single root (see bestRingRoot)

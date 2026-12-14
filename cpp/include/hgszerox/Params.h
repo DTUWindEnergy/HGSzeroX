@@ -119,6 +119,11 @@ struct ProblemData
 	int groupLoadMax;
 	int groupLoadMin;
 	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; } // A radial subtree has one feeder, a ring two
+	// Load of a group above groupLoadMax or below groupLoadMin (none for an empty group)
+	double groupLoadViolation(double load) const
+	{
+		return std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.);
+	}
 	int groupsMin;										// Minimum number of groups: the groups of feedersMin, rounded up
 	int maxGroups;										// Number of group slots: the groups of feedersMax, rounded down, or a default when unlimited
 	bool hasRootBounds = false;							// True when R > 1 and any per-root feeder or capacity bound is active
@@ -228,12 +233,6 @@ public:
 	// Length of the connection between internal indices i and j, the root weighing nothing
 	inline double pairLength(int i, int j) const { return data->pairLength[i * stride + j]; }
 	inline int pairLink(int i, int j) const { return data->pairLink[i * stride + j]; }
-	// Length of the connection, plus linkPenalty if it is not a link
-	inline double pairCost(int i, int j, double linkPenalty) const
-	{
-		const int k = i * stride + j;
-		return data->pairLength[k] + (data->pairLink[k] == -1 ? linkPenalty : 0.);
-	}
 
 	// Validates the problem and prepares its data.
 	// Throws std::invalid_argument if the problem is malformed or cannot be feasible (e.g. the group

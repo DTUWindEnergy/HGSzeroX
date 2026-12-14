@@ -14,6 +14,7 @@ set(
         src/LocalSearch.cpp
         src/Params.cpp
         src/Population.cpp
+        src/Pricing.cpp
         src/Split.cpp
         src/Solve.cpp)
 
@@ -27,6 +28,7 @@ set(
         include/hgszerox/LocalSearch.h
         include/hgszerox/Params.h
         include/hgszerox/Population.h
+        include/hgszerox/Pricing.h
         include/hgszerox/Split.h
         include/hgszerox/Solve.h)
 

@@ -166,13 +166,13 @@ private:
 	struct Worker
 	{
 		Params params;
-		Split split;
 		LocalSearch localSearch;
+		Split split;
 		SREXScratch srexScratch;
 		std::thread thread;
 		std::atomic < double > activeSeconds{0.};
 		Worker(const Params & params, std::minstd_rand::result_type rngSeed)
-			: params(params), split(this->params), localSearch(this->params)
+			: params(params), localSearch(this->params), split(this->params, localSearch.pricing)
 		{
 			this->params.ran.seed(rngSeed);
 		}
@@ -244,7 +244,7 @@ private:
 		if (job.kind == JobKind::Random)
 			worker.split.generalSplit(job.child, params.maxGroups, params.ran, false);
 		else
-			Genetic::crossoverSREX(job.child, job.parent1, job.parent2, params, worker.srexScratch);
+			Genetic::crossoverSREX(job.child, job.parent1, job.parent2, params, worker.localSearch.pricing, worker.srexScratch);
 
 		if (job.epoch != currentEpoch.load(std::memory_order_acquire)) return;
 		worker.localSearch.run(job.child, job.penalties);

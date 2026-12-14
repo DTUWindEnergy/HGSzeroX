@@ -547,7 +547,8 @@ int main()
 			for (int trial = 0; trial < 50; trial++)
 			{
 				Individual indiv(params);
-				Split split(params);
+				Pricing pricing(params.d());
+				Split split(params, pricing);
 				split.generalSplit(indiv, params.maxGroups, params.ran, true);
 				indiv.evaluateCompleteCost(params);
 				std::set < int > used;

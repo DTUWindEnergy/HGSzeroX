@@ -9,25 +9,14 @@ void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 	const double loadAllowance = 1.5 * data.groupLoadMax;
 	const double baseLinkCost = prefixLinkCost[i + 1];
 	const double baseLoad = prefixLoad[i];
-	const double costFirst = tourFeederCost[i + 1];
-	const char availFirst = tourFeederAvail[i + 1];
-	const bool isRinged = (data.topology == Topology::Ringed);
 	const int armCap = data.armCapacity;
-	const double loadPenaltyWeight = params.penalties.load;
-	const double groupLoadMax = data.groupLoadMax;
-	const double groupLoadMin = data.groupLoadMin;
 	int split = i;
 	for (int j = i + 1; j <= T; j++)
 	{
 		const double load = prefixLoad[j] - baseLoad;
 		if (isLoadBounded && j > i + 1 && load > loadAllowance) break;
 		const double linkCost = prefixLinkCost[j] - baseLinkCost;
-		const double costLast = tourFeederCost[j];
-		double feederCost;
-		if (isRinged) feederCost = costFirst + costLast;
-		else if (j == i + 1) feederCost = costFirst;
-		else if (availFirst != tourFeederAvail[j]) feederCost = availFirst ? costFirst : costLast;
-		else feederCost = std::min<double>(costFirst, costLast);
+		const double feederCost = pricing.bestFeederCost({.first = tour[i + 1], .last = tour[j], .count = j - i});
 		double armExcess = 0.;
 		if (armCap)
 		{
@@ -41,8 +30,7 @@ void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 			}
 			armExcess = std::max(0., std::max(leftLoad, load - leftLoad) - armCap);
 		}
-		const double loadPenalty = loadPenaltyWeight * (armExcess + std::max<double>(0., load - groupLoadMax) + std::max<double>(0., groupLoadMin - load));
-		visit(j, linkCost + feederCost + loadPenalty);
+		visit(j, linkCost + feederCost + pricing.loadPenalty(load, armExcess));
 	}
 }
 
@@ -94,7 +82,7 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 		if (std::isfinite(potential[k * N + T]))
 		{
 			isReached = true;
-			potential[k * N + T] += params.penalties.groups * std::max<int>(0, params.d().groupsMin - k);
+			potential[k * N + T] += pricing.groupsPenalty(k);
 		}
 	return isReached;
 }
@@ -104,7 +92,7 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 	const ProblemData & data = params.d();
 	const int T = params.nbTerminals;
 	const int N = T + 1;
-	const double linkPenalty = params.penalties.link;
+	pricing.select(params.penalties);
 	for (int p = 1; p <= T; p++) tour[p] = p;
 	std::shuffle(tour.begin() + 1, tour.end(), rng);
 	prefixLinkCost[0] = 0.;
@@ -113,10 +101,7 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 	{
 		const int u = tour[p];
 		prefixLoad[p] = prefixLoad[p - 1] + data.inflow[u];
-		prefixLinkCost[p] = (p > 1) ? (prefixLinkCost[p - 1] + params.pairCost(tour[p - 1], u, linkPenalty)) : 0.;
-		const char avail = data.hasAvailableFeeder[u];
-		tourFeederAvail[p] = avail;
-		tourFeederCost[p] = data.bestFeederLength[u] + (avail ? 0. : linkPenalty);
+		prefixLinkCost[p] = (p > 1) ? (prefixLinkCost[p - 1] + pricing.cost(tour[p - 1], u)) : 0.;
 	}
 	if ((int)indiv.chromR.size() != params.maxGroups) indiv.chromR.resize(size_t(params.maxGroups));
 	for (auto & group : indiv.chromR) group.clear();
@@ -156,14 +141,13 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 	if (evaluate || data.armCapacity) indiv.evaluateCompleteCost(params);
 }
 
-Split::Split(const Params & params)
+Split::Split(const Params & params, Pricing & pricing)
 	: params(params),
+	  pricing(pricing),
 	  potential(size_t(params.nbTerminals + 1), std::numeric_limits<double>::infinity()),
 	  pred(size_t(params.nbTerminals + 1), 0),
 	  tour(size_t(params.nbTerminals + 1), 0),
 	  prefixLinkCost(size_t(params.nbTerminals + 1), 0.),
 	  prefixLoad(size_t(params.nbTerminals + 1), 0.),
-	  tourFeederCost(size_t(params.nbTerminals + 1), 0.),
-	  tourFeederAvail(size_t(params.nbTerminals + 1), 0),
 	  nbGroups(size_t(params.nbTerminals + 1), 0)
 {}

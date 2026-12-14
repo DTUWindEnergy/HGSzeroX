@@ -23,7 +23,7 @@ SOFTWARE.*/
 #ifndef LOCALSEARCH_H
 #define LOCALSEARCH_H
 
-#include "Individual.h"
+#include "Pricing.h"
 
 #include <iterator>
 #include <ranges>
@@ -44,7 +44,7 @@ struct Route
 	Node * root;						// Sentinel of the root at the start of the route (root->prev is the sentinel at its end)
 	double load;						// Total load of the route
 	double linkCost;					// Sum of the penalized costs of the links
-	double feederCost;					// Penalized cost of the feeders (see groupFeederCost)
+	double feederCost;					// Penalized cost of the feeders (see Pricing::feederCost)
 	double penalty;						// Current load penalty
 	double armOver = 0.;				// Load of the larger arm of the optimal split of the ring above armCapacity (see LocalSearch::armOverflow)
 };
@@ -84,15 +84,6 @@ inline std::ranges::subrange < RouteNodeIterator, std::default_sentinel_t > node
 // The terminals of a route, in route order
 inline auto terminalsOf(const Route * route) { return nodesFrom(route->root->next); }
 
-// Ends of a route: its first and last terminals (0 if empty) and its number of terminals
-struct RouteEnds
-{
-	int first;
-	int last;
-	int count;
-	bool operator==(const RouteEnds &) const = default;
-};
-
 // Links that a move removes and adds, as pairs of node indices (pairs involving the root are ignored)
 struct LinkChange
 {
@@ -126,7 +117,7 @@ struct SwapStarElement
 //
 // The penalized cost of a solution is the sum over its routes of the costs of their links, feeders and
 // load penalties, plus the penalties of the groups missing below groupsMin and of the crossings. The
-// root carries no cost in the link sums (see Params::pairCost), so the classical move evaluations of
+// root carries no cost in the link sums (see Pricing::cost), so the classical move evaluations of
 // HGS price the links of a move, and the feeders are priced separately from the ends of the routes
 // that the move produces.
 //
@@ -204,45 +195,21 @@ private:
 	void setLocalVariablesRouteV(); // Initializes some local variables and distances associated to routeV to avoid always querying the same values in the distance matrix
 
 	/* COST COMPONENTS */
-	// [i * (T + 1) + j] Params::pairCost under a link penalty, for the last few penalties used (the
-	// search alternates between the current penalties and those of repairs)
-	struct CostMatrix { double linkPenalty = -1.; int lastUse = -1; std::vector < double > cost, feeder, bestFeeder; };
-	std::vector < CostMatrix > costMatrices;
-	const double * costMatrix = NULL;			// The matrix of the current penalties
-	int nbRuns = 0;
-	int stride;
-	inline double cost(int i, int j) const { return costMatrix[i * stride + j]; }
+	inline double cost(int i, int j) const { return pricing.cost(i, j); }
 	const ProblemData * data;					// Problem data (shorthand for params.d())
-	double groupLoadMax, groupLoadMin;
 	bool isRinged;
 	int nbRoots = 1;
 	bool hasRootBounds = false;
 	RootLoads rootLoads;						// Feeders and loads of the roots of the routes (when hasRootBounds)
 	double rootPenaltyNow = 0.;					// Root penalties of rootLoads (when hasRootBounds)
-	const double * feederPenalized = NULL;		// [i * R + r] Feeder length of terminal i to root r, plus link penalty if unavailable
-	const double * bestFeederPenalized = NULL;	// [i] Best feeder cost of terminal i across all roots
 	double moveEps = 0.;						// Scale-relative improvement tolerance for the active penalties
 	inline void updateMoveEps()
 	{
 		const double maxPen = std::max({penalties.load * data->maxInflow, penalties.groups, penalties.link, penalties.crossing});
 		moveEps = std::max(data->lengthEps, 1.e-9 * maxPen);
 	}
-	inline double penaltyLoad(double load) const
-	{
-		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * penalties.load;
-	}
-	// Root penalties of rootLoads, and their change if apply(1) changes rootLoads (apply(-1) undoing it)
-	inline double rootPenalty() const
-	{
-		return penalties.groups * rootLoads.feederViolation(*data) + penalties.load * rootLoads.overflow(*data);
-	}
-	inline double rootPenaltyChange(std::invocable < int > auto && apply)
-	{
-		apply(1);
-		const double after = rootPenalty();
-		apply(-1);
-		return after - rootPenaltyNow;
-	}
+	// Change of the root penalties if apply(1) changes rootLoads (apply(-1) undoing it)
+	inline double rootPenaltyChange(std::invocable < int > auto && apply) { return pricing.rootPenaltyChange(rootLoads, rootPenaltyNow, apply); }
 	// Adds sign times the feeders and load of a route at its roots, with the given load (none if empty)
 	inline void addRoute(const Route * route, double load, int sign) { if (load > 0.) rootLoads.add(*data, route->rootIds, load, sign); }
 	inline double maxInterRoutePenaltyGain() const
@@ -261,7 +228,7 @@ private:
 	}
 	inline double deltaInterRouteLoads(double newLoadU, double newLoadV)
 	{
-		double delta = penaltyLoad(newLoadU) - routeU->penalty + penaltyLoad(newLoadV) - routeV->penalty;
+		double delta = pricing.loadPenalty(newLoadU) - routeU->penalty + pricing.loadPenalty(newLoadV) - routeV->penalty;
 		if (hasRootBounds) delta += deltaRootLoads(newLoadU, newLoadV);
 		return delta;
 	}
@@ -270,31 +237,7 @@ private:
 		return !hasRootBounds && routeV->nbTerminals > 0
 			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty;
 	}
-	inline double selectFeederCost(int count, double costFirst, double costLast, char availFirst, char availLast) const
-	{
-		if (isRinged) return costFirst + costLast;
-		if (count == 1) return costFirst;
-		if (availFirst != availLast) return availFirst ? costFirst : costLast;
-		return std::min<double>(costFirst, costLast);
-	}
-	// Feeder cost for fixed roots (used when hasRootBounds, see groupFeederCostForRoots)
-	inline double feederCostForRoots(const RouteEnds & ends, RootPair roots) const
-	{
-		if (ends.count == 0) return 0.;
-		const size_t kf = size_t(ends.first) * size_t(nbRoots) + size_t(roots.first);
-		const size_t kl = size_t(ends.last) * size_t(nbRoots) + size_t(isRinged ? roots.last : roots.first);
-		return selectFeederCost(ends.count, feederPenalized[kf], feederPenalized[kl], data->isFeederAvailable[kf], data->isFeederAvailable[kl]);
-	}
-	// Same as groupFeederCost (or groupFeederCostForRoots at the given roots when hasRootBounds), from
-	// feederPenalized / bestFeederPenalized
-	inline double feederCost(const RouteEnds & ends, RootPair roots) const
-	{
-		if (ends.count == 0) return 0.;
-		if (hasRootBounds) return feederCostForRoots(ends, roots);
-		return selectFeederCost(ends.count, bestFeederPenalized[ends.first], bestFeederPenalized[ends.last],
-			data->hasAvailableFeeder[ends.first], data->hasAvailableFeeder[ends.last]);
-	}
-	inline double penaltyGroups(int nbNonEmpty) const { return std::max<int>(0, data->groupsMin - nbNonEmpty) * penalties.groups; }
+	inline double feederCost(const RouteEnds & ends, RootPair roots) const { return pricing.feederCost(ends, roots); }
 	int findFirstEmptyRoute()
 	{
 		if (nbNonEmpty >= params.maxGroups) return -1;
@@ -335,7 +278,7 @@ private:
 			const int dCountU = (endsU.count > 0) - (routeU->nbTerminals > 0);
 			const int dCountV = (endsV.count > 0) - (routeV->nbTerminals > 0);
 			if (data->groupsMin > 0 && (dCountU + dCountV) != 0)
-				delta += penaltyGroups(nbNonEmpty + dCountU + dCountV) - penaltyGroups(nbNonEmpty);
+				delta += pricing.groupsPenalty(nbNonEmpty + dCountU + dCountV) - pricing.groupsPenalty(nbNonEmpty);
 		}
 		return delta;
 	}
@@ -378,9 +321,6 @@ private:
 	template < bool HasCrossings, bool ArmPriced, size_t N >
 	bool tryMove(const std::array < SignedLink, N > & links, int crossingsRemoved, bool touchesRoot, auto && ends,
 		auto && newLoads, auto && apply);
-
-	// Prepares the cost matrix for the current penalties.link
-	void selectCostMatrix();
 
 	// Runs one RI sweep over nodeList (and optional empty-route moves when tryEmpty is true)
 	// ArmPriced: whether the moves price arm overflow (see armPriced), a template parameter so that the
@@ -501,6 +441,9 @@ private:
 
 	// Exporting the LS solution into an individual and calculating the penalized cost according to the original penalty weights from Params
 	void exportIndividual(Individual & indiv);
+
+	// Prices of the moves, which Split and the crossover of the same thread use as well
+	Pricing pricing;
 
 	// Constructor
 	LocalSearch(Params & params);

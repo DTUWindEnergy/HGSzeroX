@@ -173,7 +173,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			eval.loadViolation += std::max(0., larger - data.armCapacity);
 		}
 		eval.nbGroups++;
-		eval.loadViolation += std::max<double>(0., load - data.groupLoadMax) + std::max<double>(0., data.groupLoadMin - load);
+		eval.loadViolation += data.groupLoadViolation(load);
 	}
 	eval.groupsShortfall = std::max<int>(0, data.groupsMin - eval.nbGroups);
 	if (data.hasRootBounds)

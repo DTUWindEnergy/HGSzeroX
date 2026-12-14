@@ -24,7 +24,7 @@ SOFTWARE.*/
 #define SPLIT_H
 
 #include "Params.h"
-#include "Individual.h"
+#include "Pricing.h"
 
 // Cuts the giant tour of an individual into groups of consecutive terminals, at least cost.
 //
@@ -40,14 +40,13 @@ class Split
  private:
 
  const Params & params ;
+ Pricing & pricing;					// Shared with the local search of the same thread
 
  std::vector < double > potential;	// potential[k * (T + 1) + j]: least cost of cutting the first j terminals into k groups
  std::vector < int > pred;			// Position where the last of these groups starts
  std::vector < int > tour;			// Giant tour, as internal indices from position 1
- std::vector < double > prefixLinkCost;	// Cumulative pairCost along tour (from position 1)
+ std::vector < double > prefixLinkCost;	// Cumulative link cost along tour (from position 1)
  std::vector < double > prefixLoad;		// Cumulative inflow along tour (from position 1)
- std::vector < double > tourFeederCost;	// Penalized feeder cost of tour[p]
- std::vector < char > tourFeederAvail;	// Whether tour[p] has an available feeder
  std::vector < int > nbGroups;			// Scratch group counts for splitUnlimited
 
  // Least cost of cutting the tour into groups, with the number of groups unconstrained; returns that
@@ -71,7 +70,7 @@ public:
   void generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand & rng, bool evaluate = true);
 
   // Constructor
-  Split(const Params & params);
+  Split(const Params & params, Pricing & pricing);
 
 };
 #endif

@@ -31,7 +31,7 @@ void Genetic::run()
 		population.iterInRestart++;
 
 		/* SELECTION AND CROSSOVER */
-		crossoverSREX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params, srexScratch);
+		crossoverSREX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params, localSearch.pricing, srexScratch);
 
 		/* LOCAL SEARCH */
 		const bool isNewBest = population.educateAndAdd(offspring);
@@ -75,34 +75,21 @@ void Genetic::logFinished(int nbIter) const
 // Selective Route Exchange (SREX) crossover (Nagata & Kobayashi 2010; Wouda, Lan & Kool 2024 / PyVRP):
 // exchanges overlapping route subsets between parent1 and parent2 and repairs unvisited terminals by
 // greedy cheapest insertion, avoiding any single-origin giant-tour ordering across routes.
-void Genetic::crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, SREXScratch & scratch)
+void Genetic::crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Pricing & pricing, SREXScratch & scratch)
 {
 	const ProblemData & data = params.d();
 	const int T = params.nbTerminals;
 	const int R = data.nbRoots;
 	const bool hasRootBounds = data.hasRootBounds;
-	const double linkPenalty = params.penalties.link;
-	const double loadPenaltyW = params.penalties.load;
-	const double groupLoadMax = data.groupLoadMax;
-	const double groupLoadMin = data.groupLoadMin;
-	auto loadPenalty = [&](double load) {
-		return (std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.)) * loadPenaltyW;
-	};
-	auto routeFeeder = [&](int first, int last, int len, RootPair roots) {
-		return hasRootBounds
-			? groupFeederCostForRoots(data, first, last, len, roots, linkPenalty)
-			: groupFeederCost(data, first, last, len, linkPenalty);
-	};
+	pricing.select(params.penalties);
+	auto routeFeeder = [&](int first, int last, int len, RootPair roots) { return pricing.feederCost({.first = first, .last = last, .count = len}, roots); };
 	RootLoads & rootLoads = scratch.rootLoads;
-	auto rootPenalty = [&] { return params.penalties.groups * rootLoads.feederViolation(data) + loadPenaltyW * rootLoads.overflow(data); };
 	// Change of the root penalties, from rootBefore, if a route at roots went from oldLoad to newLoad (0 when empty)
 	auto rootPenaltyDelta = [&](double rootBefore, RootPair roots, double oldLoad, double newLoad) {
-		if (oldLoad > 0.) rootLoads.add(data, roots, oldLoad, -1);
-		rootLoads.add(data, roots, newLoad, 1);
-		const double delta = rootPenalty() - rootBefore;
-		rootLoads.add(data, roots, newLoad, -1);
-		if (oldLoad > 0.) rootLoads.add(data, roots, oldLoad, 1);
-		return delta;
+		return pricing.rootPenaltyChange(rootLoads, rootBefore, [&](int sign) {
+			if (oldLoad > 0.) rootLoads.add(data, roots, oldLoad, -sign);
+			rootLoads.add(data, roots, newLoad, sign);
+		});
 	};
 
 	auto & routesA = scratch.routesA;
@@ -323,22 +310,21 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			int bestRoute = -1;
 			int bestPos = 0;
 			int bestNewRoot = 0;
-			const double rootBefore = hasRootBounds ? rootPenalty() : 0.;
+			const double rootBefore = hasRootBounds ? pricing.rootPenalty(rootLoads) : 0.;
 
 			for (int r = 0; r < nCand; r++)
 			{
 				const auto & seq = cand[size_t(r)];
 				const int len = (int)seq.size();
 				const RootPair rootId = candRoot[size_t(r)];
-				double ldDelta = loadPenalty(candLoad[size_t(r)] + uInflow) - loadPenalty(candLoad[size_t(r)]);
+				double ldDelta = pricing.loadPenalty(candLoad[size_t(r)] + uInflow) - pricing.loadPenalty(candLoad[size_t(r)]);
 				if (hasRootBounds) ldDelta += rootPenaltyDelta(rootBefore, rootId, candLoad[size_t(r)], candLoad[size_t(r)] + uInflow);
 				const double oldFeeder = candFeeder[size_t(r)];
 				for (int pos = 0; pos <= len; pos++)
 				{
 					const int prev = (pos == 0) ? 0 : seq[size_t(pos - 1)];
 					const int next = (pos == len) ? 0 : seq[size_t(pos)];
-					double delta = params.pairCost(prev, u, linkPenalty) + params.pairCost(u, next, linkPenalty)
-						- params.pairCost(prev, next, linkPenalty) + ldDelta;
+					double delta = pricing.cost(prev, u) + pricing.cost(u, next) - pricing.cost(prev, next) + ldDelta;
 					if (pos == 0 || pos == len)
 					{
 						const int newFirst = (pos == 0) ? u : seq.front();
@@ -359,7 +345,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 				const int nRootsTry = hasRootBounds ? R : 1;
 				for (int rIdx = 0; rIdx < nRootsTry; rIdx++)
 				{
-					double newDelta = routeFeeder(u, u, 1, {rIdx, rIdx}) + loadPenalty(uInflow);
+					double newDelta = routeFeeder(u, u, 1, {rIdx, rIdx}) + pricing.loadPenalty(uInflow);
 					if (nCand < data.groupsMin) newDelta -= params.penalties.groups;
 					if (hasRootBounds) newDelta += rootPenaltyDelta(rootBefore, {rIdx, rIdx}, 0., uInflow);
 					if (newDelta < bestDelta)
@@ -397,14 +383,14 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			}
 		}
 
-		double totalCost = std::max<int>(0, data.groupsMin - nCand) * params.penalties.groups;
-		if (hasRootBounds) totalCost += rootPenalty();
+		double totalCost = pricing.groupsPenalty(nCand);
+		if (hasRootBounds) totalCost += pricing.rootPenalty(rootLoads);
 		for (int r = 0; r < nCand; r++)
 		{
 			const auto & seq = cand[size_t(r)];
-			totalCost += candFeeder[size_t(r)] + loadPenalty(candLoad[size_t(r)]);
+			totalCost += candFeeder[size_t(r)] + pricing.loadPenalty(candLoad[size_t(r)]);
 			for (auto [a, b] : seq | std::views::pairwise)
-				totalCost += params.pairCost(a, b, linkPenalty);
+				totalCost += pricing.cost(a, b);
 		}
 		return totalCost;
 	};
@@ -423,7 +409,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 
 Genetic::Genetic(Params & params) : 
 	params(params), 
-	split(params),
 	localSearch(params),
+	split(params, localSearch.pricing),
 	population(params,this->split,this->localSearch),
 	offspring(params){}

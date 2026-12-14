@@ -44,15 +44,15 @@ public:
 	std::string termination = "no_improvement";
 	int nbIterations = 0;			// Iterations performed across all restarts (restarts are counted by population.nbRestarts)
 	double activeTime = 0.;			// Active solve time of the run when it ended (see Params::activeSeconds)
-	Split split;					// Split algorithm
 	LocalSearch localSearch;		// Local Search structure
+	Split split;					// Split algorithm (pricing groups as localSearch does)
 	Population population;			// Population (public for now to give access to the solutions, but should be be improved later on)
 	Individual offspring;			// First individual to be used as input for the crossover
 	SREXScratch srexScratch;		// Reusable buffers for crossoverSREX
 
 	// Selective Route Exchange (SREX) crossover operating directly on route sets:
 	// Nagata & Kobayashi (2010), PPSN XI; Wouda, Lan & Kool (2024), INFORMS Journal on Computing (PyVRP).
-	static void crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, SREXScratch & scratch);
+	static void crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Pricing & pricing, SREXScratch & scratch);
 
     // Run the genetic algorithm until timeLimit, maxIter, or stagnation after maxRestarts restarts (see AlgorithmParameters)
     void run() ;

@@ -4,31 +4,6 @@
 #include <format>
 #include <stdexcept>
 
-void LocalSearch::selectCostMatrix()
-{
-	nbRuns++;
-	CostMatrix * matrix = NULL;
-	for (CostMatrix & candidate : costMatrices)
-		if (candidate.linkPenalty == penalties.link) matrix = &candidate;
-	if (matrix == NULL)
-	{
-		matrix = &*std::ranges::min_element(costMatrices, {}, &CostMatrix::lastUse);
-		matrix->cost.resize(stride * stride);
-		matrix->feeder.resize(size_t(stride) * size_t(nbRoots));
-		matrix->bestFeeder.resize(stride);
-		for (int k = 0; k < stride * stride; k++) matrix->cost[k] = data->pairLength[k] + (data->pairLink[k] == -1 ? penalties.link : 0.);
-		for (size_t k = 0; k < size_t(stride) * size_t(nbRoots); k++)
-			matrix->feeder[k] = data->feederLength[k] + (data->isFeederAvailable[k] ? 0. : penalties.link);
-		for (int i = 0; i < stride; i++)
-			matrix->bestFeeder[i] = data->bestFeederLength[i] + (data->hasAvailableFeeder[i] ? 0. : penalties.link);
-		matrix->linkPenalty = penalties.link;
-	}
-	matrix->lastUse = nbRuns;
-	costMatrix = matrix->cost.data();
-	feederPenalized = matrix->feeder.data();
-	bestFeederPenalized = matrix->bestFeeder.data();
-}
-
 template < bool HasCrossings, bool ArmPriced >
 void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty, bool ignoreWhenLastModified)
 {
@@ -148,7 +123,7 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	this->penalties = penalties;
 	updateMoveEps();
 	hasCrossings = false;
-	selectCostMatrix();
+	pricing.select(penalties);
 	// The arm overflow is priced at penalties.load, which may be low enough to trade it for length: keep a
 	// feasible individual if the search loses its feasibility
 	std::unique_ptr<Individual> before;
@@ -247,7 +222,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 	this->penalties = repairPenalties;
 	updateMoveEps();
 	hasCrossings = false;
-	selectCostMatrix();
+	pricing.select(penalties);
 
 	loadIndividual(indiv);
 
@@ -358,7 +333,7 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 
 	this->penalties = params.crossingRepairPenalties();
 	hasCrossings = true;
-	selectCostMatrix();
+	pricing.select(penalties);
 	ArmScope armScope(*this, data->armCapacity > 0, false);
 
 	loadIndividual(indiv);
@@ -1100,7 +1075,7 @@ bool LocalSearch::moveChangeRoot(Route * route)
 		{
 			const RootPair roots = {.first = r, .last = s};
 			if (roots == oldRoots || (s != r && !(isRinged && data->ringsBetweenRoots))) continue;
-			const double delta = feederCostForRoots(ends, roots) - route->feederCost + rootPenaltyChange([&](int sign) {
+			const double delta = pricing.feederCostForRoots(ends, roots) - route->feederCost + rootPenaltyChange([&](int sign) {
 				rootLoads.add(*data, oldRoots, route->load, -sign);
 				rootLoads.add(*data, roots, route->load, sign);
 			});
@@ -1114,9 +1089,9 @@ bool LocalSearch::moveChangeRoot(Route * route)
 
 	rootLoads.add(*data, oldRoots, route->load, -1);
 	rootLoads.add(*data, bestRoots, route->load, 1);
-	rootPenaltyNow = rootPenalty();
+	rootPenaltyNow = pricing.rootPenalty(rootLoads);
 	route->rootIds = bestRoots;
-	route->feederCost = feederCostForRoots(ends, bestRoots);
+	route->feederCost = pricing.feederCostForRoots(ends, bestRoots);
 	nbMoves++;
 	searchCompleted = false;
 	route->whenLastModified = nbMoves;
@@ -1195,9 +1170,9 @@ bool LocalSearch::swapStar()
 	for (int i = 0; i < nU; i++)
 	{
 		const SwapNode & u = arrU[i];
-		const double * rowU = costMatrix + size_t(u.cour) * size_t(stride);
-		const double * rowUprev = costMatrix + size_t(u.prevCour) * size_t(stride);
-		const double * rowUnext = costMatrix + size_t(u.nextCour) * size_t(stride);
+		const double * rowU = pricing.row(u.cour);
+		const double * rowUprev = pricing.row(u.prevCour);
+		const double * rowUnext = pricing.row(u.nextCour);
 		const ThreeBestInsert * insUinV = u.bestInsertOther;
 
 		for (int j = 0; j < nV; j++)
@@ -1350,7 +1325,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 		if (r2Mod > myBestInsert.whenLastCalculated)
 		{
 			myBestInsert.whenLastCalculated = nbMoves;
-			const double * rowU = costMatrix + size_t(uIdx) * size_t(stride);
+			const double * rowU = pricing.row(uIdx);
 			double b0 = inf, b1 = inf, b2 = inf;
 			Node * l0 = NULL, * l1 = NULL, * l2 = NULL;
 
@@ -1389,7 +1364,7 @@ double LocalSearch::sequenceCost(const std::vector < int > & sequence, RootPair 
 		load += data->inflow[b];
 	}
 	if (outLoad) *outLoad = load;
-	return linkCost + feederCost({.first = sequence.front(), .last = sequence.back(), .count = (int)sequence.size()}, roots) + penaltyLoad(load);
+	return linkCost + feederCost({.first = sequence.front(), .last = sequence.back(), .count = (int)sequence.size()}, roots) + pricing.loadPenalty(load);
 }
 
 double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange & change)
@@ -1421,7 +1396,7 @@ double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange &
 	if (data->groupsMin > 0)
 	{
 		const int after = nbNonEmpty - (int)newU.empty() - (int)newV.empty();
-		delta += penaltyGroups(after) - penaltyGroups(nbNonEmpty);
+		delta += pricing.groupsPenalty(after) - pricing.groupsPenalty(nbNonEmpty);
 	}
 	if (hasRootBounds) delta += deltaRootLoads(loadNewU, loadNewV);
 
@@ -1524,7 +1499,7 @@ void LocalSearch::updateRouteData(Route * myRoute)
 
 	myRoute->load = myload;
 	myRoute->linkCost = mylinkCost;
-	myRoute->penalty = penaltyLoad(myload);
+	myRoute->penalty = pricing.loadPenalty(myload);
 	myRoute->nbTerminals = myplace - 1;
 	myRoute->first = myRoute->root->next->cour;
 	myRoute->last = myRoute->root->prev->prev->cour;
@@ -1538,7 +1513,7 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	{
 		addRoute(myRoute, oldLoad, -1);
 		addRoute(myRoute, myload, 1);
-		rootPenaltyNow = rootPenalty();
+		rootPenaltyNow = pricing.rootPenalty(rootLoads);
 	}
 	if (wasNonEmpty != isNonEmpty)
 	{
@@ -1576,7 +1551,7 @@ double LocalSearch::penalizedCostFromScratch() const
 		total += sequenceCost(sequence, route.rootIds);
 		if (hasRootBounds) loads.add(data, route.rootIds, ld, 1);
 	}
-	total += penaltyGroups(nbNonEmpty);
+	total += pricing.groupsPenalty(nbNonEmpty);
 	if (hasRootBounds) total += penalties.groups * loads.feederViolation(data) + penalties.load * loads.overflow(data);
 	if (!hasCrossings) return total;
 	int crossingEnds = 0;
@@ -1647,7 +1622,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		}
 	}
 
-	if (hasRootBounds) rootPenaltyNow = rootPenalty();
+	if (hasRootBounds) rootPenaltyNow = pricing.rootPenalty(rootLoads);
 
 	// Crossing state of the links of the solution
 	currentCrossings = 0;
@@ -1692,18 +1667,15 @@ LocalSearch::LocalSearch(Params & params)
 	  rootsEnd(size_t(params.maxGroups)),
 	  routes(size_t(params.maxGroups)),
 	  bestInsertTerminal(size_t(params.maxGroups)),
-	  costMatrices(3),
-	  data(params.data.get())
+	  data(params.data.get()),
+	  pricing(*params.data)
 {
 	if (data->hasCrossings) crossCount.assign(data->linkU.size(), 0);
 	hasCrossings = data->hasCrossings;
-	groupLoadMax = data->groupLoadMax;
-	groupLoadMin = data->groupLoadMin;
 	isRinged = (data->topology == Topology::Ringed);
 	nbRoots = data->nbRoots;
 	hasRootBounds = data->hasRootBounds;
 	if (hasRootBounds) rootLoads.reset(nbRoots);
-	stride = params.nbTerminals + 1;
 	activeRoutes.reserve(params.maxGroups);
 	adjacentStamp.assign(params.maxGroups, 0);
 	adjacentRoutes.reserve(params.maxGroups);
