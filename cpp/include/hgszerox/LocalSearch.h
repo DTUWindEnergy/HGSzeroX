@@ -240,19 +240,25 @@ private:
 		if (hasRootBounds) delta += deltaRootLoads(newLoadU, newLoadV);
 		return delta;
 	}
+	inline bool canPruneInterRouteFeeder(double delta, double gain) const
+	{
+		return !hasRootBounds && routeV->nbTerminals > 0
+			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty;
+	}
+	inline double selectFeederCost(int count, double costFirst, double costLast, char availFirst, char availLast) const
+	{
+		if (isRinged) return costFirst + costLast;
+		if (count == 1) return costFirst;
+		if (availFirst != availLast) return availFirst ? costFirst : costLast;
+		return std::min<double>(costFirst, costLast);
+	}
 	// Feeder cost for fixed roots (used when hasRootBounds, see groupFeederCostForRoots)
 	inline double feederCostForRoots(const RouteEnds & ends, RootPair roots) const
 	{
 		if (ends.count == 0) return 0.;
 		const size_t kf = size_t(ends.first) * size_t(nbRoots) + size_t(roots.first);
-		const double costFirst = feederPenalized[kf];
-		if (isRinged) return costFirst + feederPenalized[size_t(ends.last) * size_t(nbRoots) + size_t(roots.last)];
-		if (ends.count == 1) return costFirst;
-		const size_t kl = size_t(ends.last) * size_t(nbRoots) + size_t(roots.first);
-		const double costLast = feederPenalized[kl];
-		const char availFirst = data->isFeederAvailable[kf], availLast = data->isFeederAvailable[kl];
-		if (availFirst != availLast) return availFirst ? costFirst : costLast;
-		return std::min<double>(costFirst, costLast);
+		const size_t kl = size_t(ends.last) * size_t(nbRoots) + size_t(isRinged ? roots.last : roots.first);
+		return selectFeederCost(ends.count, feederPenalized[kf], feederPenalized[kl], data->isFeederAvailable[kf], data->isFeederAvailable[kl]);
 	}
 	// Same as groupFeederCost (or groupFeederCostForRoots at the given roots when hasRootBounds), from
 	// feederPenalized / bestFeederPenalized
@@ -260,16 +266,10 @@ private:
 	{
 		if (ends.count == 0) return 0.;
 		if (hasRootBounds) return feederCostForRoots(ends, roots);
-		if (isRinged) return bestFeederPenalized[ends.first] + bestFeederPenalized[ends.last];
-		const double costFirst = bestFeederPenalized[ends.first];
-		if (ends.count == 1) return costFirst;
-		const double costLast = bestFeederPenalized[ends.last];
-		const char availableFirst = data->hasAvailableFeeder[ends.first], availableLast = data->hasAvailableFeeder[ends.last];
-		if (availableFirst != availableLast) return availableFirst ? costFirst : costLast;
-		return std::min<double>(costFirst, costLast);
+		return selectFeederCost(ends.count, bestFeederPenalized[ends.first], bestFeederPenalized[ends.last],
+			data->hasAvailableFeeder[ends.first], data->hasAvailableFeeder[ends.last]);
 	}
 	inline double penaltyGroups(int nbNonEmpty) const { return std::max<int>(0, data->groupsMin - nbNonEmpty) * penalties.groups; }
-	int nbNonEmptyRoutes() const { return nbNonEmpty; }
 	int findFirstEmptyRoute()
 	{
 		if (nbNonEmpty >= params.maxGroups) return -1;
@@ -311,10 +311,7 @@ private:
 			const int dCountU = (endsU.count > 0) - (routeU->nbTerminals > 0);
 			const int dCountV = (endsV.count > 0) - (routeV->nbTerminals > 0);
 			if (data->groupsMin > 0 && (dCountU + dCountV) != 0)
-			{
-				const int before = nbNonEmptyRoutes();
-				delta += penaltyGroups(before + dCountU + dCountV) - penaltyGroups(before);
-			}
+				delta += penaltyGroups(nbNonEmpty + dCountU + dCountV) - penaltyGroups(nbNonEmpty);
 		}
 		return delta;
 	}
@@ -407,8 +404,7 @@ private:
 	/* RELOCATE MOVES */
 	// (Legacy notations: move1...move9 from Prins 2004)
 	template < bool HasCrossings, bool ArmPriced > bool move1(); // If U is a terminal node, remove U and insert it after V
-	template < bool HasCrossings, bool ArmPriced > bool move2(); // If U and X are terminal nodes, remove them and insert (U,X) after V
-	template < bool HasCrossings, bool ArmPriced > bool move3(); // If U and X are terminal nodes, remove them and insert (X,U) after V
+	template < bool HasCrossings, bool ArmPriced, bool Reverse > bool move23(); // If U and X are terminal nodes, remove them and insert (U,X) or (X,U) after V
 
 	/* SWAP MOVES */
 	template < bool HasCrossings, bool ArmPriced > bool move4(); // If U and V are terminal nodes, swap U and V
@@ -429,7 +425,7 @@ private:
 	void ensureDeltaRemoval(Route * R1); // Computes deltaRemoval for nodes of R1 once per route modification
 	void preprocessInsertions(Route * R1, Route * R2); // Preprocess all insertion costs of nodes of route R1 in route R2
 	double exactSwapStarCost(const SwapStarElement & move, LinkChange & change); // Exact penalized change of a SWAP* move (the evaluation that selects it is approximate at the ends of the routes and ignores crossings)
-	double sequenceCost(const std::vector < int > & sequence, RootPair roots) const; // Penalized cost of a route visiting the given terminals, without the root penalties
+	double sequenceCost(const std::vector < int > & sequence, RootPair roots, double * outLoad = nullptr) const; // Penalized cost of a route visiting the given terminals, without the root penalties
 
 	/* ROUTINES TO UPDATE THE SOLUTIONS */
 	static void insertNode(Node * U, Node * V);		// Solution update: Insert U after V

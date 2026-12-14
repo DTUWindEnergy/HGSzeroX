@@ -51,7 +51,7 @@ int Split::splitUnlimited()
 	const int T = params.nbTerminals;
 	nbGroups[0] = 0;
 	potential[0] = 0.;
-	for (int j = 1; j <= T; j++) potential[j] = std::numeric_limits<double>::infinity();
+	std::fill(potential.begin() + 1, potential.begin() + T + 1, std::numeric_limits<double>::infinity());
 	for (int i = 0; i < T; i++)
 	{
 		if (!std::isfinite(potential[i])) continue;
@@ -73,9 +73,7 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 	const int N = T + 1;
 	potential.resize(size_t(maxK + 1) * N);
 	pred.resize(potential.size());
-	for (int k = 0; k <= maxK; k++)
-		for (int j = 0; j <= T; j++)
-			potential[k * N + j] = std::numeric_limits<double>::infinity();
+	std::fill(potential.begin(), potential.end(), std::numeric_limits<double>::infinity());
 	potential[0] = 0.;
 	for (int k = 0; k < maxK; k++)
 		for (int i = k; i < T; i++)
@@ -158,15 +156,14 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 	if (evaluate || data.armCapacity) indiv.evaluateCompleteCost(params);
 }
 
-Split::Split(const Params & params): params(params)
-{
-	const int N = params.nbTerminals + 1;
-	potential = std::vector < double >(N, std::numeric_limits<double>::infinity());
-	pred = std::vector < int >(N, 0);
-	tour = std::vector < int >(N, 0);
-	prefixLinkCost = std::vector < double >(N, 0.);
-	prefixLoad = std::vector < double >(N, 0.);
-	tourFeederCost = std::vector < double >(N, 0.);
-	tourFeederAvail = std::vector < char >(N, 0);
-	nbGroups = std::vector < int >(N, 0);
-}
+Split::Split(const Params & params)
+	: params(params),
+	  potential(size_t(params.nbTerminals + 1), std::numeric_limits<double>::infinity()),
+	  pred(size_t(params.nbTerminals + 1), 0),
+	  tour(size_t(params.nbTerminals + 1), 0),
+	  prefixLinkCost(size_t(params.nbTerminals + 1), 0.),
+	  prefixLoad(size_t(params.nbTerminals + 1), 0.),
+	  tourFeederCost(size_t(params.nbTerminals + 1), 0.),
+	  tourFeederAvail(size_t(params.nbTerminals + 1), 0),
+	  nbGroups(size_t(params.nbTerminals + 1), 0)
+{}
