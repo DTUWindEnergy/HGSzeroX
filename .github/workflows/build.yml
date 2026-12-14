@@ -34,13 +34,6 @@ jobs:
       matrix:
         include:
           # Linux: one job per glibc baseline
-          - label: manylinux2014
-            os: ubuntu-latest
-            cibw_build: "*manylinux*"
-            manylinux_image: manylinux2014
-            # numpy has no glibc 2.17 wheels for Python 3.14+: those builds are
-            # tested by the manylinux_2_28 and manylinux_2_34 jobs instead
-            test_skip: "cp314* cp315*"
           - label: manylinux_2_28
             os: ubuntu-latest
             cibw_build: "*manylinux*"
@@ -70,9 +63,10 @@ jobs:
           # Each built wheel is installed in a clean venv and tested
           CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: pytest {project}/tests
-          CIBW_TEST_SKIP: ${{ matrix.test_skip || '' }}
           # Pick the newest numpy with a wheel rather than compiling one from source
           CIBW_TEST_ENVIRONMENT: PIP_ONLY_BINARY=numpy
+          # Modern macOS only; std::format of floating-point values needs 13.3 (see CMakeLists.txt)
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
       - uses: actions/upload-artifact@v7
         with:
           name: dist-wheels-${{ matrix.label }}

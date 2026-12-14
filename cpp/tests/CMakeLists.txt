@@ -1,6 +1,5 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.20)
 project(HGS_Test_cpp)
-set(CMAKE_CXX_STANDARD 17)
 
 # The test instances are written as C++ from tests/instances by a Python script, whose interpreter must have
 # numpy (pass -DPython_EXECUTABLE=... to choose it)

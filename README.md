@@ -12,13 +12,13 @@ Besides the best solution, `solve()` returns a pool of the solutions that few ot
 
 The name reads HGS with zero crossings (zeroX): unlike [Thibaut Vidal's HGS-CVRP](https://github.com/vidalt/HGS-CVRP), from which it derives, HGSzeroX returns crossing-free networks, no two of whose links cross, and enforces that within the search rather than by repairing its output afterwards.
 
-The repository hosts both a standalone C++17 library (`cpp/`) derived from HGS-CVRP and its Python bindings (`src/hgszerox/`) built with [nanobind](https://github.com/wjakob/nanobind) and [scikit-build-core](https://github.com/scikit-build/scikit-build-core).
+The repository hosts both a standalone C++23 library (`cpp/`) derived from HGS-CVRP and its Python bindings (`src/hgszerox/`) built with [nanobind](https://github.com/wjakob/nanobind) and [scikit-build-core](https://github.com/scikit-build/scikit-build-core).
 
 ## Repository layout
 
 ```text
 HGSzeroX/
-├── cpp/                        # Standalone C++17 library (no Python dependency)
+├── cpp/                        # Standalone C++23 library (no Python dependency)
 │   ├── include/hgszerox/       # Public C++ headers (Solve.h, AlgorithmParameters.h, ...)
 │   ├── src/                    # C++ implementation
 │   └── tests/                  # C++ test suite (CTest target lib_test_cpp)

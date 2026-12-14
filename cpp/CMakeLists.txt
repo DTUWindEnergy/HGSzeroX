@@ -1,6 +1,9 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.20)
 project(HGSzeroX_cpp)
-set(CMAKE_CXX_STANDARD 17)
+# C++23, restricted to what GCC 13+, MSVC and Apple Clang (Xcode 16+) all provide
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(
         src_files
