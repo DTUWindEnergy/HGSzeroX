@@ -25,6 +25,9 @@ SOFTWARE.*/
 
 #include "Individual.h"
 
+#include <iterator>
+#include <ranges>
+
 struct Node ;
 
 // Structure containing a route (the sequence of a group, between two sentinels of the root)
@@ -59,12 +62,35 @@ struct Node
 	double deltaRemoval;				// Difference of cost in the current route if the node is removed (used in SWAP*)
 };
 
+// Iterates over the nodes of a route up to the sentinel at its end, which it excludes
+struct RouteNodeIterator
+{
+	using value_type = Node *;
+	using difference_type = std::ptrdiff_t;
+	Node * node = nullptr;
+	Node * operator*() const { return node; }
+	RouteNodeIterator & operator++() { node = node->next; return *this; }
+	RouteNodeIterator operator++(int) { RouteNodeIterator previous = *this; node = node->next; return previous; }
+	bool operator==(std::default_sentinel_t) const { return node->isRoot; }
+};
+
+// The nodes from first to the end of its route, as a range of Node *. A loop over it must not relink the
+// nodes it visits.
+inline std::ranges::subrange < RouteNodeIterator, std::default_sentinel_t > nodesFrom(Node * first)
+{
+	return {RouteNodeIterator{first}, std::default_sentinel};
+}
+
+// The terminals of a route, in route order
+inline auto terminalsOf(const Route * route) { return nodesFrom(route->root->next); }
+
 // Ends of a route: its first and last terminals (0 if empty) and its number of terminals
 struct RouteEnds
 {
 	int first;
 	int last;
 	int count;
+	bool operator==(const RouteEnds &) const = default;
 };
 
 // Links that a move removes and adds, as pairs of node indices (pairs involving the root are ignored)
@@ -210,8 +236,7 @@ private:
 	{
 		return penalties.groups * rootLoads.feederViolation(*data) + penalties.load * rootLoads.overflow(*data);
 	}
-	template < class Apply >
-	inline double rootPenaltyChange(Apply && apply)
+	inline double rootPenaltyChange(std::invocable < int > auto && apply)
 	{
 		apply(1);
 		const double after = rootPenalty();
@@ -276,7 +301,7 @@ private:
 		while (routes[firstEmptyRoute].nbTerminals > 0) firstEmptyRoute++;
 		return firstEmptyRoute;
 	}
-	static inline RouteEnds endsOf(const Route * route) { return {route->first, route->last, route->nbTerminals}; }
+	static inline RouteEnds endsOf(const Route * route) { return {.first = route->first, .last = route->last, .count = route->nbTerminals}; }
 
 	// Ends of a route after the removal of its consecutive nodes a to b (k terminals)
 	static inline RouteEnds afterRemoval(RouteEnds ends, const Node * a, const Node * b, int k)
@@ -302,11 +327,10 @@ private:
 	// given ends (a single route when intraRouteMove); the root penalties are those of deltaInterRouteLoads
 	inline double deltaFeedersAndGroups(const RouteEnds & endsU, const RouteEnds & endsV) const
 	{
-		double delta = (endsU.first != routeU->first || endsU.last != routeU->last || endsU.count != routeU->nbTerminals)
-			? (feederCost(endsU, routeU->rootIds) - routeU->feederCost) : 0.;
+		double delta = (endsU != endsOf(routeU)) ? (feederCost(endsU, routeU->rootIds) - routeU->feederCost) : 0.;
 		if (!intraRouteMove)
 		{
-			if (endsV.first != routeV->first || endsV.last != routeV->last || endsV.count != routeV->nbTerminals)
+			if (endsV != endsOf(routeV))
 				delta += feederCost(endsV, routeV->rootIds) - routeV->feederCost;
 			const int dCountU = (endsU.count > 0) - (routeU->nbTerminals > 0);
 			const int dCountV = (endsV.count > 0) - (routeV->nbTerminals > 0);
@@ -330,8 +354,8 @@ private:
 	// gain is crossingGain (the arm penalty included): populates change lazily via buildChange only if the move
 	// can still improve. A move that can only improve through the arm penalty it may remove, at most armGain,
 	// passes, and commitMove prices its arm overflow exactly.
-	template < bool HasCrossings, class BuildChange >
-	inline bool finishEvaluation(double & delta, LinkChange & change, double crossingGain, double armGain, BuildChange && buildChange) const
+	template < bool HasCrossings >
+	inline bool finishEvaluation(double & delta, LinkChange & change, double crossingGain, double armGain, std::invocable < LinkChange & > auto && buildChange) const
 	{
 		if constexpr (!HasCrossings)
 			return delta - armGain < -moveEps;

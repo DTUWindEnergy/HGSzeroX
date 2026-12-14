@@ -26,13 +26,15 @@ SOFTWARE.*/
 #include "LinkBits.h"
 #include "Params.h"
 
+#include <ranges>
+
 // The roots of the feeders of a group: those of its first and of its last terminal (for a radial subtree,
 // both the root of its single feeder)
 struct RootPair
 {
 	int first = 0;
 	int last = 0;
-	bool operator==(const RootPair & other) const { return first == other.first && last == other.last; }
+	bool operator==(const RootPair &) const = default;
 };
 
 // Feeders and loads of the roots of a solution, for the per-root bounds. A radial subtree puts its feeder and
@@ -129,13 +131,13 @@ public:
   Individual(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible = false);
 
   // Constructor of an individual from packed big-endian linkbits (E terminal-link bits + T feeder bits).
-  Individual(const Params & params, const uint8_t * packedLinkBits, size_t nBytes, bool allowInfeasible = false);
+  Individual(const Params & params, std::span<const uint8_t> packedLinkBits, bool allowInfeasible = false);
 
 private:
 
   // Allocates the chromosome structures for an empty solution, without drawing from params.ran
   void allocateChromosomes(const Params & params);
-  void initFromGroups(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, const std::vector < RootPair > * groupRoots = nullptr);
+  void initFromGroups(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, std::span < const RootPair > groupRoots = {});
 };
 
 // Reconstruct canonical 0-based groups from a valid LinkBits encoding (fed end first; rings oriented with front < back).
@@ -143,13 +145,13 @@ private:
 std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits, std::vector < RootPair > * outGroupRoots = nullptr);
 
 // Compute the ring splits (the terminals of the first arm of each ring) of a list of 0-based groups at the
-// given roots of each group (all at one root if roots is null), empty for radial subtrees: where the arm
+// given roots of each group (all at one root if roots is empty), empty for radial subtrees: where the arm
 // loads balance best, except that under root capacities, rings between two roots open where the capacities need
 // them to (see RootLoads). Of two equally balanced splits, a ring between two roots takes the one whose arm at the
 // lower-index root is larger (see largerArmFirst), and a ring at a single root opens at the longer link, as
 // OptiWindNet does.
 std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups,
-	const std::vector < RootPair > * roots = nullptr);
+	std::span < const RootPair > roots = {});
 
 // Whether the first arm of a ring at these roots takes the larger load when two splits of the ring are
 // equally balanced: in a ring between two roots, the arm of the lower-index root does, so that the split

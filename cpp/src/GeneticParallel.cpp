@@ -15,7 +15,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
-#include <iomanip>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -527,9 +527,8 @@ void Genetic::runParallel()
 	{
 		const double totalSeconds = std::chrono::duration<double>(Clock::now() - startTime).count();
 		logFinished(nbIter);
-		params.log() << "----- PARALLEL STATS | threads " << nbWorkers << " slots " << maxInFlight
-			<< " | jobs dispatched " << nbDispatched << " committed " << nbCommitted << " discarded " << nbDiscarded << " abandoned " << inFlight
-			<< " | restarts " << population.nbRestarts
-			<< " | master busy " << std::fixed << std::setprecision(3) << 1. - waitingSeconds / totalSeconds << std::defaultfloat << std::endl;
+		params.log() << std::format("----- PARALLEL STATS | threads {} slots {} | jobs dispatched {} committed {} discarded {} abandoned {}"
+			" | restarts {} | master busy {:.3f}", nbWorkers, maxInFlight, nbDispatched, nbCommitted, nbDiscarded, inFlight,
+			population.nbRestarts, 1. - waitingSeconds / totalSeconds) << std::endl;
 	}
 }

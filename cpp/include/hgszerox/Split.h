@@ -60,7 +60,7 @@ class Split
  bool splitLimited(int maxK, bool isLoadBounded);
 
  // Calls visit(j, cost) for every group of the terminals at positions i + 1 to j of the tour
- template < class Visitor >
+ template < std::invocable < int, double > Visitor >
  void forEachGroup(int i, bool isLoadBounded, Visitor visit) const;
 
 public:

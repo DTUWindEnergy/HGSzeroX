@@ -4,7 +4,7 @@ void Genetic::run()
 {	
 	if (params.nbTerminals == 1)
 	{
-		population.addIndividual(Individual(params, {{0}}, true), false);
+		population.addIndividual(Individual(params, std::vector < std::vector < int > >{{0}}, true), false);
 		population.decideTuning(0., 1, 0.);
 		termination = "singleton";
 		activeTime = params.activeSeconds();
@@ -403,8 +403,8 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 		{
 			const auto & seq = cand[size_t(r)];
 			totalCost += candFeeder[size_t(r)] + loadPenalty(candLoad[size_t(r)]);
-			for (size_t i = 1; i < seq.size(); i++)
-				totalCost += params.pairCost(seq[i - 1], seq[i], linkPenalty);
+			for (auto [a, b] : seq | std::views::pairwise)
+				totalCost += params.pairCost(a, b, linkPenalty);
 		}
 		return totalCost;
 	};

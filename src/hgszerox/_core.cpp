@@ -3,7 +3,9 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include <array>
 #include <cstdint>
+#include <span>
 #include <streambuf>
 #include <string>
 #include <vector>
@@ -56,6 +58,7 @@ struct PyResult : SolveResult {
 static_assert(sizeof(int) == sizeof(int32_t) && alignof(int) == alignof(int32_t));
 static_assert(sizeof(std::array<int, 2>) == 2 * sizeof(int32_t));
 static_assert(sizeof(std::array<int, 3>) == 3 * sizeof(int32_t));
+static_assert(sizeof(std::array<double, 2>) == 2 * sizeof(double));
 
 using DoubleArray = nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 using IntArray = nb::ndarray<const int32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
@@ -63,8 +66,13 @@ using CoordArray = nb::ndarray<const double, nb::shape<-1, 2>, nb::c_contig, nb:
 using LinkArray = nb::ndarray<const int32_t, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
 using TripleArray = nb::ndarray<const int32_t, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
 
-template <class Fn>
-static void forEachAlgoParam(AlgorithmParameters& ap, Fn&& fn) {
+// The rows of a contiguous array as a span of T, the element or row type its layout matches (see the static_asserts)
+template <class T, class Array>
+static std::span<const T> rows(const Array& array) {
+    return {reinterpret_cast<const T*>(array.data()), array.shape(0)};
+}
+
+static void forEachAlgoParam(AlgorithmParameters& ap, auto&& fn) {
     fn("mu", ap.mu);
     fn("lambda_", ap.lambda);
     fn("nb_elite", ap.nbElite);
@@ -98,11 +106,11 @@ static nb::dict algoParamsToDict(AlgorithmParameters ap) {
 
 static AlgorithmParameters algoParamsFromDict(const nb::dict& overrides) {
     AlgorithmParameters ap = default_algorithm_parameters();
-    forEachAlgoParam(ap, [&](const char* name, auto& field, bool asBool = false) {
+    forEachAlgoParam(ap, [&]<class T>(const char* name, T& field, bool asBool = false) {
         if (!overrides.contains(name)) return;
         nb::object val = overrides[name];
         if (asBool) field = static_cast<int>(nb::cast<bool>(val));
-        else field = nb::cast<std::decay_t<decltype(field)>>(val);
+        else field = nb::cast<T>(val);
     });
     return ap;
 }
@@ -161,17 +169,14 @@ NB_MODULE(_core, m) {
                               IntArray blockage_targets, CoordArray blockage_coords) {
         const size_t E = links.shape(0);
 
-        BlockmapInput input;
-        input.nbTerminals = static_cast<int>(static_cast<int64_t>(VertexC.shape(0)) - nb_roots);
-        input.nbRoots = nb_roots;
-        input.vertexC = VertexC.data();
-        input.nbVertices = VertexC.shape(0);
-        input.links = reinterpret_cast<const std::array<int, 2>*>(links.data());
-        input.nbLinks = E;
-        input.blockageTargets = blockage_targets.data();
-        input.nbBlockageTargets = blockage_targets.shape(0);
-        input.blockageCoords = blockage_coords.data();
-        input.nbBlockageCoords = blockage_coords.shape(0);
+        const BlockmapInput input{
+            .nbTerminals = static_cast<int>(static_cast<int64_t>(VertexC.shape(0)) - nb_roots),
+            .nbRoots = nb_roots,
+            .vertexC = rows<std::array<double, 2>>(VertexC),
+            .links = rows<std::array<int, 2>>(links),
+            .blockageTargets = rows<int>(blockage_targets),
+            .blockageCoords = rows<std::array<double, 2>>(blockage_coords),
+        };
 
         auto out = std::make_unique<std::vector<uint8_t>>();
         int rowBytes = 0;
@@ -200,37 +205,28 @@ NB_MODULE(_core, m) {
                       nb::dict algorithm_parameters,
                       bool verbose, nb::handle log_callback,
                       std::vector<nb::bytes> initial_linkbits) {
-        ProblemView problem;
-        problem.topology = ringed ? Topology::Ringed : Topology::Radial;
-        problem.nbRoots = nb_roots;
-        problem.vertexC = VertexC.data();
-        problem.nbVertices = VertexC.shape(0);
-        problem.d2root = d2root.data();
-        problem.nbD2root = d2root.shape(0);
-        problem.links = reinterpret_cast<const std::array<int, 2>*>(links.data());
-        problem.nbLinks = links.shape(0);
-        problem.linkLength = link_length.data();
-        problem.nbLinkLength = link_length.shape(0);
-        problem.blockageTargets = blockage_targets.data();
-        problem.nbBlockageTargets = blockage_targets.shape(0);
-        problem.blockageCoords = blockage_coords.data();
-        problem.nbBlockageCoords = blockage_coords.shape(0);
-        problem.crossingPairs = reinterpret_cast<const std::array<int, 2>*>(crossing_pairs.data());
-        problem.nbCrossingPairs = crossing_pairs.shape(0);
-        problem.crossingTriples = reinterpret_cast<const std::array<int, 3>*>(crossing_triples.data());
-        problem.nbCrossingTriples = crossing_triples.shape(0);
-        problem.inflow = inflow.data();
-        problem.nbInflow = inflow.shape(0);
-        problem.capacity = capacity;
-        problem.balanced = balanced;
-        problem.feedersMin = feeders_lb;
-        problem.feedersMax = feeders_ub;
-        problem.rootFeedersMin = root_feeders_lb.data();
-        problem.nbRootFeedersMin = root_feeders_lb.shape(0);
-        problem.rootFeedersMax = root_feeders_ub.data();
-        problem.nbRootFeedersMax = root_feeders_ub.shape(0);
-        problem.rootCapacity = root_capacity.data();
-        problem.nbRootCapacity = root_capacity.shape(0);
+        const ProblemView problem{
+            .geometry = {
+                .nbRoots = nb_roots,
+                .vertexC = rows<std::array<double, 2>>(VertexC),
+                .links = rows<std::array<int, 2>>(links),
+                .linkLength = rows<double>(link_length),
+                .blockageTargets = rows<int>(blockage_targets),
+                .blockageCoords = rows<std::array<double, 2>>(blockage_coords),
+            },
+            .topology = ringed ? Topology::Ringed : Topology::Radial,
+            .d2root = rows<double>(d2root),
+            .crossingPairs = rows<std::array<int, 2>>(crossing_pairs),
+            .crossingTriples = rows<std::array<int, 3>>(crossing_triples),
+            .inflow = rows<int>(inflow),
+            .capacity = capacity,
+            .balanced = balanced,
+            .feedersMin = feeders_lb,
+            .feedersMax = feeders_ub,
+            .rootFeedersMin = rows<int>(root_feeders_lb),
+            .rootFeedersMax = rows<int>(root_feeders_ub),
+            .rootCapacity = rows<int>(root_capacity),
+        };
 
         const AlgorithmParameters ap = algoParamsFromDict(algorithm_parameters);
 

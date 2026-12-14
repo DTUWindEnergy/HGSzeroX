@@ -1,7 +1,7 @@
 #include "Split.h"
 #include <stdexcept>
 
-template < class Visitor >
+template < std::invocable < int, double > Visitor >
 void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 {
 	const ProblemData & data = params.d();

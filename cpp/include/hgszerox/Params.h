@@ -27,6 +27,7 @@ SOFTWARE.*/
 #include "Blockmap.h"
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <functional>
 #include <iostream>
@@ -78,28 +79,21 @@ struct Problem
 
 // Non-owning view of a Problem's arrays, allowing callers (such as Python bindings) to pass contiguous buffers
 // straight to prepareProblem() without copying them into intermediate std::vectors.
-struct ProblemView : BlockmapInput
+struct ProblemView
 {
+	BlockmapInput geometry;			// Roots, coordinates, links and blockage targets (prepareProblem sets nbTerminals from d2root)
 	Topology topology = Topology::Radial;
-	const double * d2root = nullptr;
-	size_t nbD2root = 0;
-	size_t nbLinkLength = 0;
-	const std::array < int, 2 > * crossingPairs = nullptr;
-	size_t nbCrossingPairs = 0;
-	const std::array < int, 3 > * crossingTriples = nullptr;
-	size_t nbCrossingTriples = 0;
-	const int * inflow = nullptr;
-	size_t nbInflow = 0;
+	std::span < const double > d2root;
+	std::span < const std::array < int, 2 > > crossingPairs;
+	std::span < const std::array < int, 3 > > crossingTriples;
+	std::span < const int > inflow;
 	int capacity = 0;
 	bool balanced = false;
 	int feedersMin = 0;
 	int feedersMax = -1;
-	const int * rootFeedersMin = nullptr;
-	size_t nbRootFeedersMin = 0;
-	const int * rootFeedersMax = nullptr;
-	size_t nbRootFeedersMax = 0;
-	const int * rootCapacity = nullptr;
-	size_t nbRootCapacity = 0;
+	std::span < const int > rootFeedersMin;
+	std::span < const int > rootFeedersMax;
+	std::span < const int > rootCapacity;
 };
 
 // Weights of the penalties of the infeasible solutions, adapted through the search
@@ -178,8 +172,7 @@ struct ProblemData
 	bool isCrossing(int e, int f) const { return crossesIn(crossMate, linkTriples, e, f); }
 
 	// Calls visit(f) for each link f crossing link e, each once
-	template < class Visit >
-	void forEachCrossing(int e, Visit && visit) const
+	void forEachCrossing(int e, std::invocable < int > auto && visit) const
 	{
 		if (crossMate[e] >= 0) visit(crossMate[e]);
 		for (int q : linkTriples[e])

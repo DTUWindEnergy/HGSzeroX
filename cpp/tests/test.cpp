@@ -443,7 +443,7 @@ int main()
 		problem.feedersMax = 2;
 		problem.inflow = {2, 2, 2};
 		Params params(problem, ap);
-		Individual overloaded(params, {{0, 1, 2}}, true);
+		Individual overloaded(params, std::vector < std::vector < int > >{{0, 1, 2}}, true);
 		CHECK(!overloaded.eval.isFeasible && overloaded.eval.loadViolation == 1.);
 		problem.inflow = {3, 1, 2};
 		auto result = solveProblem(prepareProblem(problem), ap);
@@ -786,7 +786,7 @@ int main()
 			for (auto [t, r] : {std::pair{0, 0}, {3, 1}, {4, 1}, {5, 1}}) bits.set(E + t * R + r);
 			bits.finalize();
 			const auto packed = bits.packBigEndian();
-			return Individual(params, packed.data(), packed.size(), true).eval.rootLoadViolation;
+			return Individual(params, packed, true).eval.rootLoadViolation;
 		};
 		CHECK(overflow({3, 3, 10}) == 0.);
 		CHECK(overflow({2, 2, 10}) == 2.);	// 6 terminals for 4 at roots 0 and 1, whatever root 2 has to spare
@@ -817,11 +817,11 @@ int main()
 		const auto prepared = prepareProblem(problem);
 		const std::vector < std::vector < int > > groups = {{0, 1, 2, 3}, {4, 5, 6, 7}};
 		const std::vector < RootPair > roots = {{0, 1}, {1, 2}};
-		CHECK(computeRingSplits(*prepared, groups, &roots) == std::vector < int >({1, 1}));
+		CHECK(computeRingSplits(*prepared, groups, roots) == std::vector < int >({1, 1}));
 		// Root 1 with room for 3 only: the rings already leave it as few terminals as they can, with root 0 full,
 		// and it keeps one too many
 		problem.rootCapacity = {1, 3, 10};
-		CHECK(computeRingSplits(*prepareProblem(problem), groups, &roots) == std::vector < int >({1, 1}));
+		CHECK(computeRingSplits(*prepareProblem(problem), groups, roots) == std::vector < int >({1, 1}));
 	});
 
 	run("linkbits of rings between two roots", [&] {
@@ -847,7 +847,7 @@ int main()
 		// The ring 0-1-2 from root 0 to root 1, each end at its nearest root, round-trips
 		const auto packed = encode({link01, link12}, {{0, 0}, {2, 1}}).packBigEndian();
 		Params params(prepared, ap);
-		Individual decoded(params, packed.data(), packed.size());
+		Individual decoded(params, packed);
 		CHECK(std::fabs(decoded.eval.length - 4.) < 1.e-9);
 		CHECK(decoded.linkBits.packBigEndian() == packed);
 
@@ -1108,7 +1108,7 @@ int main()
 		CHECK(resTinyAll.feasible && resTinyAll.best.groups().size() == 1);
 		tiny.linkLength[0] = INFINITY;
 		auto prepTinyInf = prepareProblem(tiny);
-		const LinkBits bits = LinkBits::unpackBigEndian(resTinyAll.best.linkBits.data(), resTinyAll.best.linkBits.size(), prepTinyInf->nbLinkBits);
+		const LinkBits bits = LinkBits::unpackBigEndian(resTinyAll.best.linkBits, prepTinyInf->nbLinkBits);
 		CHECK(decodeGroupsFromLinkBits(*prepTinyInf, bits).size() == 1);
 		auto resTinyRepaired = solveProblem(prepTinyInf, infAp, {resTinyAll.best.linkBits});
 		CHECK(resTinyRepaired.feasible && resTinyRepaired.unavailable == 0);
@@ -1127,13 +1127,7 @@ int main()
 			{-1., 1.}, {1., 1.}, {0., 2.}, {-1., -1.}, {-1., 0.5}, {-2., 0.}, {0., 0.},
 		};
 		std::vector < std::array < int, 2 > > links = {{0, 1}, {3, 4}};
-		BlockmapInput in;
-		in.nbTerminals = 6;
-		in.nbRoots = 1;
-		in.vertexC = &vc[0][0];
-		in.nbVertices = vc.size();
-		in.links = links.data();
-		in.nbLinks = links.size();
+		BlockmapInput in{.nbTerminals = 6, .nbRoots = 1, .vertexC = vc, .links = links};
 
 		std::vector < uint64_t > words;
 		CHECK(computeLinkBlockmapWords(in, words) == 1);
@@ -1150,10 +1144,8 @@ int main()
 		// Drop terminal 2 (-1) and point terminals 0 and 1 to shared bend (0, 3)
 		std::vector < int > targets = {6, 6, -1, 3, 4, 5};
 		std::vector < std::array < double, 2 > > bends = {{0., 3.}};
-		in.blockageTargets = targets.data();
-		in.nbBlockageTargets = targets.size();
-		in.blockageCoords = &bends[0][0];
-		in.nbBlockageCoords = bends.size();
+		in.blockageTargets = targets;
+		in.blockageCoords = bends;
 		CHECK(computeLinkBlockmapWords(in, words) == 1);
 		CHECK(words[0] == ((1ULL << 0) | (1ULL << 1)));
 		CHECK(words[1] == (1ULL << 5));

@@ -1,5 +1,7 @@
 #include "Individual.h"
-#include <sstream>
+#include <format>
+#include <stdexcept>
+#include <utility>
 
 namespace
 {
@@ -21,7 +23,6 @@ struct SmallIntBuffer
 	void push_back(int v) { ptr[size++] = v; }
 };
 }
-#include <stdexcept>
 
 namespace
 {
@@ -90,7 +91,7 @@ double RootLoads::overflow(const ProblemData & data) const
 		for (int b = a + 1; b < R; b++)
 			if (freeLoad[size_t(a) * R + b] > 0.)
 				for (int root : {a, b})
-					if (std::find(linkedRoots.begin(), linkedRoots.end(), root) == linkedRoots.end()) linkedRoots.push_back(root);
+					if (std::ranges::find(linkedRoots, root) == linkedRoots.end()) linkedRoots.push_back(root);
 	}
 	// The free loads go to the spare capacities as a flow whose minimum cut is a set of roots (max-flow min-cut):
 	// what cannot fit is the largest excess of the free load of the rings between roots of a set over the spare
@@ -133,9 +134,8 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		if (group.empty()) continue;
 		const int first = group.front(), last = group.back();
 		double load = data.inflow[first];
-		for (int k = 1; k < (int)group.size(); k++)
+		for (auto [a, b] : group | std::views::pairwise)
 		{
-			const int a = group[k - 1], b = group[k];
 			eval.length += params.pairLength(a, b);
 			const int e = params.pairLink(a, b);
 			if (e >= 0)
@@ -204,10 +204,10 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			const std::vector < int > & group = chromR[r];
 			if (group.empty()) continue;
 			predecessors[group.front()] = 0;
-			for (int k = 1; k < (int)group.size(); k++)
+			for (auto [a, b] : group | std::views::pairwise)
 			{
-				predecessors[group[k]] = group[k - 1];
-				successors[group[k - 1]] = group[k];
+				predecessors[b] = a;
+				successors[a] = b;
 			}
 			successors[group.back()] = 0;
 		}
@@ -285,7 +285,7 @@ void Individual::computeBlockage(const Params & params, std::vector<int> & out, 
 			const uint64_t * rm = &rootMask[size_t(r) * size_t(W)];
 			int count = 0;
 			for (int w = 0; w < W; w++)
-				count += LinkBits::popcnt64(bm[w] & rm[w]);
+				count += std::popcount(bm[w] & rm[w]);
 			out[size_t(r)] += count;
 		}
 	}
@@ -313,9 +313,9 @@ int Individual::ensureCrossings(const Params & params)
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		const std::vector < int > & group = chromR[r];
-		for (int k = 1; k < (int)group.size(); k++)
+		for (auto [a, b] : group | std::views::pairwise)
 		{
-			const int e = params.pairLink(group[k - 1], group[k]);
+			const int e = params.pairLink(a, b);
 			if (e < 0) continue;
 			data.forEachCrossing(e, [&](int f) {
 				const int u = data.linkU[f], v = data.linkV[f];
@@ -360,8 +360,7 @@ std::vector < RootPair > Individual::groupRoots(const Params & params) const
 std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData & data, const LinkBits & bits, std::vector < RootPair > * outGroupRoots)
 {
 	if (bits.nBits != data.nbLinkBits)
-		throw std::invalid_argument("Input linkbits has " + std::to_string(bits.nBits)
-			+ " bits, expected " + std::to_string(data.nbLinkBits) + ".");
+		throw std::invalid_argument(std::format("Input linkbits has {} bits, expected {}.", bits.nBits, data.nbLinkBits));
 	const int T = data.nbTerminals;
 	const int E = data.nbLinks;
 	const int R = data.nbRoots;
@@ -386,7 +385,7 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 		const int t = rel / R;
 		const int r = rel % R;
 		if (nbFeeders[t] >= (isRinged ? 2 : 1))
-			throw std::invalid_argument("Input linkbits attaches terminal " + std::to_string(t) + " to too many roots.");
+			throw std::invalid_argument(std::format("Input linkbits attaches terminal {} to too many roots.", t));
 		feederRoot[t][nbFeeders[t]++] = r;
 	});
 
@@ -432,7 +431,7 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 
 	for (int t = 0; t < T; ++t)
 		if (!visited[t])
-			throw std::invalid_argument("Input linkbits does not connect terminal " + std::to_string(t) + " to a root.");
+			throw std::invalid_argument(std::format("Input linkbits does not connect terminal {} to a root.", t));
 	return groups;
 }
 
@@ -444,7 +443,7 @@ namespace
 // along a chain of rings between two roots that can each move a terminal from one arm to the other (unit inflows,
 // whose arms hold at most data.capacity terminals). Each step is an augmenting path of the flow of RootLoads::overflow.
 void openWithinRootCapacities(const ProblemData & data, const std::vector < std::vector < int > > & groups,
-	const std::vector < RootPair > & roots, std::vector < int > & splits)
+	std::span < const RootPair > roots, std::vector < int > & splits)
 {
 	const int R = data.nbRoots;
 	std::vector < double > load(R, 0.);
@@ -493,18 +492,18 @@ void openWithinRootCapacities(const ProblemData & data, const std::vector < std:
 } // namespace
 
 std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups,
-	const std::vector < RootPair > * roots)
+	std::span < const RootPair > roots)
 {
 	std::vector<int> splits;
-	const bool opensForRoots = roots && data.hasRootBounds && data.ringsBetweenRoots && !data.armCapacity
-		&& std::any_of(data.rootCapacity.begin(), data.rootCapacity.end(), [](double c) { return std::isfinite(c); });
+	const bool opensForRoots = !roots.empty() && data.hasRootBounds && data.ringsBetweenRoots && !data.armCapacity
+		&& std::ranges::any_of(data.rootCapacity, [](double c) { return std::isfinite(c); });
 	if (data.topology != Topology::Ringed) return splits;
 	splits.reserve(groups.size());
 	const size_t N = size_t(data.nbTerminals) + 1;
 	for (size_t g = 0; g < groups.size(); g++)
 	{
 		const auto & group = groups[g];
-		const RootPair rp = (roots && g < roots->size()) ? (*roots)[g] : RootPair();
+		const RootPair rp = g < roots.size() ? roots[g] : RootPair();
 		double load = 0.;
 		for (int t : group) load += data.inflow[t + 1];
 		double larger = 0.;
@@ -522,7 +521,7 @@ std::vector < int > computeRingSplits(const ProblemData & data, const std::vecto
 		}
 		splits.push_back(split);
 	}
-	if (opensForRoots) openWithinRootCapacities(data, groups, *roots, splits);
+	if (opensForRoots) openWithinRootCapacities(data, groups, roots, splits);
 	return splits;
 }
 
@@ -536,15 +535,14 @@ void Individual::allocateChromosomes(const Params & params)
 	eval.penalizedCost = std::numeric_limits<double>::infinity();
 }
 
-void Individual::initFromGroups(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, const std::vector < RootPair > * groupRoots)
+void Individual::initFromGroups(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible, std::span < const RootPair > groupRoots)
 {
 	allocateChromosomes(params);
 	const ProblemData & data = params.d();
 
 	// chromR has one entry per group slot, so a solution using more groups than that would write past its end
 	if ((int)groups.size() > params.maxGroups)
-		throw std::invalid_argument("Input solution has " + std::to_string(groups.size())
-			+ " groups, more than the maximum of " + std::to_string(params.maxGroups));
+		throw std::invalid_argument(std::format("Input solution has {} groups, more than the maximum of {}", groups.size(), params.maxGroups));
 
 	// The chromosomes, and the crossover operating on them, are only meaningful if every terminal is
 	// visited exactly once, so a malformed solution is rejected rather than silently corrupting them
@@ -556,22 +554,21 @@ void Individual::initFromGroups(const Params & params, const std::vector < std::
 		for (int terminal : groups[r])
 		{
 			if (terminal < 0 || terminal >= T)
-				throw std::invalid_argument("Input solution visits " + std::to_string(terminal)
-					+ ", which is not a terminal in [0, " + std::to_string(T) + ")");
+				throw std::invalid_argument(std::format("Input solution visits {}, which is not a terminal in [0, {})", terminal, T));
 			if (isVisited[terminal])
-				throw std::invalid_argument("Input solution visits terminal " + std::to_string(terminal) + " more than once");
+				throw std::invalid_argument(std::format("Input solution visits terminal {} more than once", terminal));
 			isVisited[terminal] = true;
 			nbVisited++;
 			chromR[r].push_back(terminal + 1);
 		}
 		if (!chromR[r].empty() && data.hasRootBounds)
 		{
-			if (!groupRoots || r >= (int)groupRoots->size())
+			if (std::cmp_greater_equal(r, groupRoots.size()))
 				chromRoot[r] = defaultRoots(data, chromR[r].front(), chromR[r].back());
-			else if ((*groupRoots)[r].first != (*groupRoots)[r].last && !data.ringsBetweenRoots)
+			else if (groupRoots[r].first != groupRoots[r].last && !data.ringsBetweenRoots)
 				throw std::invalid_argument("Input solution connects a ring to two roots, which root capacities with unequal inflows do not allow.");
 			else
-				chromRoot[r] = (*groupRoots)[r];
+				chromRoot[r] = groupRoots[r];
 		}
 	}
 	if (nbVisited != T)
@@ -579,7 +576,7 @@ void Individual::initFromGroups(const Params & params, const std::vector < std::
 		// Without duplicates or out-of-range entries, too few visits means a terminal was left out
 		int missing = 0;
 		while (missing < T && isVisited[missing]) missing++;
-		throw std::invalid_argument("Input solution does not visit terminal " + std::to_string(missing));
+		throw std::invalid_argument(std::format("Input solution does not visit terminal {}", missing));
 	}
 
 	evaluateCompleteCost(params);
@@ -591,15 +588,13 @@ void Individual::initFromGroups(const Params & params, const std::vector < std::
 		|| eval.rootFeedersViolation > 0 || eval.rootLoadViolation > 0. || eval.nbCrossings > 0;
 	if (!allowInfeasible && hasHardViolation)
 	{
-		std::ostringstream reason;
-		reason << "Input solution is infeasible:";
-		if (eval.loadViolation > 0.) reason << " group loads outside the bounds by " << eval.loadViolation << ";";
+		std::string message = "Input solution is infeasible:";
+		if (eval.loadViolation > 0.) message += std::format(" group loads outside the bounds by {:g};", eval.loadViolation);
 		if (eval.groupsShortfall > 0)
-			reason << " " << data.feedersPerGroup() * eval.groupsShortfall << " feeder(s) short of the minimum;";
-		if (eval.rootFeedersViolation > 0) reason << " " << eval.rootFeedersViolation << " per-root feeder bound violation(s);";
-		if (eval.rootLoadViolation > 0.) reason << " per-root capacity exceeded by " << eval.rootLoadViolation << ";";
-		if (eval.nbCrossings > 0) reason << " " << eval.nbCrossings << " crossing(s);";
-		std::string message = reason.str();
+			message += std::format(" {} feeder(s) short of the minimum;", data.feedersPerGroup() * eval.groupsShortfall);
+		if (eval.rootFeedersViolation > 0) message += std::format(" {} per-root feeder bound violation(s);", eval.rootFeedersViolation);
+		if (eval.rootLoadViolation > 0.) message += std::format(" per-root capacity exceeded by {:g};", eval.rootLoadViolation);
+		if (eval.nbCrossings > 0) message += std::format(" {} crossing(s);", eval.nbCrossings);
 		message.back() = '.';
 		throw std::invalid_argument(message);
 	}
@@ -610,13 +605,13 @@ Individual::Individual(const Params & params, const std::vector < std::vector <i
 	initFromGroups(params, groups, allowInfeasible);
 }
 
-Individual::Individual(const Params & params, const uint8_t * packedLinkBits, size_t nBytes, bool allowInfeasible)
+Individual::Individual(const Params & params, std::span<const uint8_t> packedLinkBits, bool allowInfeasible)
 {
 	const ProblemData & data = params.d();
-	const LinkBits bits = LinkBits::unpackBigEndian(packedLinkBits, nBytes, data.nbLinkBits);
+	const LinkBits bits = LinkBits::unpackBigEndian(packedLinkBits, data.nbLinkBits);
 	std::vector<RootPair> roots;
 	auto decoded = decodeGroupsFromLinkBits(data, bits, &roots);
-	initFromGroups(params, decoded, allowInfeasible, &roots);
+	initFromGroups(params, decoded, allowInfeasible, roots);
 }
 
 Individual::Individual(const Params & params)

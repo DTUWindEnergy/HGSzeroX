@@ -1,6 +1,7 @@
 #include "Solve.h"
 #include "Genetic.h"
 
+#include <format>
 #include <optional>
 
 DecodedSolution SolutionEntry::decode() const
@@ -8,7 +9,7 @@ DecodedSolution SolutionEntry::decode() const
 	DecodedSolution out;
 	if (!linkBits.empty() && problemData)
 	{
-		const LinkBits bits = LinkBits::unpackBigEndian(linkBits.data(), linkBits.size(), nbLinkBits);
+		const LinkBits bits = LinkBits::unpackBigEndian(linkBits, nbLinkBits);
 		out.groups = decodeGroupsFromLinkBits(*problemData, bits, &out.groupRoots);
 	}
 	else
@@ -17,7 +18,7 @@ DecodedSolution SolutionEntry::decode() const
 		out.groupRoots = directGroupRoots;
 	}
 	if (problemData)
-		out.ringSplits = computeRingSplits(*problemData, out.groups, &out.groupRoots);
+		out.ringSplits = computeRingSplits(*problemData, out.groups, out.groupRoots);
 	return out;
 }
 
@@ -47,10 +48,10 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	{
 		const std::vector<uint8_t> & bits = initialLinkBits[i];
 		std::optional<Individual> initial;
-		try { initial.emplace(params, bits.data(), bits.size()); }
+		try { initial.emplace(params, bits); }
 		catch (const std::invalid_argument & e)
 		{
-			throw InitialSolutionError("initial_linkbits[" + std::to_string(i) + "]: " + e.what());
+			throw InitialSolutionError(std::format("initial_linkbits[{}]: {}", i, e.what()));
 		}
 		if (!initial->eval.isSearchFeasible && params.nbTerminals > 1)
 		{

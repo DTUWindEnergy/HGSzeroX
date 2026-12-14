@@ -1,7 +1,6 @@
 #include "Population.h"
 #include <tuple>
-#include <iomanip>
-#include <sstream>
+#include <format>
 #include <stdexcept>
 
 // Inserts after the equal elements, as std::multiset::insert does
@@ -164,7 +163,7 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 		insertByProximity(myIndividual2->indivsPerProximity, { myDistance, myIndividual });
 		myIndividual->indivsPerProximity.emplace_back(myDistance, myIndividual2);
 	}
-	std::sort(myIndividual->indivsPerProximity.begin(), myIndividual->indivsPerProximity.end());
+	std::ranges::sort(myIndividual->indivsPerProximity);
 
 	// Identify the correct location in the subpopulation and insert the individual
 	const double eps = params.d().lengthEps;
@@ -256,7 +255,7 @@ void Population::updateBiasedFitnesses(SubPopulation & pop)
 	rankingBuffer.reserve(pop.size());
 	for (int i = 0 ; i < (int)pop.size(); i++)
 		rankingBuffer.emplace_back(-averageBrokenPairsDistanceClosest(*pop[i], params.ap.nbClose), i);
-	std::sort(rankingBuffer.begin(), rankingBuffer.end());
+	std::ranges::sort(rankingBuffer);
 
 	// Updating the biased fitness values
 	if (pop.size() == 1)
@@ -479,23 +478,21 @@ void Population::printState(int nbIter, int nbIterNoImprovement)
 {
 	if (params.verbose)
 	{
-		std::ostringstream trace;
-		trace << "It " << std::setw(6) << nbIter
-			<< " " << std::setw(6) << nbIterNoImprovement
-			<< " | T(s) " << std::fixed << std::setprecision(2)
-			<< params.activeSeconds();
+		std::string trace = std::format("It {:6} {:6} | T(s) {:.2f}", nbIter, nbIterNoImprovement, params.activeSeconds());
 
-		if (getBestFeasible() != NULL) trace << " | Feas " << feasibleSubpop.size() << " " << getBestFeasible()->eval.penalizedCost << " " << getAverageCost(feasibleSubpop);
-		else trace << " | NO-FEASIBLE";
+		if (const Individual * best = getBestFeasible())
+			trace += std::format(" | Feas {} {:.2f} {:.2f}", feasibleSubpop.size(), best->eval.penalizedCost, getAverageCost(feasibleSubpop));
+		else trace += " | NO-FEASIBLE";
 
-		if (getBestInfeasible() != NULL) trace << " | Inf " << infeasibleSubpop.size() << " " << getBestInfeasible()->eval.penalizedCost << " " << getAverageCost(infeasibleSubpop);
-		else trace << " | NO-INFEASIBLE";
+		if (const Individual * best = getBestInfeasible())
+			trace += std::format(" | Inf {} {:.2f} {:.2f}", infeasibleSubpop.size(), best->eval.penalizedCost, getAverageCost(infeasibleSubpop));
+		else trace += " | NO-INFEASIBLE";
 
-		trace << " | Div " << getDiversity(feasibleSubpop) << " " << getDiversity(infeasibleSubpop);
-		trace << " | Feas " << listFeasibilityLoad.fraction() << " " << listFeasibilityGroups.fraction() << " " << listFeasibilityLinks.fraction();
-		trace << " | Pen " << params.penalties.load << " " << params.penalties.groups << " " << params.penalties.link;
-		trace << " | Best " << (getBestFound() != NULL ? getBestFound()->eval.length : -1.) << " | Pool " << feasiblePool.size();
-		params.log() << trace.str() << std::endl;
+		trace += std::format(" | Div {:.2f} {:.2f}", getDiversity(feasibleSubpop), getDiversity(infeasibleSubpop));
+		trace += std::format(" | Feas {:.2f} {:.2f} {:.2f}", listFeasibilityLoad.fraction(), listFeasibilityGroups.fraction(), listFeasibilityLinks.fraction());
+		trace += std::format(" | Pen {:.2f} {:.2f} {:.2f}", params.penalties.load, params.penalties.groups, params.penalties.link);
+		trace += std::format(" | Best {:.2f} | Pool {}", getBestFound() != NULL ? getBestFound()->eval.length : -1., feasiblePool.size());
+		params.log() << trace << std::endl;
 	}
 }
 
