@@ -16,7 +16,8 @@ void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty
 		for (int posV = 0; posV < (int)params.correlatedVertices[uIdx].size(); posV++)
 		{
 			nodeV = &terminals[params.correlatedVertices[uIdx][posV]];
-			if (ignoreWhenLastModified || std::max<int>(nodeU->route->whenLastModified, nodeV->route->whenLastModified) > lastTestRINodeU)
+			if (ignoreWhenLastModified || std::max<int>(nodeU->route->whenLastModified, nodeV->route->whenLastModified) > lastTestRINodeU
+				|| (riAcrossOrigins && nodeU->route->origin != nodeV->route->origin))
 			{
 				if (!uLoaded) { setLocalVariablesRouteU<HasCrossings>(); uLoaded = true; }
 				setLocalVariablesRouteV<HasCrossings>();
@@ -111,7 +112,7 @@ void LocalSearch::runSwapStarSweep(const std::vector < int > & routeList, bool i
 			routeV = &routes[rV];
 			if (routeU->nbTerminals > 0 && routeV->nbTerminals > 0
 				&& (ignoreWhenLastModified || std::max<int>(routeU->whenLastModified, routeV->whenLastModified)
-					> lastTestSWAPStarRouteU))
+					> lastTestSWAPStarRouteU || (swapStarAcrossOrigins && routeU->origin != routeV->origin)))
 				swapStar();
 		}
 	}
@@ -129,6 +130,8 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	std::unique_ptr<Individual> before;
 	if (data->armCapacity && indiv.eval.isFeasible) before = std::make_unique<Individual>(indiv);
 	loadIndividual(indiv);
+	const bool firstLoopTestsAll = indiv.chromOrigin.empty();
+	if (!firstLoopTestsAll) markOrigins(indiv.chromOrigin);
 
 	// Shuffling the order of the nodes explored by the LS to allow for more diversity in the search, and
 	// that of the neighbors of one terminal in 20 on average, so that these shuffles take linear time overall
@@ -137,24 +140,43 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 		if (params.ran() % 20 == 0)
 			std::shuffle(params.correlatedVertices[i].begin(), params.correlatedVertices[i].end(), params.ran);
 
-	runFullSearch();
+	runFullSearch(firstLoopTestsAll);
 
 	// Register the solution produced by the LS in the individual
 	exportIndividual(indiv);
 	if (before && !indiv.eval.isFeasible) indiv = std::move(*before);
+	indiv.chromOrigin.clear();
 }
 
-void LocalSearch::runFullSearch()
+void LocalSearch::markOrigins(const std::vector < char > & origins)
+{
+	// loadIndividual stamped every route as modified at nbMoves
+	const int loaded = nbMoves++;
+	for (int i = 1; i <= params.nbTerminals; i++) terminals[i].whenLastTestedRI = loaded;
+	for (int r = 0; r < params.maxGroups; r++)
+	{
+		routes[r].origin = origins[r];
+		routes[r].whenLastTestedSWAPStar = loaded;
+		if (origins[r] == 0) routes[r].whenLastModified = nbMoves;
+	}
+}
+
+void LocalSearch::runFullSearch(bool firstLoopTestsAll)
 {
 	searchCompleted = false;
+	bool swapStarTestsAll = firstLoopTestsAll;
+	riAcrossOrigins = swapStarAcrossOrigins = !firstLoopTestsAll;
 	for (loopID = 0; !searchCompleted; loopID++)
 	{
 		if (loopID >= 1) // Allows at least two loops since some moves involving empty routes are not checked at the first loop
 			searchCompleted = true;
+		const int improvementsBefore = nbImprovements;
 
 		/* CLASSICAL ROUTE IMPROVEMENT (RI) MOVES SUBJECT TO A PROXIMITY RESTRICTION */
-		if (armPriced) runRISweep<false, true>(orderNodes, loopID > 0, loopID == 0);
-		else runRISweep<false>(orderNodes, loopID > 0, loopID == 0);
+		const bool testAll = loopID == 0 && firstLoopTestsAll;
+		if (armPriced) runRISweep<false, true>(orderNodes, loopID > 0, testAll);
+		else runRISweep<false>(orderNodes, loopID > 0, testAll);
+		riAcrossOrigins = false;
 
 		if (hasRootBounds)
 		{
@@ -163,16 +185,22 @@ void LocalSearch::runFullSearch()
 					moveChangeRoot(&routes[r]);
 		}
 
-		if (params.ap.useSwapStar == 1)
+		// SWAP* once a sweep of the cheaper moves above improves nothing, as PyVRP applies its route operators:
+		// before, its evaluations would go to routes that these moves are still changing. The later sweeps test
+		// only the moves involving a route modified since they were last tested, so a sweep without improvement
+		// leaves a local optimum of these moves.
+		if (params.ap.useSwapStar == 1 && nbImprovements == improvementsBefore)
 		{
 			/* (SWAP*) MOVES (Vidal 2022) FILTERED BY GRANULAR-NEIGHBOR ROUTE ADJACENCY (as in PyVRP, Wouda et al. 2024) */
 			activeRoutes.clear();
 			for (int r = 0; r < params.maxGroups; r++)
 				if (routes[r].nbTerminals > 0) activeRoutes.push_back(r);
 			std::shuffle(activeRoutes.begin(), activeRoutes.end(), params.ran);
-			runSwapStarSweep(activeRoutes, loopID == 0);
+			runSwapStarSweep(activeRoutes, swapStarTestsAll);
+			swapStarTestsAll = swapStarAcrossOrigins = false;
 		}
 	}
+	riAcrossOrigins = swapStarAcrossOrigins = false;
 }
 
 int LocalSearch::nextStamp(std::vector < int > & stamps, int & mark)
@@ -614,6 +642,7 @@ bool LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 		return false;
 	}
 	searchCompleted = false;
+	nbImprovements++;
 	if constexpr (HasCrossings) applyLinkChange(change);
 #ifdef HGS_CHECK_MOVES
 	runningCost += expectedDelta;
@@ -1093,6 +1122,7 @@ bool LocalSearch::moveChangeRoot(Route * route)
 	route->rootIds = bestRoots;
 	route->feederCost = pricing.feederCostForRoots(ends, bestRoots);
 	nbMoves++;
+	nbImprovements++;
 	searchCompleted = false;
 	route->whenLastModified = nbMoves;
 #ifdef HGS_CHECK_MOVES
@@ -1593,6 +1623,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 		myRoot->prev = myRootEnd;
 		myRootEnd->next = myRoot;
 		myRoute->rootIds = hasRootBounds ? indiv.chromRoot[r] : RootPair();
+		myRoute->origin = 0;
 		if (!indiv.chromR[r].empty())
 		{
 			Node * myTerminal = &terminals[indiv.chromR[r][0]];

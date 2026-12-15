@@ -47,6 +47,7 @@ struct Route
 	double feederCost;					// Penalized cost of the feeders (see Pricing::feederCost)
 	double penalty;						// Current load penalty
 	double armOver = 0.;				// Load of the larger arm of the optimal split of the ring above armCapacity (see LocalSearch::armOverflow)
+	char origin = 0;					// Parent that the loaded solution copied the route from unchanged, or 0 (see LocalSearch::markOrigins)
 };
 
 struct Node
@@ -147,6 +148,7 @@ private:
 	Penalties penalties;						// Penalty weights of the current run
 	bool searchCompleted;						// Tells whether all moves have been evaluated without success
 	int nbMoves;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
+	int nbImprovements = 0;						// Moves that took effect: unlike nbMoves, not those that the arm guard undid (see commitMove)
 	std::vector < int > orderNodes;				// Randomized order for checking the nodes in the RI local search
 	std::vector < int > activeRoutes;			// Non-empty route indices (reused in SWAP* and shuffled per loop)
 	std::vector < int > adjacentStamp;			// Timestamp per route for granular-neighbor adjacency in SWAP*
@@ -331,8 +333,19 @@ private:
 	// Runs SWAP* over routeList (unless ignoreWhenLastModified, restricted to pairs modified since last tested)
 	void runSwapStarSweep(const std::vector < int > & routeList, bool ignoreWhenLastModified);
 
-	// Runs RI sweeps over orderNodes, root changes and SWAP* over the whole solution until no move improves
-	void runFullSearch();
+	// Runs RI sweeps over orderNodes, root changes and SWAP* over the whole solution until no move improves.
+	// The first loop tests every move unless firstLoopTestsAll is false, when it tests only those involving a
+	// route modified since it was last tested, or two routes of different origins, as the later loops do (see
+	// markOrigins).
+	void runFullSearch(bool firstLoopTestsAll = true);
+
+	// Takes the routes of the loaded solution copied unchanged from a parent (origin 1 or 2) as already tested
+	// together and the others (origin 0) as modified since, so that a search whose first loop does not test all
+	// moves skips the moves among the routes of one parent, where its local search improved them together.
+	// The moves between the routes of different parents are tested once (see riAcrossOrigins).
+	void markOrigins(const std::vector < char > & origins);
+	bool riAcrossOrigins = false;				// Whether the RI sweep tests the moves between routes of different origins
+	bool swapStarAcrossOrigins = false;			// Same for the SWAP* sweep
 
 	// Advances mark, clearing stamps when it would overflow, and returns it
 	static int nextStamp(std::vector < int > & stamps, int & mark);

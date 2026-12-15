@@ -34,6 +34,7 @@ struct SREXScratch
 	RootLoads rootLoads;
 	std::vector<std::vector<int>> cand[2];
 	std::vector<RootPair> candRoot[2];
+	std::vector<char> candOrigin[2];
 };
 
 class Genetic

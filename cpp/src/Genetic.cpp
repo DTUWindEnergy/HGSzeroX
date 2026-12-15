@@ -107,12 +107,15 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 	for (auto & r : result.chromR) r.clear();
 	if (hasRootBounds && (int)result.chromRoot.size() != params.maxGroups) result.chromRoot.resize(size_t(params.maxGroups));
 	result.eval = EvalIndiv();
+	// The parent of each group copied unchanged (see Individual::chromOrigin)
+	result.chromOrigin.assign(size_t(params.maxGroups), 0);
 
 	if (mA == 0 || mB == 0)
 	{
 		const Individual & src = (mA > 0) ? parent1 : parent2;
 		result.chromR = src.chromR;
 		if (hasRootBounds) result.chromRoot = src.chromRoot;
+		result.chromOrigin.assign(size_t(params.maxGroups), 1);
 		return;
 	}
 
@@ -211,6 +214,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 	auto buildCandidate = [&](int slot, bool keepSBIntact) -> double {
 		auto & cand = scratch.cand[slot];
 		auto & candRoot = scratch.candRoot[slot];
+		auto & candOrigin = scratch.candOrigin[slot];
 		int nCand = 0;
 		auto ensureSlot = [&]() -> std::vector<int> & {
 			if (nCand == (int)cand.size()) cand.emplace_back();
@@ -218,17 +222,19 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			return cand[size_t(nCand)];
 		};
 		candRoot.clear();
+		candOrigin.clear();
 		auto & visited = scratch.visited;
 		visited.assign(size_t(T + 1), 0);
 
-		auto addIntact = [&](const std::vector<int> & seq, RootPair rootId) {
+		auto addIntact = [&](const std::vector<int> & seq, RootPair rootId, char origin) {
 			auto & dst = ensureSlot();
 			dst.assign(seq.begin(), seq.end());
 			candRoot.push_back(rootId);
+			candOrigin.push_back(origin);
 			nCand++;
 			for (int t : seq) visited[size_t(t)] = 1;
 		};
-		auto addFiltered = [&](const std::vector<int> & seq, RootPair rootId) {
+		auto addFiltered = [&](const std::vector<int> & seq, RootPair rootId, char origin) {
 			auto & dst = ensureSlot();
 			for (int t : seq)
 			{
@@ -241,6 +247,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			if (!dst.empty())
 			{
 				candRoot.push_back(rootId);
+				candOrigin.push_back(dst.size() == seq.size() ? origin : 0);
 				nCand++;
 			}
 		};
@@ -251,8 +258,9 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 				if (bool(mask[size_t(i)]) != match) continue;
 				const int idx = routeIds[size_t(i)];
 				const RootPair rootId = hasRootBounds ? parent.chromRoot[size_t(idx)] : RootPair();
-				if (intact) addIntact(parent.chromR[size_t(idx)], rootId);
-				else addFiltered(parent.chromR[size_t(idx)], rootId);
+				const char origin = (&parent == &parent1) ? 1 : 2;
+				if (intact) addIntact(parent.chromR[size_t(idx)], rootId, origin);
+				else addFiltered(parent.chromR[size_t(idx)], rootId, origin);
 			}
 		};
 		if (keepSBIntact)
@@ -277,8 +285,10 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 			{
 				std::swap(cand[size_t(smallest)], cand[size_t(nCand - 1)]);
 				std::swap(candRoot[size_t(smallest)], candRoot[size_t(nCand - 1)]);
+				std::swap(candOrigin[size_t(smallest)], candOrigin[size_t(nCand - 1)]);
 			}
 			candRoot.pop_back();
+			candOrigin.pop_back();
 			nCand--;
 		}
 
@@ -363,6 +373,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 				auto & dst = ensureSlot();
 				dst.push_back(u);
 				candRoot.push_back({bestNewRoot, bestNewRoot});
+				candOrigin.push_back(0);
 				candLoad.push_back(uInflow);
 				candFeeder.push_back(routeFeeder(u, u, 1, candRoot.back()));
 				nCand++;
@@ -373,6 +384,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 				auto & seq = cand[size_t(bestRoute)];
 				const RootPair rootId = candRoot[size_t(bestRoute)];
 				seq.insert(seq.begin() + bestPos, u);
+				candOrigin[size_t(bestRoute)] = 0;
 				if (hasRootBounds)
 				{
 					rootLoads.add(data, rootId, candLoad[size_t(bestRoute)], -1);
@@ -404,6 +416,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 	{
 		result.chromR[r].assign(winRoutes[r].begin(), winRoutes[r].end());
 		if (hasRootBounds) result.chromRoot[r] = winRoots[r];
+		result.chromOrigin[r] = scratch.candOrigin[win][r];
 	}
 }
 

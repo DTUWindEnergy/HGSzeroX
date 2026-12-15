@@ -96,6 +96,8 @@ public:
   EvalIndiv eval;															// Solution cost parameters
   std::vector < std::vector <int> > chromR ;								// For each group slot, the associated sequence of terminals (complete solution)
   std::vector < RootPair > chromRoot ;										// Explicit roots per group slot (used when data.hasRootBounds)
+  std::vector < char > chromOrigin ;										// For each group slot, the parent (1 or 2) that the crossover copied the group from unchanged, whose
+  																			// local search improved it with the parent's other groups, or 0 (empty if not from a crossover)
   LinkBits linkBits;														// Canonical (E + T * R)-bit topology encoding (populated when nbUnavailable == 0)
   std::vector < int > successors ;											// Infeasible-only adjacency for brokenPairsDistance and deferred ensureCrossings
   std::vector < int > predecessors ;										// Infeasible-only adjacency for brokenPairsDistance
