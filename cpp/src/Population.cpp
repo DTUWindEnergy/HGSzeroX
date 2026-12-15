@@ -101,6 +101,17 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	const bool isSearchFeasible = myIndividual->eval.isSearchFeasible;
 	SubPopulation & subpop = isSearchFeasible ? feasibleSubpop : infeasibleSubpop;
 
+	// A copy of a member (same topology) adds nothing to the subpopulation: it would only take a slot, be drawn
+	// as a parent and be evicted first as a clone. It is still recorded as a solution of the run, as a newcomer
+	// would be. Individuals with unavailable links have no link bits and are inserted regardless.
+	if (!myIndividual->linkBits.empty() && std::ranges::any_of(subpop, [&](const Individual * member) {
+		return !member->linkBits.empty() && member->linkBits == myIndividual->linkBits; }))
+	{
+		if (myIndividual->eval.isFeasible) offerOutput(*myIndividual);
+		freeIndividuals.push_back(myIndividual);
+		return false;
+	}
+
 	if (!isSearchFeasible) stampDiscovery(*myIndividual);
 	myIndividual->indivsPerProximity.clear();
 	myIndividual->indivsPerProximity.reserve(size_t(params.ap.mu + params.ap.lambda));

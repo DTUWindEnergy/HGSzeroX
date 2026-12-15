@@ -158,6 +158,7 @@ class Population
    bool repairCrossings(const Individual & indiv);
 
    // Add an individual in the population (survivor selection is automatically triggered whenever the population reaches its maximum size)
+   // A copy of a member of its subpopulation (same link bits) is not inserted, but still recorded as a solution of the run.
    // The genetic search ignores crossings: an individual goes to the feasible subpopulation if it breaks
    // no other rule, and it is recorded as a solution of the run (see offerOutput) only if it does not cross.
    // Returns TRUE if a new best solution of the run has been found, crossings allowed
