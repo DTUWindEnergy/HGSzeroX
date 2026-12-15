@@ -28,7 +28,7 @@ struct AlgorithmParameters {
 	// When stagnation occurs before maxRestarts is reached (or whenever maxRestarts == -1), the
 	// population is restarted and the no-improvement counter resets. At least one stopping
 	// criterion must be active (timeLimit > 0, maxIter > 0, or maxRestarts >= 0).
-	int nbIterNoImprovement = 20000;// Consecutive iterations without improvement before restarting or stopping
+	int nbIterNoImprovement = 5000;	// Consecutive iterations without improvement before restarting or stopping
 	double minRelImprovement = 1e-12;// Minimum relative cost improvement required to reset the no-improvement counter (in [0, 1))
 	int maxRestarts = -1;			// Maximum population restarts on stagnation (-1 = unlimited, 0 = stop on first stagnation)
 	int maxIter = 0;				// Total iteration limit across restarts (0 = inactive)
