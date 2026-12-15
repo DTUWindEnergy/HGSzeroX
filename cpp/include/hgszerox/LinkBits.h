@@ -55,25 +55,12 @@ public:
 	}
 
 	// Recompute cached hash and popcount after setting bits.
-	void finalize()
-	{
-		uint64_t h = uint64_t(nBits) * 0x9E3779B97F4A7C15ULL;
-		int count = 0;
-		for (uint64_t w : words)
-		{
-			count += std::popcount(w);
-			uint64_t x = w + 0x9E3779B97F4A7C15ULL;
-			x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
-			x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
-			h ^= (x ^ (x >> 31)) + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
-		}
-		hash = h;
-		popcount = count;
-	}
+	void finalize();
 
+	// Compare finalized bitsets from the same problem, where the layout and bit count are fixed.
 	bool operator==(const LinkBits & other) const
 	{
-		return hash == other.hash && nBits == other.nBits && words == other.words;
+		return hash == other.hash;
 	}
 
 	int hammingDistance(const LinkBits & other) const

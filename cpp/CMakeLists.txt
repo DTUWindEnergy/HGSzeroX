@@ -11,6 +11,7 @@ set(
         src/Genetic.cpp
         src/GeneticParallel.cpp
         src/Individual.cpp
+        src/LinkBits.cpp
         src/LocalSearch.cpp
         src/Params.cpp
         src/Population.cpp
@@ -49,6 +50,8 @@ add_library(objlib OBJECT ${src_files})
 set_property(TARGET objlib PROPERTY POSITION_INDEPENDENT_CODE 1)
 target_link_libraries(objlib PUBLIC Threads::Threads)
 target_include_directories(objlib
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/xxhash
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/hgszerox>
@@ -88,4 +91,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
             DESTINATION lib)
     install(FILES ${public_headers}
             DESTINATION include/hgszerox)
+    install(FILES third_party/xxhash/LICENSE
+            DESTINATION share/licenses/hgszerox
+            RENAME xxHash-LICENSE)
 endif()

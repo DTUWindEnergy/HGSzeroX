@@ -1,4 +1,5 @@
 #include "Population.h"
+#include <algorithm>
 #include <tuple>
 #include <format>
 #include <stdexcept>
@@ -359,6 +360,8 @@ void Population::offerToPool(const Individual & indiv)
 {
 	const double length = indiv.eval.length;
 	if ((int)feasiblePool.size() >= params.ap.poolSize && length > feasiblePool.back().length) return;
+	if (std::ranges::any_of(feasiblePool, [&](const PoolRecord & member) { return member.linkBits == indiv.linkBits; }))
+		return;
 	indiv.computeBlockage(params, blockageScratch, rootMaskScratch);
 	const std::vector<int> & blockage = blockageScratch;
 	const double eps = params.d().lengthEps;
@@ -376,8 +379,6 @@ void Population::offerToPool(const Individual & indiv)
 	{
 		if (member.length > length + eps) break;
 		if (!dominates(member.length, member.blockage, length, blockage)) continue;
-		if (member.length > length - eps && member.blockage == blockage && member.linkBits == indiv.linkBits)
-			return;
 		if (++nbDominating > params.ap.poolMaxDominators) return;
 	}
 

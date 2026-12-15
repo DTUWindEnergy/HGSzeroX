@@ -7,8 +7,8 @@ description = "Hybrid Genetic Search for capacitated, non-crossing collection an
 readme = {file = "README.md", content-type = "text/markdown"}
 requires-python=">=3.10"
 dependencies = ["numpy"]
-license = "MIT"
-license-files = ["LICENSE", "cpp/LICENSE"]
+license = "MIT AND BSD-2-Clause"
+license-files = ["LICENSE", "cpp/LICENSE", "cpp/third_party/xxhash/LICENSE"]
 
 [project.urls]
 "Issue Tracker" = "https://github.com/mdealencar/HGSzeroX/issues"
