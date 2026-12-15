@@ -35,7 +35,7 @@ struct AlgorithmParameters {
 	int nbIterTraces = 500;			// Number of iterations between traces display during HGS execution
 	double timeLimit = 0.;			// Limit on the active solve time in seconds: its CPU time plus the time its threads wait for each other, which matches the wall-clock time on an idle machine (see Params::activeSeconds); 0 = inactive
 	int useSwapStar = 1;			// Use SWAP* local search or not
-	int numThreads = 1;				// Number of worker threads breeding and improving offspring (1 = serial algorithm)
+	int numThreads = 1;				// Number of threads breeding and improving offspring (1 = all in the calling thread)
 	int poolSize = 65;				// Maximum number of solutions in the pool of feasible solutions (see Population::getFeasiblePool)
 	int poolMaxDominators = 2;		// Maximum number of other pool entries that may dominate a solution in length and per-root blockage
 	int autotune = 1;				// Size the population for the budget (see Population::decideTuning): 0 keeps mu, lambda and 4 * mu initial individuals

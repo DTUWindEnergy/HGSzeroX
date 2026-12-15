@@ -10,47 +10,7 @@ void Genetic::run()
 		activeTime = params.activeSeconds();
 		return;
 	}
-	if (params.ap.numThreads > 1)
-	{
-		runParallel();
-		return;
-	}
-
-	/* INITIAL POPULATION */
-	population.generatePopulation();
-
-	int nbIter;
-	int nbIterNoImprovement = 1;
-	if (params.verbose) params.log() << "----- STARTING GENETIC ALGORITHM" << std::endl;
-	for (nbIter = 0;
-		nbIterNoImprovement <= params.ap.nbIterNoImprovement
-		&& (params.ap.maxIter == 0 || nbIter < params.ap.maxIter)
-		&& !params.isTimeUp();
-		nbIter++)
-	{	
-		population.iterInRestart++;
-
-		/* SELECTION AND CROSSOVER */
-		crossoverSREX(offspring, population.getBinaryTournament(), population.getBinaryTournament(), params, localSearch.pricing, srexScratch);
-
-		/* LOCAL SEARCH */
-		const bool isNewBest = population.educateAndAdd(offspring);
-
-		/* RESTART ON STAGNATION WHILE RESTARTS REMAIN AND ITERATION BUDGET IS NOT EXHAUSTED */
-		if (finishIteration(nbIter, nbIterNoImprovement, isNewBest))
-		{
-			population.nbRestarts++;
-			population.iterInRestart = 0;
-			population.restart();
-			nbIterNoImprovement = 1;
-		}
-	}
-	nbIterations = nbIter;
-	activeTime = params.activeSeconds();
-	if (params.isTimeUp()) termination = "time_limit";
-	else if (params.ap.maxIter > 0 && nbIter >= params.ap.maxIter) termination = "iteration_limit";
-	else termination = "no_improvement";
-	logFinished(nbIter);
+	search();
 }
 
 bool Genetic::finishIteration(int nbIter, int & nbIterNoImprovement, bool isNewBest)
@@ -420,9 +380,7 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 	}
 }
 
-Genetic::Genetic(Params & params) : 
-	params(params), 
+Genetic::Genetic(Params & params) :
+	params(params),
 	localSearch(params),
-	split(params, localSearch.pricing),
-	population(params,this->split,this->localSearch),
-	offspring(params){}
+	population(params, this->localSearch) {}

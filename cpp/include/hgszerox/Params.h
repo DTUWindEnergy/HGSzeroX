@@ -217,7 +217,7 @@ public:
 
 	/* START TIME OF THE ALGORITHM */
 	double cpuStart;					// CPU time of the constructing thread, which runs the solve, at construction
-	std::function < double() > parallelClock; // Active solve time of a parallel solve, installed while it runs (see Genetic::runParallel)
+	std::function < double() > parallelClock; // Active solve time of a parallel solve, installed while it runs (see Genetic::search)
 
 	/* RANDOM NUMBER GENERATOR */
 	std::minstd_rand ran;               // Using the fastest and simplest LCG. The quality of random numbers is not critical for the LS, but speed is
@@ -269,8 +269,8 @@ public:
 	// Active solve time of the solve since construction, which ap.timeLimit bounds: the CPU time of its threads
 	// plus the time they spend waiting for each other, averaged over them. On an idle machine each thread is either
 	// running or waiting for another, so active solve time equals wall-clock time; under load, the time other
-	// processes take is not counted. A serial solve has a single thread and no waits: its active solve time is
-	// the CPU time of the calling thread.
+	// processes take is not counted. A single-threaded solve runs in the calling thread and never waits: its active
+	// solve time is the CPU time of that thread.
 	double activeSeconds() const { return parallelClock ? parallelClock() : threadCpuSeconds() - cpuStart; }
 
 	// Whether the active solve time has reached ap.timeLimit (never if there is none)

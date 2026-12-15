@@ -9,44 +9,6 @@ static void insertByProximity(std::vector < std::pair < double, Individual * > >
 	proximity.insert(std::upper_bound(proximity.begin(), proximity.end(), entry), entry);
 }
 
-void Population::generatePopulation()
-{
-	// Individuals given before the run count towards the initial population, so that supplying
-	// starting solutions displaces random ones instead of being generated on top of them
-	const int nbGiven = (int)(feasibleSubpop.size() + infeasibleSubpop.size());
-	if (params.verbose)
-	{
-		params.log() << "----- BUILDING INITIAL POPULATION";
-		if (nbGiven > 0) params.log() << ", STARTING FROM " << nbGiven << " GIVEN SOLUTIONS";
-		params.log() << std::endl;
-	}
-
-	// Autotune decides after the probe, unless the budget is a number of iterations only
-	if (initialSize < 0 && (!params.ap.autotune || params.ap.timeLimit <= 0.)) decideTuning(0., nbGiven, 0.);
-	const double probeStart = params.activeSeconds();
-	int nbBuilt = 0;
-
-	for (int i = nbGiven; ; i++)
-	{
-		if (initialSize < 0 && i >= probeSize())
-			decideTuning(nbBuilt > 0 ? (params.activeSeconds() - probeStart) / nbBuilt : 0., i, params.ap.timeLimit - params.activeSeconds());
-		if (initialSize >= 0 && i >= initialSize && !needsMoreInitial(i)) break;
-
-		// One individual is always generated when there is nothing to select from yet, even if the
-		// time limit is already spent, so that the genetic algorithm never starts on an empty population
-		const bool isPopulationEmpty = feasibleSubpop.empty() && infeasibleSubpop.empty();
-		if (!isPopulationEmpty && params.isTimeUp()) break;
-		nbBuilt++;
-
-		Individual randomIndiv(params);
-		split.generalSplit(randomIndiv, params.maxGroups, params.ran, false);
-		educateAndAdd(randomIndiv);
-	}
-
-	// A budget spent before the probe ends leaves no time for the genetic algorithm: the smallest level
-	if (initialSize < 0) decideTuning(0., 0, 0.);
-}
-
 void Population::decideTuning(double perIndividual, int built, double remainingThreadSeconds)
 {
 	if (!params.ap.autotune)
@@ -99,22 +61,6 @@ bool Population::needsMoreInitial(int built) const
 	if (!params.ap.autotune || built >= 4 * muGiven) return false;
 	if (feasibleSubpop.size() >= 2 || bestSolutionOverall.eval.isFeasible) return false;
 	return params.ap.timeLimit <= 0. || params.activeSeconds() < 0.25 * params.ap.timeLimit;
-}
-
-bool Population::educateAndAdd(Individual & indiv)
-{
-	localSearch.run(indiv, params.penalties);
-	bool isNewBest = addIndividual(indiv, true);
-	isNewBest = repairCrossings(indiv) || isNewBest;
-	if (!indiv.eval.isSearchFeasible && params.ran() % 2 == 0) // Repair half of the solutions in case of infeasibility
-	{
-		if (localSearch.repairInfeasible(indiv, params.infeasibleRepairPenalties(params.penalties)))
-		{
-			isNewBest = addIndividual(indiv, false) || isNewBest;
-			isNewBest = repairCrossings(indiv) || isNewBest;
-		}
-	}
-	return isNewBest;
 }
 
 template < class T >
@@ -311,12 +257,6 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	// Recycle the individual slot instead of freeing its internal vectors
 	worstIndividual->indivsPerProximity.clear();
 	freeIndividuals.push_back(worstIndividual);
-}
-
-void Population::restart()
-{
-	reset();
-	generatePopulation();
 }
 
 void Population::reset()
@@ -540,8 +480,8 @@ double Population::getAverageCost(const SubPopulation & pop)
 	else return -1.0;
 }
 
-Population::Population(Params & params, Split & split, LocalSearch & localSearch)
-	: params(params), split(split), localSearch(localSearch),
+Population::Population(Params & params, LocalSearch & localSearch)
+	: params(params), localSearch(localSearch),
 	  listFeasibilityLoad(params.ap.nbIterPenaltyManagement),
 	  listFeasibilityGroups(params.ap.nbIterPenaltyManagement),
 	  listFeasibilityLinks(params.ap.nbIterPenaltyManagement),

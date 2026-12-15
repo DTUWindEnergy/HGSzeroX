@@ -86,7 +86,7 @@ with ThreadPoolExecutor() as pool:
 
 ### Multi-threaded solves
 
-`num_threads` above `1` runs one solve on several worker threads while the calling thread manages the population and commits finished offspring and crossing repairs as they complete. The default, `num_threads=1`, runs the deterministic serial algorithm; threaded solves (`num_threads > 1`) commit out of order and therefore depend on thread scheduling. `num_threads` must be at least `1` (`ValueError` otherwise).
+`num_threads` above `1` runs one solve on several worker threads while the calling thread manages the population and commits finished offspring and crossing repairs as they complete. The default, `num_threads=1`, runs the same algorithm in the calling thread, one offspring at a time, and is deterministic; threaded solves (`num_threads > 1`) commit out of order and therefore depend on thread scheduling. `num_threads` must be at least `1` (`ValueError` otherwise).
 
 Threads beyond the number of physical cores bring no gain, and the calling thread needs some CPU of its own. When running several solves concurrently, keep the number of concurrent solves times `num_threads` within the core count.
 
@@ -122,7 +122,7 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 | `nb_iter_traces` | `500` | Iterations between log trace lines |
 | `time_limit` | `0.0` | Limit on active solve time in seconds, about wall-clock time on an idle machine (`0.0` disables it) |
 | `use_swap_star` | `True` | Enable SWAP* neighborhood in local search |
-| `num_threads` | `1` | Worker threads per solve (`1` = serial) |
+| `num_threads` | `1` | Worker threads per solve (`1` = all in the calling thread) |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
 | `pool_max_dominators` | `2` | Maximum number of other pool entries that may dominate a solution in length and per-root blockage (`0` keeps only undominated solutions) |
 | `autotune` | `True` | Size the population for the budget: halve `mu` and `lambda_` and start from fewer individuals when `time_limit` or `max_iter` leave few iterations (`False` keeps `mu`, `lambda_` and `4 * mu` initial individuals) |

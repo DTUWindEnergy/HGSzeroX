@@ -24,6 +24,7 @@ SOFTWARE.*/
 #define GENETIC_H
 
 #include "Population.h"
+#include "Split.h"
 
 struct SREXScratch
 {
@@ -45,11 +46,8 @@ public:
 	std::string termination = "no_improvement";
 	int nbIterations = 0;			// Iterations performed across all restarts (restarts are counted by population.nbRestarts)
 	double activeTime = 0.;			// Active solve time of the run when it ended (see Params::activeSeconds)
-	LocalSearch localSearch;		// Local Search structure
-	Split split;					// Split algorithm (pricing groups as localSearch does)
+	LocalSearch localSearch;		// Local search of the calling thread, for the initial solutions given to the solve
 	Population population;			// Population (public for now to give access to the solutions, but should be be improved later on)
-	Individual offspring;			// First individual to be used as input for the crossover
-	SREXScratch srexScratch;		// Reusable buffers for crossoverSREX
 
 	// Selective Route Exchange (SREX) crossover operating directly on route sets:
 	// Nagata & Kobayashi (2010), PPSN XI; Wouda, Lan & Kool (2024), INFORMS Journal on Computing (PyVRP).
@@ -64,8 +62,9 @@ private:
 	bool finishIteration(int nbIter, int & nbIterNoImprovement, bool isNewBest);
 	void logFinished(int nbIter) const;
 
-	// The genetic algorithm with params.ap.numThreads worker threads (see GeneticParallel.cpp)
-	void runParallel();
+	// The genetic algorithm: this thread manages the population while params.ap.numThreads worker threads build
+	// and improve the individuals, or, with a single thread, does both (see GeneticParallel.cpp)
+	void search();
 
 public:
 

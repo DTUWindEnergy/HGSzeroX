@@ -74,13 +74,16 @@ struct Job
 class WorkerPool
 {
 public:
-	WorkerPool(const Params & params, int nbWorkers)
+	// Runs the jobs on nbWorkers threads, or, when runsInline, on a single worker in the calling thread as
+	// they are submitted
+	WorkerPool(const Params & params, int nbWorkers, bool runsInline) : runsInline(runsInline)
 	{
 		for (int w = 0; w < nbWorkers; w++)
 		{
 			workers.push_back(std::make_unique<Worker>(params, workerSeed(params.ap.seed, (uint64_t)w + 1)));
 			workers.back()->params.verbose = false;
 		}
+		if (runsInline) return;
 		try
 		{
 			for (auto & worker : workers)
@@ -109,6 +112,12 @@ public:
 
 	void submit(Job * job, bool highPriority = false)
 	{
+		if (runsInline)
+		{
+			execute(*workers.front(), *job);
+			markDone(job);
+			return;
+		}
 		{
 			std::lock_guard < std::mutex > lk(mu);
 			if (highPriority) workQueue.push_front(job);
@@ -178,6 +187,7 @@ private:
 		}
 	};
 
+	const bool runsInline;
 	std::vector < std::unique_ptr < Worker > > workers;
 	std::atomic < int > currentEpoch{0};
 	std::mutex mu;
@@ -206,27 +216,35 @@ private:
 				job = workQueue.front();
 				workQueue.pop_front();
 			}
-			const double cpuBefore = threadCpuSeconds();
-			worker.activeSeconds.store(cpuBefore - cpuStart + waited, std::memory_order_relaxed);
-			job->error = nullptr;
-			try
-			{
-				run(worker, *job);
-			}
-			catch (...)
-			{
-				job->error = std::current_exception();
-			}
-			const double cpuAfter = threadCpuSeconds();
-			job->cpuSeconds = cpuAfter - cpuBefore;
-			worker.activeSeconds.store(cpuAfter - cpuStart + waited, std::memory_order_relaxed);
-			{
-				std::lock_guard < std::mutex > lk(mu);
-				const bool wasEmpty = doneQueue.empty();
-				doneQueue.push_back(job);
-				if (wasEmpty) doneCv.notify_one();
-			}
+			worker.activeSeconds.store(threadCpuSeconds() - cpuStart + waited, std::memory_order_relaxed);
+			execute(worker, *job);
+			worker.activeSeconds.store(threadCpuSeconds() - cpuStart + waited, std::memory_order_relaxed);
+			markDone(job);
 		}
+	}
+
+	// Runs job on worker, keeping its error if any and its CPU time
+	void execute(Worker & worker, Job & job)
+	{
+		const double cpuBefore = threadCpuSeconds();
+		job.error = nullptr;
+		try
+		{
+			run(worker, job);
+		}
+		catch (...)
+		{
+			job.error = std::current_exception();
+		}
+		job.cpuSeconds = threadCpuSeconds() - cpuBefore;
+	}
+
+	void markDone(Job * job)
+	{
+		std::lock_guard < std::mutex > lk(mu);
+		const bool wasEmpty = doneQueue.empty();
+		doneQueue.push_back(job);
+		if (wasEmpty) doneCv.notify_one();
 	}
 
 	void run(Worker & worker, Job & job)
@@ -261,14 +279,17 @@ private:
 
 } // namespace
 
-void Genetic::runParallel()
+void Genetic::search()
 {
+	// A single thread runs each job as it is dispatched, one at a time, so that every offspring comes from the
+	// population that the previous one entered; worker threads keep a few jobs queued each
 	const int nbWorkers = params.ap.numThreads;
-	const int maxInFlight = nbWorkers + std::max(2, nbWorkers / 2);
+	const bool runsInline = nbWorkers == 1;
+	const int maxInFlight = runsInline ? 1 : nbWorkers + std::max(2, nbWorkers / 2);
 	const Clock::time_point startTime = Clock::now();
 	const bool hasTimeLimit = params.ap.timeLimit > 0.;
 
-	// Individuals given before the run count towards the initial population, as in generatePopulation()
+	// Individuals given before the run count towards the initial population, displacing random ones
 	const int nbGiven = (int)(population.getFeasibleSubpop().size() + population.getInfeasibleSubpop().size());
 	if (params.verbose)
 	{
@@ -285,12 +306,14 @@ void Genetic::runParallel()
 		slotStorage.push_back(std::make_unique<Job>(prototype));
 		freeSlots.push_back(slotStorage.back().get());
 	}
-	WorkerPool pool(params, nbWorkers);
+	WorkerPool pool(params, nbWorkers, runsInline);
 
-	// The active solve time (see Params::activeSeconds): the master's CPU time and waits for the workers,
-	// and those of the workers, averaged over the nbWorkers + 1 threads
+	// The active solve time (see Params::activeSeconds): with worker threads, the master's CPU time and waits for
+	// the workers, and those of the workers, averaged over the nbWorkers + 1 threads; inline, the CPU time of
+	// the thread, which runs everything
 	double waitingSeconds = 0.;
-	params.parallelClock = [&] { return (threadCpuSeconds() - params.cpuStart + waitingSeconds + pool.activeSeconds()) / (nbWorkers + 1); };
+	if (!runsInline)
+		params.parallelClock = [&] { return (threadCpuSeconds() - params.cpuStart + waitingSeconds + pool.activeSeconds()) / (nbWorkers + 1); };
 	struct ClockReset { Params & params; ~ClockReset() { params.parallelClock = nullptr; } } clockReset{params};
 
 	// Autotune decides after the first probeSize() individuals, unless the budget is a number of iterations only
