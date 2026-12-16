@@ -11,13 +11,13 @@ git clone https://github.com/DTUWindEnergy/HGSzeroX.git
 # With GitLab access, use instead:
 # git clone https://gitlab.windenergy.dtu.dk/TOPFARM/HGSzeroX.git
 cd HGSzeroX
-pip install -e . pytest prek pyrefly
+pip install -e . --group dev
 prek install
 ```
 
-The installation builds the C++ extension: after changing the C++ code, run `pip install -e .` again. Ruff, the linter and formatter of the Python code, is supplied through prek from the version pinned in `.pre-commit-config.yaml`. `prek install` adds the commit hook; the same configuration can also be run with `pre-commit` if that is already part of your workflow.
+The `dev` dependency group of `pyproject.toml` gathers the `test` and `lint` groups, which can also be installed on their own (`--group` needs pip 25.1 or newer). The installation builds the C++ extension: after changing the C++ code, run `pip install -e .` again. Ruff, the linter and formatter of the Python code, is supplied through prek from the version pinned in `.pre-commit-config.yaml`. `prek install` adds the commit hook; the same configuration can also be run with `pre-commit` if that is already part of your workflow.
 
-Linting the C++ code also needs [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) (`pip install clang-tidy`, or your distribution's package), and applying its fixes with `run-clang-tidy` needs `clang-apply-replacements`, from LLVM's clang tools.
+The `lint` group includes [clang-tidy](https://clang.llvm.org/extra/clang-tidy/), for linting the C++ code; applying its fixes with `run-clang-tidy` needs `clang-apply-replacements`, from LLVM's clang tools.
 
 ## Repository access and contribution paths
 

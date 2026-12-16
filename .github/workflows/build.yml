@@ -61,7 +61,7 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: ${{ matrix.manylinux_image || '' }}
           CIBW_MUSLLINUX_X86_64_IMAGE: ${{ matrix.musllinux_image || '' }}
           # Each built wheel is installed in a clean venv and tested
-          CIBW_TEST_REQUIRES: pytest
+          CIBW_TEST_GROUPS: test
           CIBW_TEST_COMMAND: pytest {project}/tests
           # Pick the newest numpy with a wheel rather than compiling one from source
           CIBW_TEST_ENVIRONMENT: PIP_ONLY_BINARY=numpy

@@ -14,6 +14,15 @@ license-files = ["LICENSE", "cpp/LICENSE", "cpp/third_party/xxhash/LICENSE"]
 "Issue Tracker" = "https://github.com/mdealencar/HGSzeroX/issues"
 "Source" = "https://github.com/mdealencar/HGSzeroX"
 
+# Development dependencies, not published with the package: `pip install --group <name>` (pip 25.1 or newer)
+[dependency-groups]
+test = ["pytest"]
+# The checks of .pre-commit-config.yaml, whose prek supplies ruff, and the C++ lint build. clang-tidy is of
+# the major version that .clang-tidy is tuned for, and pyrefly is pinned because its findings change with
+# its versions.
+lint = ["prek", "pyrefly==1.5.3", "clang-tidy~=21.1"]
+dev = [{include-group = "test"}, {include-group = "lint"}]
+
 [build-system]
 requires = ["scikit-build-core>=1.0", "nanobind>=2.2", "setuptools-scm>=8"]
 build-backend = "scikit_build_core.build"
