@@ -145,13 +145,13 @@ class PoolEntry:
 
     @property
     def group_roots(self) -> list[int] | list[tuple[int, int]]:
-        """Root of each subtree, or ``(first, last)`` roots of each ring, in ``groups``."""
+        """Root of each subtree, or ``(first, last)`` of each ring, in ``groups``."""
         self._decode()
         return self._group_roots
 
     @property
     def ring_splits(self) -> list[int]:
-        """Number of terminals on the first arm of each ring (see the class docstring)."""
+        """Number of terminals on the first arm of each ring (see the class)."""
         self._decode()
         return self._ring_splits
 
@@ -353,11 +353,10 @@ def link_blockmap(
     """Compute geometric line-of-sight blockage bitmaps for inter-terminal links.
 
     For each inter-terminal link ``(u, v)`` in ``links`` and each root ``r`` in
-    ``0..R-1``, terminal ``t`` is marked blocked if segment ``(u, v)`` crosses
-    the line of sight from root ``r`` to ``target(t, r)``. By default ``target(t, r)`` is
-    terminal ``t`` itself; ``blockage_targets`` may override individual
-    ``(t, r)`` pairs (e.g. ``-1`` to exclude, or a bend vertex stand-in for
-    obstructed feeder links).
+    ``0..R-1``, terminal ``t`` is marked blocked if segment ``(u, v)`` crosses the line
+    of sight from root ``r`` to ``target(t, r)``. By default ``target(t, r)`` is
+    terminal ``t`` itself; ``blockage_targets`` may override individual ``(t, r)`` pairs
+    (e.g. ``-1`` to exclude, or a bend vertex stand-in for obstructed feeder links).
 
     Args:
         coords: coordinates of the ``T`` terminals, then of any extra points

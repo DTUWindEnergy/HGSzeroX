@@ -23,7 +23,8 @@ PROBLEM = instances.load('cazzaro_2022')
 
 
 def solve(seed, **kwargs):
-    # n_iter_no_improvement with max_restarts=0 and time_limit=0 keeps each run deterministic.
+    # n_iter_no_improvement with max_restarts=0 and time_limit=0 keeps each run
+    # deterministic.
     lines = []
     solution = hgszerox.solve(
         **PROBLEM,

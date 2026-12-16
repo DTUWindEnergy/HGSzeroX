@@ -821,11 +821,13 @@ def test_unavailable_links_behave_as_dropped_links():
     ub = float(np.quantile(lengths, 0.7))
     base_unavailable = problem['unavailable']
 
-    # Variant A: mark links over ub unavailable too (keeping all canonical links and crossings)
+    # Variant A: mark links over ub unavailable too (keeping all canonical links and
+    # crossings)
     unavailable = np.union1d(base_unavailable, np.flatnonzero(lengths > ub))
     prob_unav = {**problem, 'unavailable': unavailable}
 
-    # Variant B: drop the unavailable links, renumbering crossings and unavailable feeder links
+    # Variant B: drop the unavailable links, renumbering crossings and unavailable
+    # feeder links
     keep = np.ones(E, dtype=bool)
     keep[unavailable[unavailable < E]] = False
     local_id = np.full(E + 1, -1, dtype=np.int64)
@@ -851,15 +853,16 @@ def test_unavailable_links_behave_as_dropped_links():
         'max_restarts': 0,
         'autotune': False,
     }
-    # Unavailable links are priced at their lengths, the pairs of dropped links at the straight line: the
-    # two searches differ, but neither uses an unavailable link
+    # Unavailable links are priced at their lengths, the pairs of dropped links at the
+    # straight line: the two searches differ, but neither uses an unavailable link
     sol_unav = hgszerox.solve(**prob_unav, **opts)
     sol_drop = hgszerox.solve(**prob_drop, **opts)
     assert sol_unav.feasible and sol_drop.feasible
     check(sol_unav, prob_unav, capacity=6)
     check(sol_drop, prob_drop, capacity=6)
 
-    # A warm start using an unavailable link is accepted and immediately repaired into a feasible solution
+    # A warm start using an unavailable link is accepted and immediately repaired into a
+    # feasible solution
     sol_all = hgszerox.solve(**problem, **opts)
     used_edges = {
         tuple(sorted((a, b))) for g in sol_all.groups for a, b in itertools.pairwise(g)
@@ -890,7 +893,8 @@ def test_unavailable_links_behave_as_dropped_links():
     assert masked_edge not in repaired_edges
     check(sol_repaired, prob_one, capacity=6)
 
-    # An unrepairable warm start (feeders_ub forces using the unavailable link) is never reported feasible
+    # An unrepairable warm start (feeders_ub forces using the unavailable link) is never
+    # reported feasible
     tiny_vc = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, -1.0]])
     tiny_d2r = np.hypot(*(tiny_vc[:2] - tiny_vc[2]).T)
     tiny_links = np.array([[0, 1]])
@@ -909,7 +913,8 @@ def test_unavailable_links_behave_as_dropped_links():
     )
     assert not sol_unfeas.feasible and sol_unfeas.n_unavailable > 0
 
-    # Negative, infinite and NaN lengths are rejected, and so are unavailable entries out of range
+    # Negative, infinite and NaN lengths are rejected, and so are unavailable entries
+    # out of range
     for bad in (-1.0, -np.inf, np.inf, np.nan):
         bad_len = lengths.copy()
         bad_len[0] = bad
@@ -947,14 +952,15 @@ def test_link_blockmap_geometry_and_targets():
     np.testing.assert_array_equal(
         np.packbits(bm_bool, axis=-1, bitorder='big'), bm_packed
     )
-    # Link (0,1) and reversed (1,0) give identical blockage: blocks terminal 2 w.r.t. root 0, none w.r.t. root 1
+    # Link (0,1) and reversed (1,0) give identical blockage: blocks terminal 2 w.r.t.
+    # root 0, none w.r.t. root 1
     np.testing.assert_array_equal(bm_bool[0], bm_bool[1])
     np.testing.assert_array_equal(bm_bool[0, 0], [False, False, True, False])
     np.testing.assert_array_equal(bm_bool[0, 1], [False, False, False, False])
 
-    # Targets: exclude (2, 0), redirect (3, 0) to terminal 2, redirect (0, 0) & (1, 0) to bend (0, 3),
-    # an extra row of coords before the roots
-    # Bend (0, 3) is blocked by (0, 1) w.r.t. root 0, so both 0 and 1 get blocked!
+    # Targets: exclude (2, 0), redirect (3, 0) to terminal 2, redirect (0, 0) & (1, 0)
+    # to bend (0, 3), an extra row of coords before the roots Bend (0, 3) is blocked by
+    # (0, 1) w.r.t. root 0, so both 0 and 1 get blocked!
     coords_bend = np.vstack((coords[:4], [(0.0, 3.0)], coords[4:]))
     targets = np.array(
         [
