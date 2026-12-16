@@ -145,7 +145,6 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	D.nbLinkBits = E + T * R;
 	D.linkU.resize(E);
 	D.linkV.resize(E);
-	std::vector < int > seenLink(size_t(N) * size_t(N), -1);
 	for (int e = 0; e < E; e++)
 	{
 		const auto [u, v] = links[e];
@@ -153,9 +152,6 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		if (std::isnan(length) || length < 0.)
 			throw std::invalid_argument(std::format("The length of link {} must be non-negative or +inf.", e));
 		const int i = u + 1, j = v + 1;
-		if (seenLink[size_t(i) * N + j] >= 0)
-			throw std::invalid_argument(std::format("Link {} repeats the link {}.", e, seenLink[size_t(i) * N + j]));
-		seenLink[size_t(i) * N + j] = seenLink[size_t(j) * N + i] = e;
 		D.linkU[e] = i;
 		D.linkV[e] = j;
 		if (std::isfinite(length))

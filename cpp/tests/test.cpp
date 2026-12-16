@@ -415,11 +415,9 @@ int main()
 		};
 		Problem base = grid(2, 2, 0.5, -1., Topology::Radial, 2);
 		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
-		p = base; p.links.push_back({0, 1}); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated link
 		p = base; p.linkLength[0] = -1.; CHECK(rejects(p));
 		p = base; p.linkLength[0] = -INFINITY; CHECK(rejects(p));
 		p = base; p.linkLength[0] = NAN; CHECK(rejects(p));
-		p = base; p.linkLength[0] = INFINITY; p.links.push_back(p.links[0]); p.linkLength.push_back(1.); CHECK(rejects(p)); // repeated +inf link
 		p = base; p.crossingPairs.push_back({0, 99}); CHECK(rejects(p));
 		p = base; p.feedersMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
 		p = base; p.VertexC.pop_back(); CHECK(rejects(p));
