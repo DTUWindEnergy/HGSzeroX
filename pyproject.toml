@@ -3,7 +3,7 @@ name = "hgszerox"
 dynamic = ["version"]
 authors = [{name = "Mauricio Souza de Alencar", email = "mdealencar@gmx.com"}]
 maintainers = [{name = "Mauricio Souza de Alencar", email="mdealencar@gmx.com"}]
-description = "Hybrid Genetic Search for capacitated, non-crossing collection and distribution networks"
+description = "Hybrid Genetic Search enabling crossing-free routing of capacitated collection and distribution networks"
 readme = {file = "README.md", content-type = "text/markdown"}
 requires-python=">=3.10"
 dependencies = ["numpy"]

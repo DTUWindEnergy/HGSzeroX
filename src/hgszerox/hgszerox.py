@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Technical University of Denmark
 # SPDX-License-Identifier: MIT
 
-"""Python interface of HGSzeroX for capacitated, non-crossing network routing.
+"""Python interface of HGSzeroX, enabling crossing-free routing of capacitated networks.
 
 HGSzeroX is a Hybrid Genetic Search with zero crossings (zeroX): unlike HGS-CVRP,
-from which it derives, its networks are crossing-free.
+from which it derives, it enables crossing-free network routing, as no two
+inter-terminal links of its solutions cross.
 
 A problem has ``R`` roots and ``T`` terminals, numbered from 0. A solution
 partitions the terminals into groups: radial subtrees (paths from a root) or

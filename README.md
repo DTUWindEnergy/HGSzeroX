@@ -1,6 +1,6 @@
 # HGSzeroX
 
-**Hybrid Genetic Search for capacitated, non-crossing collection and distribution networks**
+**Hybrid Genetic Search enabling crossing-free routing of capacitated collection and distribution networks**
 
 `HGSzeroX` (`hgszerox`) solves single- and multi-root network design problems where `T` terminals (numbered from `0`) are partitioned into radial subtrees (paths from a root) or rings (paths from a root to a root). Each group is an ordered sequence of terminals joined by inter-terminal links and connected to roots by feeder links: a subtree by one feeder link, at the end listed first; a ring by one feeder link at each end. The feeder links of a ring may go to two different roots, the link between those roots being implicit (it is not one of the given inter-terminal links and adds no length), unless root capacities are given with unequal inflows.
 
@@ -10,7 +10,7 @@ Besides the best solution, `solve()` returns a pool of the solutions that few ot
 
 `HGSzeroX` was developed as the cable routing solver of [OptiWindNet](https://optiwindnet.readthedocs.io), which designs the collection networks of wind farms. It does not depend on OptiWindNet (`solve()` takes the problem as plain arrays, from Python or C++), but it settles only part of a cable layout. No two inter-terminal links of its solutions cross. Feeder links, however, are straight lines to the roots that inter-terminal links may cross: HGSzeroX does not route feeder links around such obstructions, but counts them as blockage and returns a pool of solutions that trade length for blockage. OptiWindNet completes the layout: it builds the arrays from a site (the available inter-terminal and feeder links, the crossings and the blockage targets), and detours the obstructed feeder links of the solutions it gets back. Used on its own, HGSzeroX leaves that last step to the caller.
 
-The name reads HGS with zero crossings (zeroX): unlike [Thibaut Vidal's HGS-CVRP](https://github.com/vidalt/HGS-CVRP), from which it derives, HGSzeroX returns networks in which no two inter-terminal links cross, and enforces that within the search rather than by repairing its output afterwards.
+The name reads HGS with zero crossings (zeroX): unlike [Thibaut Vidal's HGS-CVRP](https://github.com/vidalt/HGS-CVRP), from which it derives, HGSzeroX enables crossing-free network routing: it enforces within the search, rather than by repairing its output afterwards, that no two inter-terminal links cross, and it measures how inter-terminal links obstruct feeder links.
 
 The repository hosts both a standalone C++23 library (`cpp/`) derived from HGS-CVRP and its Python bindings (`src/hgszerox/`) built with [nanobind](https://github.com/wjakob/nanobind) and [scikit-build-core](https://github.com/scikit-build/scikit-build-core).
 
