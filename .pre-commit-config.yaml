@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
+# The checks of the Python code, run by `prek run --all-files` (or pre-commit). The lint job of the Test
+# workflow runs them too, so ruff's version is pinned only here (the `rev:` below); it skips pyrefly, which
+# needs the compiled extension.
+repos:
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: v0.17.6
+  hooks:
+    - id: ruff-check
+      types_or: [ python, pyi ]
+      args: [ --fix ]
+    - id: ruff-format
+      types_or: [ python, pyi ]
+
+- repo: local
+  hooks:
+    - id: pyrefly
+      name: pyrefly
+      # `language: system` runs the pyrefly of the active environment, where hgszerox and numpy are installed:
+      # a hook environment of its own would hold only pyrefly, which could then not resolve them.
+      language: system
+      entry: pyrefly check
+      # Whole-project analysis: triggered by Python edits, but always checking everything
+      types_or: [ python, pyi ]
+      pass_filenames: false
+      require_serial: true

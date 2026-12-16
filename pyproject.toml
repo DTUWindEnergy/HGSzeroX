@@ -29,3 +29,24 @@ provider = "scikit_build_core.metadata.setuptools_scm"
 
 [tool.setuptools_scm]
 version_file = "src/hgszerox/_version.py"
+
+# Ruff formats and lints the Python code as in OptiWindNet (single quotes; the default rules plus the line-length
+# ones); .pre-commit-config.yaml runs it, at the version it pins
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+extend-select = ["E501", "W505"]
+
+[tool.pyrefly]
+# Check against the minimum supported Python rather than whatever interpreter happens to be active
+python-version = "3.10"
+# The preset pyrefly applies to unconfigured projects: the default one also reports four return types in src/
+# that the annotations do not pin down, and the dictionaries of arguments that the tests unpack into solve()
+preset = "basic"
+# The repository root holds the package tests, and src the package hgszerox
+search-path = [".", "src"]
+# OptiWindNet is needed only by tests/instances/export.py, which takes it from a checkout given at run time,
+# so its modules are whatever that checkout has: treating them as Any keeps the result the same wherever the
+# check runs.
+replace-imports-with-any = ["optiwindnet.*"]

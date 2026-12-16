@@ -15,8 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # Fail on Python syntax errors or undefined names
-      - run: pipx run ruff check --select E9,F63,F7,F82 .
+      # The checks of .pre-commit-config.yaml: ruff's linter and formatter, at the version pinned there (pyrefly,
+      # which needs the compiled extension, runs only locally)
+      - run: pipx run prek run --all-files --show-diff-on-failure
+        env:
+          SKIP: pyrefly
       # Every file must state its copyright and license (REUSE.toml, LICENSES/)
       - uses: fsfe/reuse-action@v6
 

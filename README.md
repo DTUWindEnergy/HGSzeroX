@@ -184,6 +184,17 @@ run-clang-tidy -p build-lint -fix -checks='-*,<check>' 'cpp/(src|tests)/[^/]*\.c
 
 The Test workflow runs the same build on Linux with GCC, clang-tidy 21 from PyPI, and the Python extension configured as scikit-build-core does.
 
+### Python
+
+[Ruff](https://docs.astral.sh/ruff/) lints and formats the Python code as in OptiWindNet (single quotes, the default rules plus those on line length; see `pyproject.toml`), and [pyrefly](https://pyrefly.org/) checks its types. `.pre-commit-config.yaml` runs them, and pins ruff's version:
+
+```bash
+prek run --all-files    # or: pre-commit run --all-files
+prek install            # to run them on every commit
+```
+
+The lint job of the Test workflow runs them too, except pyrefly, which needs the compiled extension of the active environment.
+
 ## References
 
 - Vidal, T., Crainic, T. G., Gendreau, M., Lahrichi, N., & Rei, W. (2012). *A hybrid genetic algorithm for multidepot and periodic vehicle routing problems*. Operations Research, 60(3), 611–624.
