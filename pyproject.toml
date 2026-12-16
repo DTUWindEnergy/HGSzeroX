@@ -5,7 +5,7 @@ authors = [{name = "Mauricio Souza de Alencar", email = "mdealencar@gmx.com"}]
 maintainers = [{name = "Mauricio Souza de Alencar", email="mdealencar@gmx.com"}]
 description = "Hybrid Genetic Search enabling crossing-free routing of capacitated collection and distribution networks"
 readme = {file = "README.md", content-type = "text/markdown"}
-requires-python=">=3.10"
+requires-python=">=3.11"
 dependencies = ["numpy"]
 license = "MIT AND BSD-2-Clause"
 license-files = ["LICENSE", "cpp/LICENSE", "cpp/third_party/xxhash/LICENSE"]
@@ -42,7 +42,7 @@ extend-select = ["E501", "W505"]
 
 [tool.pyrefly]
 # Check against the minimum supported Python rather than whatever interpreter happens to be active
-python-version = "3.10"
+python-version = "3.11"
 # The preset pyrefly applies to unconfigured projects: the default one also reports four return types in src/
 # that the annotations do not pin down, and the dictionaries of arguments that the tests unpack into solve()
 preset = "basic"
