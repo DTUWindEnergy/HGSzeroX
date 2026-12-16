@@ -166,6 +166,12 @@ SolveResult result = solveProblem(prepared, params);
 - Nagata, Y., & Kobayashi, S. (2010). *A memetic algorithm for the pickup and delivery problem with time windows using selective route exchange crossover*. Parallel Problem Solving from Nature (PPSN XI), LNCS 6238, 536–545.
 - Wouda, N. A., Lan, L., & Kool, W. (2024). *PyVRP: A high-performance VRP solver package*. INFORMS Journal on Computing, 36(4), 943–955.
 
+## Acknowledgements
+
+HGSzeroX derives from [HGS-CVRP](https://github.com/vidalt/HGS-CVRP) by Thibaut Vidal and its contributors: the genetic search, population management, local search (including SWAP\*) and Split of `cpp/` (`Genetic`, `Individual`, `LocalSearch`, `Params`, `Population`, `Split`) grew out of its code. Solution deduplication uses [xxHash](https://github.com/Cyan4973/xxHash) by Yann Collet, vendored unmodified in `cpp/third_party/xxhash/`.
+
 ## License
 
-MIT — see `LICENSE` (`HGSzeroX`) and `cpp/LICENSE` (`HGS-CVRP`).
+HGSzeroX is released under the MIT license (`LICENSE`), copyright 2026 Technical University of Denmark. The code derived from HGS-CVRP is also copyright 2020 Thibaut Vidal, under the MIT license (`cpp/LICENSE`), and the vendored xxHash is copyright 2012-2023 Yann Collet, under the BSD 2-Clause license (`cpp/third_party/xxhash/LICENSE`).
+
+Every file states its copyright and license in [SPDX](https://spdx.dev/) form, in its header or in `REUSE.toml`, following the [REUSE specification](https://reuse.software/); the license texts are in `LICENSES/`.

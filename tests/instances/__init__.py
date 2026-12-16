@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
 """OptiWindNet sites as HGSzeroX problems (see ``export.py``).
 
 ``load(name)`` gives the problem arguments of :func:`hgszerox.solve` for a

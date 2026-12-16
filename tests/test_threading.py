@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
 """Concurrent use from several threads.
 
 The solver releases the GIL, so solves already overlap on regular CPython; on

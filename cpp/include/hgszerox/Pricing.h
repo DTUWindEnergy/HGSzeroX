@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Technical University of Denmark
+// SPDX-License-Identifier: MIT
+
 #ifndef PRICING_H
 #define PRICING_H
 

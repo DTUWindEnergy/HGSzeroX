@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
 """Check solutions from scratch, independently of the solver's evaluation."""
 
 from itertools import pairwise

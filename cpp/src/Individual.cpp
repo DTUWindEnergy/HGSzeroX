@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2020 Thibaut Vidal
+// SPDX-FileCopyrightText: 2026 Technical University of Denmark
+// SPDX-License-Identifier: MIT
+// Derived from HGS-CVRP: https://github.com/vidalt/HGS-CVRP
+
 #include "Individual.h"
 #include <format>
 #include <stdexcept>

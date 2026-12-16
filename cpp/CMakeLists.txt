@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: 2020 Thibaut Vidal
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+# Derived from HGS-CVRP: https://github.com/vidalt/HGS-CVRP
+
 cmake_minimum_required(VERSION 3.20)
 project(HGSzeroX_cpp)
 # C++23, restricted to what GCC 13+, MSVC and Apple Clang (Xcode 16+) all provide

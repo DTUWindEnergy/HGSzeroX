@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Technical University of Denmark
+// SPDX-License-Identifier: MIT
+
 //
 // Functional tests of the C++ interface (Problem, Params, Genetic, Population) on grid problems: the
 // terminals of a grid are linked to their horizontal, vertical and diagonal neighbors, and the two

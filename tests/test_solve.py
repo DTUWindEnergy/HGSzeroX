@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
 import itertools
 
 import numpy as np

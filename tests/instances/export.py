@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
 """Export OptiWindNet sites as HGSzeroX test instances.
 
 Needs OptiWindNet, which the tests do not: run it from the repository root

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Technical University of Denmark
+// SPDX-License-Identifier: MIT
+
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/string.h>

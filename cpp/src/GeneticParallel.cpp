@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Technical University of Denmark
+// SPDX-License-Identifier: MIT
+
 // Genetic algorithm with several worker threads (out-of-order commit).
 //
 // The calling thread acts as the master: it is the only thread that reads or writes the population,

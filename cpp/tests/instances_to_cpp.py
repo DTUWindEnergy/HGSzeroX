@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
 """Write the test instances of ``tests/instances`` as C++ (see ``instances.h``).
 
 Usage: ``python instances_to_cpp.py OUTPUT.cpp INSTANCES_DIR``. Lengths and

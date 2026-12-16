@@ -1,0 +1,23 @@
+version = 1
+
+# Documentation, configuration and data files, which carry no header of their own
+[[annotations]]
+path = [
+    ".github/**",
+    ".gitignore",
+    "CHANGELOG.md",
+    "README.md",
+    "pyproject.toml",
+    "cpp/third_party/xxhash/README.md",
+    "src/hgszerox/py.typed",
+    "tests/instances/**",
+]
+SPDX-FileCopyrightText = "2026 Technical University of Denmark"
+SPDX-License-Identifier = "MIT"
+
+# xxHash, vendored unmodified (see its README.md): its header states the license in prose only
+[[annotations]]
+path = "cpp/third_party/xxhash/xxhash.h"
+precedence = "override"
+SPDX-FileCopyrightText = "2012-2023 Yann Collet"
+SPDX-License-Identifier = "BSD-2-Clause"

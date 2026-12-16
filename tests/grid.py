@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
 """Grid problems, for the tests that build their cases by hand: terminals linked
 to their horizontal, vertical and diagonal neighbors, the two diagonals of each
 cell crossing (see ``tests.instances`` for OptiWindNet sites)."""
