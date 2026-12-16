@@ -6,7 +6,7 @@
     "links": 196,
     "crossing_pairs": 73,
     "crossing_triples": 54,
-    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+    "optiwindnet": "v0.3.2-250-g668e7ba112"
   },
   "london": {
     "site": "London Array",
@@ -15,7 +15,7 @@
     "links": 899,
     "crossing_pairs": 405,
     "crossing_triples": 291,
-    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+    "optiwindnet": "v0.3.2-250-g668e7ba112"
   },
   "morayeast": {
     "site": "Moray East",
@@ -24,7 +24,7 @@
     "links": 478,
     "crossing_pairs": 199,
     "crossing_triples": 148,
-    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+    "optiwindnet": "v0.3.2-250-g668e7ba112"
   },
   "neart": {
     "site": "Neart na Gaoithe",
@@ -33,7 +33,7 @@
     "links": 231,
     "crossing_pairs": 97,
     "crossing_triples": 73,
-    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+    "optiwindnet": "v0.3.2-250-g668e7ba112"
   },
   "toy": {
     "site": "toy",
@@ -42,7 +42,7 @@
     "links": 39,
     "crossing_pairs": 13,
     "crossing_triples": 11,
-    "optiwindnet": "v0.3.2-241-g3a51eba3b5"
+    "optiwindnet": "v0.3.2-250-g668e7ba112"
   },
   "triborkum": {
     "site": "Trianel Windpark Borkum",
@@ -51,7 +51,7 @@
     "links": 333,
     "crossing_pairs": 147,
     "crossing_triples": 104,
-    "optiwindnet": "v0.3.2-241-g3a51eba3b5",
+    "optiwindnet": "v0.3.2-250-g668e7ba112",
     "capacity_nominal": "30",
     "capacity": 42
   },
@@ -62,7 +62,7 @@
     "links": 400,
     "crossing_pairs": 168,
     "crossing_triples": 122,
-    "optiwindnet": "v0.3.2-241-g3a51eba3b5",
+    "optiwindnet": "v0.3.2-250-g668e7ba112",
     "capacity_nominal": "45",
     "capacity": 32
   }

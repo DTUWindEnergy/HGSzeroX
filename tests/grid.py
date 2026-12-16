@@ -8,11 +8,11 @@ import numpy as np
 
 
 def grid(rows, cols, root, drop_rate=0.0, seed=0):
-    """Return (VertexC, d2root, links, link_length, crossing_pairs) of a grid."""
+    """Return (coords, d2root, links, link_length, crossing_pairs) of a grid."""
     rng = np.random.default_rng(seed)
     terminals = [(c, r) for r in range(rows) for c in range(cols)]
-    VertexC = np.array(terminals + [root], dtype=float)
-    d2root = np.hypot(*(VertexC[:-1] - VertexC[-1]).T)
+    coords = np.array(terminals + [root], dtype=float)
+    d2root = np.hypot(*(coords[:-1] - coords[-1]).T)
     links, crossing_pairs = [], []
 
     def id_(r, c):
@@ -34,8 +34,8 @@ def grid(rows, cols, root, drop_rate=0.0, seed=0):
                 if len(diagonals) == 2:
                     crossing_pairs.append(diagonals)
     links = np.array(links)
-    link_length = np.hypot(*(VertexC[links[:, 0]] - VertexC[links[:, 1]]).T)
-    return VertexC, d2root, links, link_length, crossing_pairs
+    link_length = np.hypot(*(coords[links[:, 0]] - coords[links[:, 1]]).T)
+    return coords, d2root, links, link_length, crossing_pairs
 
 
 def linkbits(links, T, groups, roots=None, *, R=1, ringed=False):

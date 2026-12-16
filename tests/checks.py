@@ -23,9 +23,11 @@ def check(solution, problem, *, topology='radial', capacity, inflow=None,
     T = len(d2root)
     links = np.asarray(problem['links']).tolist()
     link_length = problem['link_length']
+    E, R = len(links), d2root.shape[1]
+    unavailable = set(np.asarray(problem.get('unavailable', ()), dtype=int).tolist())
     link_of = {}
     for e, (u, v) in enumerate(links):
-        if np.isfinite(link_length[e]):
+        if e not in unavailable:
             link_of[u, v] = link_of[v, u] = e
     inflow = [1] * T if inflow is None else list(inflow)
     ringed = topology == 'ringed'
@@ -40,10 +42,10 @@ def check(solution, problem, *, topology='radial', capacity, inflow=None,
             e = link_of[a, b]  # only available links
             used.add(e)
             length += link_length[e]
-        assert np.isfinite(d2root[group[0], first])
+        assert E + group[0] * R + first not in unavailable
         length += d2root[group[0], first]
         if ringed:
-            assert np.isfinite(d2root[group[-1], last])
+            assert E + group[-1] * R + last not in unavailable
             length += d2root[group[-1], last]
     if balanced and loads:
         assert max(loads) - min(loads) <= 1

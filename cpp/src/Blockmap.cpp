@@ -12,8 +12,8 @@ void validateBlockmapGeometry(const BlockmapInput & input)
 	const int R = input.nbRoots;
 	if (R < 1) throw std::invalid_argument("The problem must have at least one root.");
 	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
-	if (input.vertexC.size() != size_t(T) + size_t(R))
-		throw std::invalid_argument(std::format("VertexC must have one row per terminal plus one per root ({}), got {}.",
+	if (input.vertexC.size() < size_t(T) + size_t(R))
+		throw std::invalid_argument(std::format("VertexC must have a row per terminal and per root ({}), got {}.",
 			T + R, input.vertexC.size()));
 	for (const auto & [x, y] : input.vertexC)
 		if (!std::isfinite(x) || !std::isfinite(y))
@@ -45,14 +45,13 @@ void validateBlockmapInput(const BlockmapInput & input, bool validateGeometry)
 	const int T = input.nbTerminals;
 	const int R = input.nbRoots;
 	if (validateGeometry) validateBlockmapGeometry(input);
-	for (const auto & [x, y] : input.blockageCoords)
-		if (!std::isfinite(x) || !std::isfinite(y))
-			throw std::invalid_argument("blockageCoords must be finite.");
+	if (!input.linkAvailable.empty() && input.linkAvailable.size() != input.links.size())
+		throw std::invalid_argument("linkAvailable must be empty or have one entry per link.");
 	if (!input.blockageTargets.empty())
 	{
 		if (input.blockageTargets.size() != size_t(T) * size_t(R))
 			throw std::invalid_argument("blockageTargets must be empty or have T * R entries.");
-		const int maxTarget = T + (int)input.blockageCoords.size();
+		const int maxTarget = (int)input.vertexC.size() - R;
 		for (int target : input.blockageTargets)
 			if (target < -1 || target >= maxTarget)
 				throw std::invalid_argument(std::format("blockageTargets entry {} is out of range [-1, {}).", target, maxTarget));
@@ -73,8 +72,9 @@ int computeLinkBlockmapWords(const BlockmapInput & input, std::vector < uint64_t
 	if (E == 0) return W;
 
 	const auto vc = input.vertexC;
+	const size_t firstRoot = vc.size() - size_t(R);
 	const bool hasTargets = !input.blockageTargets.empty();
-	const int totalTargetIds = T + (int)input.blockageCoords.size();
+	const int totalTargetIds = (int)firstRoot;
 
 	std::vector < double > termAngle(static_cast<size_t>(T));
 	std::vector < BlockageTarget > targets;
@@ -84,8 +84,8 @@ int computeLinkBlockmapWords(const BlockmapInput & input, std::vector < uint64_t
 
 	for (int r = 0; r < R; r++)
 	{
-		const double rx = vc[size_t(T + r)][0];
-		const double ry = vc[size_t(T + r)][1];
+		const double rx = vc[firstRoot + size_t(r)][0];
+		const double ry = vc[firstRoot + size_t(r)][1];
 
 		for (int t = 0; t < T; t++)
 			termAngle[size_t(t)] = std::atan2(vc[size_t(t)][1] - ry, vc[size_t(t)][0] - rx);
@@ -109,20 +109,9 @@ int computeLinkBlockmapWords(const BlockmapInput & input, std::vector < uint64_t
 				int slot = idSlot[size_t(targetId)];
 				if (slot < 0)
 				{
-					double tx, ty, tang;
-					if (targetId < T)
-					{
-						tx = vc[size_t(targetId)][0];
-						ty = vc[size_t(targetId)][1];
-						tang = termAngle[size_t(targetId)];
-					}
-					else
-					{
-						const size_t m = size_t(targetId - T);
-						tx = input.blockageCoords[m][0];
-						ty = input.blockageCoords[m][1];
-						tang = std::atan2(ty - ry, tx - rx);
-					}
+					const double tx = vc[size_t(targetId)][0];
+					const double ty = vc[size_t(targetId)][1];
+					const double tang = targetId < T ? termAngle[size_t(targetId)] : std::atan2(ty - ry, tx - rx);
 					slot = (int)targets.size();
 					idSlot[size_t(targetId)] = slot;
 					targets.push_back({tang, tx, ty, t, -1});
@@ -154,7 +143,7 @@ int computeLinkBlockmapWords(const BlockmapInput & input, std::vector < uint64_t
 
 		for (size_t e = 0; e < E; e++)
 		{
-			if (!input.linkLength.empty() && !std::isfinite(input.linkLength[e])) continue;
+			if (!input.linkAvailable.empty() && !input.linkAvailable[e]) continue;
 
 			int u = input.links[e][0];
 			int v = input.links[e][1];

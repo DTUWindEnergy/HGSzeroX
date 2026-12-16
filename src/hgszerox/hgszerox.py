@@ -213,8 +213,8 @@ class Solution(PoolEntry):
             ``crossing_pairs`` with both links used, plus ``u * (u - 1) / 2``
             for each of the ``crossing_triples`` with ``u`` links used.
         n_unavailable: number of consecutive terminals of a group that are not
-            an available (finite-length) pair of ``links``, plus the feeders
-            used of infinite length.
+            an available link (a pair of ``links`` not in ``unavailable``),
+            plus the feeders used that are in ``unavailable``.
         load_violation: load outside the group bounds (``capacity``, or the
             ``balanced`` range), plus a ring's arm load in excess of
             ``capacity``, summed over the groups.
@@ -299,51 +299,40 @@ def _opt_int32(values, *, cols=None, none_as_neg1=False):
     return arr.reshape(-1, cols) if cols else arr
 
 
-def _blockage_target_args(blockage_targets, blockage_coords, nb_terminals, nb_roots):
-    """Validate and normalize optional blockage target/coordinate arrays."""
+def _blockage_targets_arg(blockage_targets, nb_terminals, nb_roots):
+    """Validate and flatten an optional blockage target array."""
     if blockage_targets is None:
-        targets_flat = np.zeros(0, dtype=np.int32)
-    else:
-        arr = np.asarray(blockage_targets)
-        if not np.issubdtype(arr.dtype, np.integer):
-            raise ValueError(
-                f'blockage_targets must have an integer dtype, got {arr.dtype}'
-            )
-        if arr.ndim == 1 and nb_roots == 1:
-            if arr.shape != (nb_terminals,):
-                raise ValueError(
-                    f'1D blockage_targets must have shape {(nb_terminals,)}, '
-                    f'got {arr.shape}'
-                )
-        elif arr.ndim == 2:
-            expected = (nb_terminals, nb_roots)
-            if arr.shape != expected:
-                raise ValueError(
-                    f'2D blockage_targets must have shape {expected}, got {arr.shape}'
-                )
-        else:
-            raise ValueError(
-                'blockage_targets must be 2D (T, R) (or 1D (T,) when R == 1), '
-                f'got shape {arr.shape}'
-            )
-        targets_flat = np.ascontiguousarray(arr, dtype=np.int32).reshape(-1)
-    coords_arr = (
-        np.zeros((0, 2), dtype=np.float64)
-        if blockage_coords is None
-        else _as_2d_array(
-            blockage_coords, np.float64, 'blockage_coords', '(M, 2)', allow_empty=True
+        return np.zeros(0, dtype=np.int32)
+    arr = np.asarray(blockage_targets)
+    if not np.issubdtype(arr.dtype, np.integer):
+        raise ValueError(
+            f'blockage_targets must have an integer dtype, got {arr.dtype}'
         )
-    )
-    return targets_flat, coords_arr
+    if arr.ndim == 1 and nb_roots == 1:
+        if arr.shape != (nb_terminals,):
+            raise ValueError(
+                f'1D blockage_targets must have shape {(nb_terminals,)}, got {arr.shape}'
+            )
+    elif arr.ndim == 2:
+        expected = (nb_terminals, nb_roots)
+        if arr.shape != expected:
+            raise ValueError(
+                f'2D blockage_targets must have shape {expected}, got {arr.shape}'
+            )
+    else:
+        raise ValueError(
+            'blockage_targets must be 2D (T, R) (or 1D (T,) when R == 1), '
+            f'got shape {arr.shape}'
+        )
+    return np.ascontiguousarray(arr, dtype=np.int32).reshape(-1)
 
 
 def link_blockmap(
-    VertexC,
+    coords,
     links,
     nb_roots: int = 1,
     *,
     blockage_targets=None,
-    blockage_coords=None,
     packed: bool = True,
 ) -> np.ndarray:
     """Compute geometric line-of-sight blockage bitmaps for terminal links.
@@ -351,22 +340,20 @@ def link_blockmap(
     For each link ``(u, v)`` in ``links`` and each root ``r`` in ``0..R-1``,
     terminal ``t`` is marked blocked if segment ``(u, v)`` crosses the line of
     sight from root ``r`` to ``target(t, r)``. By default ``target(t, r)`` is
-    terminal ``t`` itself; ``blockage_targets`` and ``blockage_coords`` may
-    override individual ``(t, r)`` pairs (e.g. ``-1`` to exclude, or a bend
-    vertex stand-in for obstructed feeders).
+    terminal ``t`` itself; ``blockage_targets`` may override individual
+    ``(t, r)`` pairs (e.g. ``-1`` to exclude, or a bend vertex stand-in for
+    obstructed feeders).
 
     Args:
-        VertexC: (T + R, 2) coordinates of the ``T`` terminals followed by the
-            ``R`` roots.
+        coords: coordinates of the ``T`` terminals, then of any extra points
+            that ``blockage_targets`` refers to, then of the ``R`` roots (the
+            last ``R`` rows). Without ``blockage_targets``, ``T + R`` rows.
         links: (E, 2) terminal links, as pairs of terminal indices.
-        nb_roots: number of roots ``R`` at the end of ``VertexC``.
+        nb_roots: number of roots ``R`` at the end of ``coords``.
         blockage_targets: optional integer array of shape ``(T, R)`` (or
-            ``(T,)`` when ``R == 1``) giving the blockage target for each
-            ``(t, r)``: ``-1`` excludes ``(t, r)``, ``0 <= id < T`` uses
-            ``VertexC[id]``, and ``T <= id < T + M`` uses
-            ``blockage_coords[id - T]``.
-        blockage_coords: optional ``(M, 2)`` coordinates of extra blockage
-            target points referenced by ``blockage_targets``.
+            ``(T,)`` when ``R == 1``) giving the blockage target of each
+            ``(t, r)``: ``-1`` excludes ``(t, r)``, otherwise a row of
+            ``coords`` before the roots (a terminal or an extra point).
         packed: if ``True`` (default), return big-endian packed ``uint8`` of
             shape ``(E, R, ceil(T / 8))`` (matching
             ``numpy.packbits(..., bitorder='big')`` and
@@ -378,21 +365,23 @@ def link_blockmap(
         ``packed=True``, or ``bool`` array of shape ``(E, R, T)`` when
         ``packed=False``.
     """
-    VertexC_arr = _as_2d_array(VertexC, np.float64, 'VertexC', '(T + R, 2)')
+    coords_arr = _as_2d_array(coords, np.float64, 'coords', '(T + M + R, 2)')
     R = int(nb_roots)
-    T = int(VertexC_arr.shape[0]) - R
-    links_arr = _as_2d_array(links, np.int32, 'links', '(E, 2)', allow_empty=True)
-    targets_flat, coords_arr = _blockage_target_args(
-        blockage_targets, blockage_coords, T, R
+    T = (
+        int(coords_arr.shape[0]) - R
+        if blockage_targets is None
+        else int(np.shape(blockage_targets)[0])
     )
-    bm_u8 = _core.link_blockmap(VertexC_arr, R, links_arr, targets_flat, coords_arr)
+    links_arr = _as_2d_array(links, np.int32, 'links', '(E, 2)', allow_empty=True)
+    targets_flat = _blockage_targets_arg(blockage_targets, T, R)
+    bm_u8 = _core.link_blockmap(coords_arr, T, R, links_arr, targets_flat)
     if packed:
         return bm_u8
     return np.unpackbits(bm_u8, axis=-1, bitorder='big')[..., :T].astype(np.bool_)
 
 
 def solve(
-    VertexC,
+    coords,
     d2root,
     links,
     link_length,
@@ -400,8 +389,8 @@ def solve(
     capacity: int,
     topology: str = 'radial',
     inflow=None,
+    unavailable=None,
     blockage_targets=None,
-    blockage_coords=None,
     crossing_pairs=None,
     crossing_triples=None,
     balanced: bool = False,
@@ -417,31 +406,33 @@ def solve(
 ) -> Solution:
     """Find a short network of groups connecting the terminals to the roots.
 
-    Only the finite links and the finite feeders may be used, no two links of a
-    crossing pair or triple may both be used, and the feeder counts and the loads must be
-    within the bounds: the search penalizes solutions that break these rules
-    and never returns one as feasible.
+    Only the links and the feeders not in ``unavailable`` may be used, no two
+    links of a crossing pair or triple may both be used, and the feeder counts
+    and the loads must be within the bounds: the search penalizes solutions that
+    break these rules and never returns one as feasible.
 
     Args:
-        VertexC: (T + R, 2) coordinates of the terminals followed by the ``R``
-            roots.
+        coords: coordinates of the ``T`` terminals, then of any extra points
+            that ``blockage_targets`` refers to, then of the ``R`` roots (the
+            last ``R`` rows).
         d2root: (T,) feeder length of each terminal to the single root, or
-            (T, R) to each of the ``R`` roots; ``inf`` where the terminal cannot
-            have a feeder to that root.
+            (T, R) to each of the ``R`` roots.
         links: (E, 2) terminal links, as pairs of terminals (in linkbits order).
-        link_length: (E,) length of each link; ``inf`` where the link cannot be
-            used.
+        link_length: (E,) length of each link.
         capacity: maximum load of a radial subtree, or of each arm of a ring
             (a ring holds up to ``2 * capacity`` total load).
         topology: ``'radial'`` (subtrees) or ``'ringed'`` (rings).
         inflow: (T,) integer inflow of each terminal (one each if ``None``).
+        unavailable: links and feeders that may not be used, as linkbits
+            positions (see :class:`PoolEntry`): ``e`` for link ``e`` and
+            ``E + t * R + r`` for the feeder of terminal ``t`` to root ``r``.
+            A solution using one is infeasible, and it is priced at its length
+            in ``link_length`` or ``d2root``. All lengths must be finite and
+            non-negative.
         blockage_targets: optional integer array of shape ``(T, R)`` (or
             ``(T,)`` when ``R == 1``) overriding the geometric blockage target
-            of each ``(t, r)``: ``-1`` excludes ``(t, r)``, ``0 <= id < T``
-            uses ``VertexC[id]``, and ``T <= id < T + M`` uses
-            ``blockage_coords[id - T]``.
-        blockage_coords: optional ``(M, 2)`` coordinates of extra blockage
-            target points referenced by ``blockage_targets``.
+            of each ``(t, r)``: ``-1`` excludes ``(t, r)``, otherwise a row of
+            ``coords`` before the roots (a terminal or an extra point).
         crossing_pairs: (P, 2) links that cross, each link in at most one
             pair: a Delaunay link and the diagonal of the quadrilateral around
             it.
@@ -473,8 +464,8 @@ def solve(
         initial_linkbits: initial solutions of the search, each packed
             big-endian ``linkbits`` (see :class:`PoolEntry`) of length
             ``ceil((E + T * R) / 8)``. Solutions must satisfy all load, feeder,
-            root, and crossing constraints; unavailable (``+inf``) links or
-            feeders are accepted into the infeasible subpopulation and
+            root, and crossing constraints; unavailable links or feeders are
+            accepted into the infeasible subpopulation and
             immediately repaired before the search starts.
         verbose: write the search progress to the log.
         log_callback: callable receiving each log line.
@@ -521,7 +512,7 @@ def solve(
     """
     if topology not in ('radial', 'ringed'):
         raise ValueError(f"topology must be 'radial' or 'ringed', got {topology!r}")
-    VertexC_arr = _as_2d_array(VertexC, np.float64, 'VertexC', '(T + R, 2)')
+    coords_arr = _as_2d_array(coords, np.float64, 'coords', '(T + M + R, 2)')
     d2root_arr = np.ascontiguousarray(d2root, dtype=np.float64)
     if d2root_arr.ndim == 1:
         nb_roots = 1
@@ -533,8 +524,8 @@ def solve(
         raise ValueError(
             f'd2root must be 1D (T,) or 2D (T, R), got shape {d2root_arr.shape}'
         )
-    targets_flat, coords_arr = _blockage_target_args(
-        blockage_targets, blockage_coords, int(d2root_arr.shape[0]), nb_roots
+    targets_flat = _blockage_targets_arg(
+        blockage_targets, int(d2root_arr.shape[0]), nb_roots
     )
     algorithm = _algorithm_args(algorithm_parameters)
     initial_linkbits = (
@@ -543,13 +534,13 @@ def solve(
         else [bytes(bits) for bits in initial_linkbits]
     )
     result = _core.solve(
-        VertexC=VertexC_arr,
+        coords=coords_arr,
         d2root=d2root_flat,
         nb_roots=nb_roots,
         links=np.ascontiguousarray(links, dtype=np.int32).reshape(-1, 2),
         link_length=np.ascontiguousarray(link_length, dtype=np.float64),
+        unavailable=_opt_int32(unavailable),
         blockage_targets=targets_flat,
-        blockage_coords=coords_arr,
         crossing_pairs=_opt_int32(crossing_pairs, cols=2),
         crossing_triples=_opt_int32(crossing_triples, cols=3),
         inflow=_opt_int32(inflow),

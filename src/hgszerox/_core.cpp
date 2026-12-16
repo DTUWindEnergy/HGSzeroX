@@ -165,17 +165,16 @@ NB_MODULE(_core, m) {
         return algoParamsToDict(default_algorithm_parameters());
     });
 
-    m.def("link_blockmap", [](CoordArray VertexC, int nb_roots, LinkArray links,
-                              IntArray blockage_targets, CoordArray blockage_coords) {
+    m.def("link_blockmap", [](CoordArray coords, int nb_terminals, int nb_roots, LinkArray links,
+                              IntArray blockage_targets) {
         const size_t E = links.shape(0);
 
         const BlockmapInput input{
-            .nbTerminals = static_cast<int>(static_cast<int64_t>(VertexC.shape(0)) - nb_roots),
+            .nbTerminals = nb_terminals,
             .nbRoots = nb_roots,
-            .vertexC = rows<std::array<double, 2>>(VertexC),
+            .vertexC = rows<std::array<double, 2>>(coords),
             .links = rows<std::array<int, 2>>(links),
             .blockageTargets = rows<int>(blockage_targets),
-            .blockageCoords = rows<std::array<double, 2>>(blockage_coords),
         };
 
         auto out = std::make_unique<std::vector<uint8_t>>();
@@ -192,13 +191,13 @@ NB_MODULE(_core, m) {
         return nb::ndarray<nb::numpy, uint8_t, nb::shape<-1, -1, -1>>(
             dataPtr, 3, shape, owner);
     },
-    nb::arg("VertexC"), nb::arg("nb_roots"), nb::arg("links"),
-    nb::arg("blockage_targets"), nb::arg("blockage_coords"));
+    nb::arg("coords"), nb::arg("nb_terminals"), nb::arg("nb_roots"), nb::arg("links"),
+    nb::arg("blockage_targets"));
 
     // The problem is prepared and solved in one call: preparing it takes a fraction of a millisecond,
     // so keeping a prepared problem across solves would save nothing.
-    m.def("solve", [](CoordArray VertexC, DoubleArray d2root, int nb_roots, LinkArray links, DoubleArray link_length,
-                      IntArray blockage_targets, CoordArray blockage_coords,
+    m.def("solve", [](CoordArray coords, DoubleArray d2root, int nb_roots, LinkArray links, DoubleArray link_length,
+                      IntArray unavailable, IntArray blockage_targets,
                       LinkArray crossing_pairs, TripleArray crossing_triples, IntArray inflow,
                       bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub,
                       IntArray root_feeders_lb, IntArray root_feeders_ub, IntArray root_capacity,
@@ -208,14 +207,14 @@ NB_MODULE(_core, m) {
         const ProblemView problem{
             .geometry = {
                 .nbRoots = nb_roots,
-                .vertexC = rows<std::array<double, 2>>(VertexC),
+                .vertexC = rows<std::array<double, 2>>(coords),
                 .links = rows<std::array<int, 2>>(links),
-                .linkLength = rows<double>(link_length),
                 .blockageTargets = rows<int>(blockage_targets),
-                .blockageCoords = rows<std::array<double, 2>>(blockage_coords),
             },
             .topology = ringed ? Topology::Ringed : Topology::Radial,
             .d2root = rows<double>(d2root),
+            .linkLength = rows<double>(link_length),
+            .unavailable = rows<int>(unavailable),
             .crossingPairs = rows<std::array<int, 2>>(crossing_pairs),
             .crossingTriples = rows<std::array<int, 3>>(crossing_triples),
             .inflow = rows<int>(inflow),
@@ -249,8 +248,8 @@ NB_MODULE(_core, m) {
         result.log = buf.get_log();
         return result;
     },
-    nb::arg("VertexC"), nb::arg("d2root"), nb::arg("nb_roots"), nb::arg("links"), nb::arg("link_length"),
-    nb::arg("blockage_targets"), nb::arg("blockage_coords"),
+    nb::arg("coords"), nb::arg("d2root"), nb::arg("nb_roots"), nb::arg("links"), nb::arg("link_length"),
+    nb::arg("unavailable"), nb::arg("blockage_targets"),
     nb::arg("crossing_pairs"), nb::arg("crossing_triples"), nb::arg("inflow"),
     nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),
     nb::arg("feeders_lb"), nb::arg("feeders_ub"),

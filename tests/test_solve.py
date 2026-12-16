@@ -46,11 +46,10 @@ def test_pool_keeps_the_solutions_few_others_dominate(max_dominators):
     problem = instances.load('cazzaro_2022')
     # the terminals that each link blocks from the single root
     blockmap = hgszerox.link_blockmap(
-        problem['VertexC'],
+        problem['coords'],
         problem['links'],
         nb_roots=1,
         blockage_targets=problem.get('blockage_targets'),
-        blockage_coords=problem.get('blockage_coords'),
         packed=False,
     )[:, 0]
     solution = hgszerox.solve(
@@ -120,9 +119,8 @@ def test_unequal_inflow_and_root_capacities_keep_rings_at_one_root():
 
 def test_terminal_without_feeder_is_inside_its_subtree():
     problem = instances.load('cazzaro_2022')
-    d2root = problem['d2root'].copy()
-    d2root[::4] = np.inf
-    problem['d2root'] = d2root
+    T, E = len(problem['d2root']), len(problem['links'])
+    problem['unavailable'] = np.union1d(problem['unavailable'], E + np.arange(0, T, 4))
     solution = hgszerox.solve(**problem, capacity=6, seed=1,
                                nb_iter_no_improvement=500, max_restarts=0)
     assert solution.feasible
@@ -130,14 +128,14 @@ def test_terminal_without_feeder_is_inside_its_subtree():
 
 
 def test_initial_linkbits_are_validated():
-    VertexC, d2root, links, link_length, crossings = grid(2, 3, (1.0, -1.0))
+    coords, d2root, links, link_length, crossings = grid(2, 3, (1.0, -1.0))
     T = len(d2root)
     kwargs = {
         'crossing_pairs': crossings, 'capacity': 3, 'seed': 1,
         'nb_iter_no_improvement': 100, 'max_restarts': 0,
     }
     valid = linkbits(links, T, [[0, 1, 2], [3, 4, 5]])
-    solution = hgszerox.solve(VertexC, d2root, links, link_length,
+    solution = hgszerox.solve(coords, d2root, links, link_length,
                                initial_linkbits=[valid], **kwargs)
     assert solution.feasible
     assert issubclass(hgszerox.InitialSolutionError, ValueError)
@@ -145,45 +143,45 @@ def test_initial_linkbits_are_validated():
     crossing = linkbits(links, T, [[0, 4], [1, 3], [2, 5]])
     with pytest.raises(hgszerox.InitialSolutionError,
                        match=r'^initial_linkbits\[1\]: .*crossing'):
-        hgszerox.solve(VertexC, d2root, links, link_length,
+        hgszerox.solve(coords, d2root, links, link_length,
                         initial_linkbits=[valid, crossing], **kwargs)
     # Terminal 5 is left without a path to the root
     with pytest.raises(hgszerox.InitialSolutionError, match='terminal 5'):
-        hgszerox.solve(VertexC, d2root, links, link_length,
+        hgszerox.solve(coords, d2root, links, link_length,
                         initial_linkbits=[linkbits(links, T, [[0, 1, 2], [3, 4]])],
                         **kwargs)
     # An invalid option is not blamed on a valid initial solution
     with pytest.raises(ValueError) as excinfo:
-        hgszerox.solve(VertexC, d2root, links, link_length,
+        hgszerox.solve(coords, d2root, links, link_length,
                         initial_linkbits=[valid], **{**kwargs, 'time_limit': -1.0})
     assert not isinstance(excinfo.value, hgszerox.InitialSolutionError)
 
 
 def test_ring_feeder_bounds_round_to_even_counts():
-    VertexC, d2root, links, link_length, crossings = grid(2, 4, ROOT)
+    coords, d2root, links, link_length, crossings = grid(2, 4, ROOT)
     kwargs = {
         'crossing_pairs': crossings, 'capacity': 4, 'topology': 'ringed',
         'seed': 1, 'nb_iter_no_improvement': 100, 'max_restarts': 0,
     }
     # 3 feeders round up to the 4 of two rings, 5 down to the same 4
-    solution = hgszerox.solve(VertexC, d2root, links, link_length,
+    solution = hgszerox.solve(coords, d2root, links, link_length,
                                feeders_lb=3, feeders_ub=5, **kwargs)
     assert solution.feasible and solution.feeders_shortfall == 0
     assert len(solution.groups) == 2
     with pytest.raises(ValueError, match='even'):
-        hgszerox.solve(VertexC, d2root, links, link_length,
+        hgszerox.solve(coords, d2root, links, link_length,
                         feeders_lb=3, feeders_ub=3, **kwargs)
 
 
 def test_per_root_feeder_bounds_bound_the_feeders_over_all_roots():
     T = 8
     roots = np.array([[-1.0, 0.0], [T, 0.0]])
-    VertexC = np.vstack(([(x, 0.0) for x in range(T)], roots))
+    coords = np.vstack(([(x, 0.0) for x in range(T)], roots))
     d2root = np.hypot(
-        VertexC[:T, 0:1] - roots[:, 0], VertexC[:T, 1:2] - roots[:, 1]
+        coords[:T, 0:1] - roots[:, 0], coords[:T, 1:2] - roots[:, 1]
     )
     links = np.array([(t, t + 1) for t in range(T - 1)])
-    args = (VertexC, d2root, links, np.ones(T - 1))
+    args = (coords, d2root, links, np.ones(T - 1))
     kwargs = {'capacity': 2, 'topology': 'ringed', 'max_iter': 100,
               'max_restarts': 0, 'seed': 1}
     # The per-root maximums allow 6 feeders, fewer than the 8 required
@@ -228,26 +226,26 @@ def test_crossing_pairs_and_triples_allow_one_link_each():
 
 
 def test_malformed_problems_are_rejected():
-    VertexC, d2root, links, link_length, _crossings = grid(2, 2, (0.5, -1.0))
+    coords, d2root, links, link_length, _crossings = grid(2, 2, (0.5, -1.0))
     with pytest.raises(ValueError, match='feeder bounds'):
         hgszerox.solve(
-            VertexC, d2root, links, link_length, capacity=2, feeders_ub=1
+            coords, d2root, links, link_length, capacity=2, feeders_ub=1
         )
     with pytest.raises(ValueError, match='crossing'):
-        hgszerox.solve(VertexC, d2root, links, link_length, capacity=2,
+        hgszerox.solve(coords, d2root, links, link_length, capacity=2,
                         crossing_pairs=[[0, 99]])
     with pytest.raises(ValueError, match='topology'):
-        hgszerox.solve(VertexC, d2root, links, link_length, capacity=2,
+        hgszerox.solve(coords, d2root, links, link_length, capacity=2,
                         topology='branched')
     with pytest.raises(TypeError, match='Unknown algorithm parameters'):
-        hgszerox.solve(VertexC, d2root, links, link_length, capacity=2, nb_iters=1)
+        hgszerox.solve(coords, d2root, links, link_length, capacity=2, nb_iters=1)
 
 
 def test_infeasible_outcome_is_reported():
     # Two terminals with links only to each other, neither with a feeder
-    VertexC = np.array([(0.0, 0.0), (1.0, 0.0), (0.5, -1.0)])
-    solution = hgszerox.solve(VertexC, [np.inf, np.inf], [(0, 1)], [1.0],
-                               capacity=2, seed=1,
+    coords = np.array([(0.0, 0.0), (1.0, 0.0), (0.5, -1.0)])
+    solution = hgszerox.solve(coords, [1.2, 1.2], [(0, 1)], [1.0],
+                               unavailable=[1, 2], capacity=2, seed=1,
                                nb_iter_no_improvement=50, max_restarts=0)
     assert not solution.feasible
     assert solution.n_unavailable >= 1
@@ -436,15 +434,15 @@ def test_ring_between_two_roots():
     # row to the other is 7 long, against 12 for the best rings at one root
     T = 6
     roots = np.array([[-1.0, 0.0], [6.0, 0.0]])
-    VertexC = np.vstack(([(x, 0.0) for x in range(T)], roots))
+    coords = np.vstack(([(x, 0.0) for x in range(T)], roots))
     d2root = np.hypot(
-        VertexC[:T, 0:1] - roots[:, 0], VertexC[:T, 1:2] - roots[:, 1]
+        coords[:T, 0:1] - roots[:, 0], coords[:T, 1:2] - roots[:, 1]
     )
     links = np.array([(t, t + 1) for t in range(T - 1)])
     link_length = np.ones(len(links))
     kwargs = {'capacity': 3, 'topology': 'ringed', 'seed': 1,
               'nb_iter_no_improvement': 300, 'max_restarts': 0}
-    sol = hgszerox.solve(VertexC, d2root, links, link_length, **kwargs)
+    sol = hgszerox.solve(coords, d2root, links, link_length, **kwargs)
     assert sol.feasible
     assert sol.length == pytest.approx(7.0)
     assert sol.groups == [list(range(T))]
@@ -457,13 +455,13 @@ def test_ring_between_two_roots():
     ]
     assert feeder_bits == [(0, 0), (T - 1, 1)]
     warm = hgszerox.solve(
-        VertexC, d2root, links, link_length, initial_linkbits=[raw], **kwargs
+        coords, d2root, links, link_length, initial_linkbits=[raw], **kwargs
     )
     assert warm.feasible and warm.length == pytest.approx(7.0)
 
     # The ring meets per-root bounds of a feeder and 3 terminals at each root
     bounded = hgszerox.solve(
-        VertexC, d2root, links, link_length, root_feeders_ub=[1, 1],
+        coords, d2root, links, link_length, root_feeders_ub=[1, 1],
         root_capacity=[3, 3], initial_linkbits=[raw], **kwargs,
     )
     assert bounded.feasible and bounded.length == pytest.approx(7.0)
@@ -472,7 +470,7 @@ def test_ring_between_two_roots():
 
     # With room for 2 terminals at root 0, a ring of 5 opens after its second
     capped = hgszerox.solve(
-        VertexC, d2root, links, link_length, root_capacity=[2, None], **kwargs
+        coords, d2root, links, link_length, root_capacity=[2, None], **kwargs
     )
     assert capped.feasible and capped.length == pytest.approx(9.0)
     assert capped.groups == [[0, 1, 2, 3, 4], [5]]
@@ -480,7 +478,7 @@ def test_ring_between_two_roots():
 
     # No feeder at root 0 sends the ring back to root 1
     single = hgszerox.solve(
-        VertexC, d2root, links, link_length, root_feeders_ub=[0, None],
+        coords, d2root, links, link_length, root_feeders_ub=[0, None],
         **kwargs,
     )
     assert single.feasible and single.length == pytest.approx(12.0)
@@ -533,11 +531,11 @@ def test_finite_max_restarts_and_safety_cap(threads):
 
 @pytest.mark.parametrize('topology', ['radial', 'ringed'])
 def test_multi_root_blockmap_root_masked_pareto(topology):
-    VertexC, _, links, link_length, crossings = grid(4, 6, ROOT, 0.1)
-    T = len(VertexC) - 1
+    coords, _, links, link_length, crossings = grid(4, 6, ROOT, 0.1)
+    T = len(coords) - 1
     R = 2
     roots = np.array([[-1.5, 1.5], [6.5, 1.5]])
-    vc_mr = np.vstack((VertexC[:T], roots))
+    vc_mr = np.vstack((coords[:T], roots))
     d2root = np.hypot(
         vc_mr[:T, 0:1] - roots[:, 0],
         vc_mr[:T, 1:2] - roots[:, 1],
@@ -581,7 +579,7 @@ def test_multi_root_blockmap_cross_root_and_vector_pareto():
     # Cross-root blockage and root masking: link (0, 1) between Root-0 terminals
     # lies on y=1, blocking terminal 2 (0, 2) w.r.t. Root 0 (0, 0) AND blocking
     # terminal 3 (0, -2) w.r.t. Root 1 (0, 4).
-    VertexC = np.array([
+    coords = np.array([
         [-1.0, 1.0], [1.0, 1.0], [0.0, 2.0], [0.0, -2.0],
         [0.0, 0.0], [0.0, 4.0],
     ])
@@ -594,7 +592,7 @@ def test_multi_root_blockmap_cross_root_and_vector_pareto():
     links = np.array([[0, 1]])
     link_length = np.array([0.5])
     sol = hgszerox.solve(
-        VertexC, d2root, links, link_length,
+        coords, d2root, links, link_length,
         capacity=2, seed=1, max_iter=50, max_restarts=0, pool_max_dominators=0,
     )
     assert sol.feasible
@@ -642,43 +640,46 @@ def test_autotune_sizes_the_population_for_the_iteration_budget():
     assert tuning(nb_iter_no_improvement=200, max_restarts=0) == 'long'
 
 
-def test_infinite_link_lengths_behave_as_unavailable_links():
+def test_unavailable_links_behave_as_dropped_links():
     problem = instances.load('cazzaro_2022')
     lengths = problem['link_length']
+    E = len(lengths)
     ub = float(np.quantile(lengths, 0.7))
+    base_unavailable = problem['unavailable']
 
-    # Variant A: mark links over ub as +inf (keeping all canonical links and crossings)
-    inf_lengths = lengths.copy()
-    inf_lengths[inf_lengths > ub] = np.inf
-    prob_inf = {**problem, 'link_length': inf_lengths}
+    # Variant A: mark links over ub unavailable too (keeping all canonical links and crossings)
+    unavailable = np.union1d(base_unavailable, np.flatnonzero(lengths > ub))
+    prob_unav = {**problem, 'unavailable': unavailable}
 
-    # Variant B: drop links over ub and renumber crossings
-    keep = lengths <= ub
-    local_id = np.full(len(keep) + 1, -1, dtype=np.int64)
+    # Variant B: drop the unavailable links, renumbering crossings and unavailable feeders
+    keep = np.ones(E, dtype=bool)
+    keep[unavailable[unavailable < E]] = False
+    local_id = np.full(E + 1, -1, dtype=np.int64)
     local_id[:-1][keep] = np.arange(int(keep.sum()))
     pairs = local_id[problem['crossing_pairs']]
     pairs = pairs[(pairs >= 0).all(axis=1)]
     triples = -np.sort(-local_id[problem['crossing_triples']], axis=1)
     triples = triples[(triples >= 0).sum(axis=1) >= 2]
+    feeders = base_unavailable[base_unavailable >= E] - E
     prob_drop = {
         **problem,
         'links': problem['links'][keep],
         'link_length': lengths[keep],
+        'unavailable': int(keep.sum()) + feeders,
         'crossing_pairs': pairs,
         'crossing_triples': triples,
     }
 
     opts = {'capacity': 6, 'seed': 7, 'max_iter': 200, 'max_restarts': 0, 'autotune': False}
-    sol_inf = hgszerox.solve(**prob_inf, **opts)
+    # Unavailable links are priced at their lengths, the pairs of dropped links at the straight line: the
+    # two searches differ, but neither uses an unavailable link
+    sol_unav = hgszerox.solve(**prob_unav, **opts)
     sol_drop = hgszerox.solve(**prob_drop, **opts)
-    assert sol_inf.feasible and sol_drop.feasible
-    assert sol_inf.length == sol_drop.length
-    assert sol_inf.groups == sol_drop.groups
-    assert sol_inf.blockage == sol_drop.blockage
-    assert len(sol_inf.pool) == len(sol_drop.pool)
-    check(sol_inf, prob_inf, capacity=6)
+    assert sol_unav.feasible and sol_drop.feasible
+    check(sol_unav, prob_unav, capacity=6)
+    check(sol_drop, prob_drop, capacity=6)
 
-    # A warm start using an +inf link is accepted and immediately repaired into a feasible solution
+    # A warm start using an unavailable link is accepted and immediately repaired into a feasible solution
     sol_all = hgszerox.solve(**problem, **opts)
     used_edges = {
         tuple(sorted((a, b)))
@@ -689,11 +690,10 @@ def test_infinite_link_lengths_behave_as_unavailable_links():
         e for e, (u, v) in enumerate(problem['links'].tolist())
         if tuple(sorted((u, v))) in used_edges
     )
-    one_inf = lengths.copy()
-    one_inf[used_idx] = np.inf
+    prob_one = {**problem, 'unavailable': np.union1d(base_unavailable, [used_idx])}
     masked_edge = tuple(sorted(problem['links'][used_idx].tolist()))
     sol_repaired = hgszerox.solve(
-        **{**problem, 'link_length': one_inf},
+        **prob_one,
         initial_linkbits=[sol_all.linkbits],
         capacity=6, seed=7, max_iter=1, max_restarts=0, autotune=False,
     )
@@ -705,31 +705,39 @@ def test_infinite_link_lengths_behave_as_unavailable_links():
         for a, b in itertools.pairwise(g)
     }
     assert masked_edge not in repaired_edges
-    check(sol_repaired, {**problem, 'link_length': one_inf}, capacity=6)
+    check(sol_repaired, prob_one, capacity=6)
 
-    # An unrepairable +inf link warmstart (feeders_ub forces using the +inf link) is never reported feasible
+    # An unrepairable warm start (feeders_ub forces using the unavailable link) is never reported feasible
     tiny_vc = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, -1.0]])
     tiny_d2r = np.hypot(*(tiny_vc[:2] - tiny_vc[2]).T)
     tiny_links = np.array([[0, 1]])
     sol_unfeas = hgszerox.solve(
-        tiny_vc, tiny_d2r, tiny_links, np.array([np.inf]),
-        capacity=2, feeders_ub=1,
+        tiny_vc, tiny_d2r, tiny_links, np.array([1.0]),
+        unavailable=[0], capacity=2, feeders_ub=1,
         initial_linkbits=[linkbits(tiny_links, 2, [[0, 1]], [0])],
         max_iter=1, max_restarts=0, seed=1,
     )
     assert not sol_unfeas.feasible and sol_unfeas.n_unavailable > 0
 
-    # Negative, -inf, and NaN link lengths remain rejected
-    for bad in (-1.0, -np.inf, np.nan):
+    # Negative, infinite and NaN lengths are rejected, and so are unavailable entries out of range
+    for bad in (-1.0, -np.inf, np.inf, np.nan):
         bad_len = lengths.copy()
         bad_len[0] = bad
-        with pytest.raises(ValueError, match='non-negative or \\+inf'):
+        with pytest.raises(ValueError, match='finite and non-negative'):
             hgszerox.solve(**{**problem, 'link_length': bad_len}, capacity=6, max_iter=1)
+        bad_d2root = problem['d2root'].copy()
+        bad_d2root[0] = bad
+        with pytest.raises(ValueError, match='finite and non-negative'):
+            hgszerox.solve(**{**problem, 'd2root': bad_d2root}, capacity=6, max_iter=1)
+    T = len(problem['d2root'])
+    for bad in (-1, E + T):
+        with pytest.raises(ValueError, match='out of range'):
+            hgszerox.solve(**{**problem, 'unavailable': [bad]}, capacity=6, max_iter=1)
 
 
 def test_link_blockmap_geometry_and_targets():
     # Root 0 at (0, 0), Root 1 at (0, 4).
-    VertexC = np.array([
+    coords = np.array([
         [-1.0, 1.0],
         [1.0, 1.0],
         [0.0, 2.0],
@@ -738,8 +746,8 @@ def test_link_blockmap_geometry_and_targets():
         [0.0, 4.0],  # root 1
     ])
     links = np.array([[0, 1], [1, 0], [0, 3]])
-    bm_packed = hgszerox.link_blockmap(VertexC, links, nb_roots=2, packed=True)
-    bm_bool = hgszerox.link_blockmap(VertexC, links, nb_roots=2, packed=False)
+    bm_packed = hgszerox.link_blockmap(coords, links, nb_roots=2, packed=True)
+    bm_bool = hgszerox.link_blockmap(coords, links, nb_roots=2, packed=False)
     assert bm_packed.dtype == np.uint8 and bm_packed.shape == (3, 2, 1)
     assert bm_bool.dtype == np.bool_ and bm_bool.shape == (3, 2, 4)
     np.testing.assert_array_equal(
@@ -750,39 +758,38 @@ def test_link_blockmap_geometry_and_targets():
     np.testing.assert_array_equal(bm_bool[0, 0], [False, False, True, False])
     np.testing.assert_array_equal(bm_bool[0, 1], [False, False, False, False])
 
-    # Targets: exclude (2, 0), redirect (3, 0) to terminal 2, redirect (0, 0) & (1, 0) to bend (0, 3)
+    # Targets: exclude (2, 0), redirect (3, 0) to terminal 2, redirect (0, 0) & (1, 0) to bend (0, 3),
+    # an extra row of coords before the roots
     # Bend (0, 3) is blocked by (0, 1) w.r.t. root 0, so both 0 and 1 get blocked!
+    coords_bend = np.vstack((coords[:4], [(0.0, 3.0)], coords[4:]))
     targets = np.array([
         [4, 0],  # terminal 0 -> bend 0 for root 0
         [4, 1],  # terminal 1 -> bend 0 for root 0 (shared bend!)
         [-1, 2],  # terminal 2 -> excluded for root 0
         [2, 3],  # terminal 3 -> terminal 2 for root 0
     ], dtype=np.int32)
-    bend_coords = np.array([[0.0, 3.0]])
     bm_t = hgszerox.link_blockmap(
-        VertexC, links[:1], nb_roots=2,
-        blockage_targets=targets, blockage_coords=bend_coords, packed=False,
+        coords_bend, links[:1], nb_roots=2, blockage_targets=targets, packed=False,
     )
     np.testing.assert_array_equal(bm_t[0, 0], [True, True, False, True])
     np.testing.assert_array_equal(bm_t[0, 1], [False, False, False, False])
 
     # Empty links returns empty (0, R, ceil(T/8)) / (0, R, T)
-    assert hgszerox.link_blockmap(VertexC, np.empty((0, 2), dtype=np.int32), nb_roots=2).shape == (0, 2, 1)
-    assert hgszerox.link_blockmap(VertexC, [], nb_roots=2, packed=False).shape == (0, 2, 4)
+    assert hgszerox.link_blockmap(coords, np.empty((0, 2), dtype=np.int32), nb_roots=2).shape == (0, 2, 1)
+    assert hgszerox.link_blockmap(coords, [], nb_roots=2, packed=False).shape == (0, 2, 4)
 
 
 def test_malformed_blockage_targets_rejected():
-    VertexC, d2root, links, _, _ = grid(2, 3, ROOT, 0.0)
+    coords, d2root, links, _, _ = grid(2, 3, ROOT, 0.0)
     T = len(d2root)
     with pytest.raises(ValueError, match='integer'):
-        hgszerox.link_blockmap(VertexC, links, blockage_targets=np.zeros(T, dtype=np.float64))
+        hgszerox.link_blockmap(coords, links, blockage_targets=np.zeros(T, dtype=np.float64))
     with pytest.raises(ValueError, match='shape'):
-        hgszerox.link_blockmap(VertexC, links, blockage_targets=np.zeros((T, 2), dtype=np.int32))
+        hgszerox.link_blockmap(coords, links, blockage_targets=np.zeros((T, 2), dtype=np.int32))
     with pytest.raises(ValueError, match='range'):
-        hgszerox.link_blockmap(VertexC, links, blockage_targets=np.full(T, T, dtype=np.int32))
+        hgszerox.link_blockmap(coords, links, blockage_targets=np.full(T, T, dtype=np.int32))
     with pytest.raises(ValueError, match='finite'):
         hgszerox.link_blockmap(
-            VertexC, links,
+            np.vstack((coords[:T], [(np.nan, 0.0)], coords[T:])), links,
             blockage_targets=np.full(T, T, dtype=np.int32),
-            blockage_coords=np.array([[np.nan, 0.0]]),
         )

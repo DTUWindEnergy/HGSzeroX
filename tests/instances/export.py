@@ -6,9 +6,10 @@ named, or all of them.
 
 An instance holds the problem arguments that OptiWindNet's ``HGSzeroX`` passes
 to :func:`hgszerox.solve` for a site (its ``hgszerox_problem``): coordinates,
-feeder and link lengths, crossings, optional blockage target overrides for
-obstructed feeders, plus the inflow of sites with unequal turbine power. The bounds of the search (capacity, topology, feeder and root
-bounds) are left to the tests, except for the capacity that the inflow of
+feeder and link lengths, unavailable links and feeders, crossings, optional
+blockage target overrides for obstructed feeders, plus the inflow of sites with
+unequal turbine power. The bounds of the search (capacity, topology, feeder and
+root bounds) are left to the tests, except for the capacity that the inflow of
 unequal turbine power is quantized for, which ``manifest.json`` records along
 with the origin of each instance.
 """
@@ -44,12 +45,12 @@ SITES = {
 }
 
 DTYPES = {
-    'VertexC': np.float64,
+    'coords': np.float64,
     'd2root': np.float64,
     'links': np.int32,
     'link_length': np.float64,
+    'unavailable': np.int32,
     'blockage_targets': np.int32,
-    'blockage_coords': np.float64,
     'crossing_pairs': np.int32,
     'crossing_triples': np.int32,
     'inflow': np.int32,

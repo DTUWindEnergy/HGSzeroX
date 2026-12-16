@@ -122,10 +122,13 @@ static Result solve(const Problem & problem, AlgorithmParameters ap, const std::
 static double checkSolution(const Problem & problem, const std::vector < std::vector < int > > & groups)
 {
 	const int T = (int)problem.d2root.size();
+	const int E = (int)problem.links.size();
+	const std::set < int > unavailable(problem.unavailable.begin(), problem.unavailable.end());
+	auto hasFeeder = [&](int t) { return !unavailable.contains(E + t); }; // single root
 	std::map < std::pair < int, int >, int > linkOf;
-	for (int e = 0; e < (int)problem.links.size(); e++)
+	for (int e = 0; e < E; e++)
 	{
-		if (!std::isfinite(problem.linkLength[e])) continue;
+		if (unavailable.contains(e)) continue;
 		linkOf[{problem.links[e][0], problem.links[e][1]}] = e;
 		linkOf[{problem.links[e][1], problem.links[e][0]}] = e;
 	}
@@ -148,15 +151,15 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 				length += problem.linkLength[it->second];
 			}
 		}
-		CHECK(std::isfinite(problem.d2root[group.front()]));
+		CHECK(hasFeeder(group.front()));
 		length += problem.d2root[group.front()];
 		if (problem.topology == Topology::Ringed)
 		{
-			CHECK(std::isfinite(problem.d2root[group.back()]));
+			CHECK(hasFeeder(group.back()));
 			length += problem.d2root[group.back()];
 		}
 		else if (problem.topology == Topology::Radial && group.size() > 1)
-			CHECK(!std::isfinite(problem.d2root[group.back()]) || problem.d2root[group.front()] <= problem.d2root[group.back()]); // fed at the cheaper end
+			CHECK(!hasFeeder(group.back()) || problem.d2root[group.front()] <= problem.d2root[group.back()]); // fed at the cheaper end
 		const int groupCap = problem.topology == Topology::Ringed ? 2 * problem.capacity : problem.capacity;
 		CHECK(load <= groupCap);
 	}
@@ -316,7 +319,7 @@ int main()
 
 	run("terminals without a feeder are inside their subtrees", [&] {
 		Problem problem = site("cazzaro_2022", Topology::Radial, 6);
-		for (int t = 0; t < (int)problem.d2root.size(); t += 4) problem.d2root[t] = INFINITY;
+		for (int t = 0; t < (int)problem.d2root.size(); t += 4) problem.unavailable.push_back((int)problem.links.size() + t);
 		Result result = solve(problem, ap);
 		checkSolution(problem, result.groups);
 	});
@@ -417,6 +420,10 @@ int main()
 		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
 		p = base; p.linkLength[0] = -1.; CHECK(rejects(p));
 		p = base; p.linkLength[0] = -INFINITY; CHECK(rejects(p));
+		p = base; p.linkLength[0] = INFINITY; CHECK(rejects(p));
+		p = base; p.d2root[0] = INFINITY; CHECK(rejects(p));
+		p = base; p.unavailable = {-1}; CHECK(rejects(p));
+		p = base; p.unavailable = {(int)base.links.size() + 4}; CHECK(rejects(p)); // past the last feeder
 		p = base; p.linkLength[0] = NAN; CHECK(rejects(p));
 		p = base; p.crossingPairs.push_back({0, 99}); CHECK(rejects(p));
 		p = base; p.feedersMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
@@ -442,7 +449,7 @@ int main()
 		problem.linkLength.clear();
 		problem.crossingPairs.clear();
 		auto prepared = prepareProblem(problem);
-		problem.d2root.assign(7, INFINITY);
+		problem.d2root.assign(7, NAN);
 		for (int threads : {1, 2})
 		{
 			AlgorithmParameters options = ap;
@@ -450,6 +457,7 @@ int main()
 			options.nbIterNoImprovement = 5;
 			const auto result = solveProblem(prepared, options);
 			CHECK(result.feasible && result.best.groups().size() == 7);
+			CHECK(std::isfinite(result.best.length));
 			CHECK(result.discoveryTime <= result.activeTime);
 		}
 	});
@@ -1051,30 +1059,32 @@ int main()
 		}
 	});
 
-	run("infinite link lengths match dropping links and repair warm starts using them", [&] {
+	run("unavailable links match dropping links and repair warm starts using them", [&] {
 		Problem base = site("cazzaro_2022", Topology::Radial, 6);
 		// Pick a threshold that drops a substantial subset of links while keeping the instance feasible
 		std::vector < double > sortedLens = base.linkLength;
 		std::sort(sortedLens.begin(), sortedLens.end());
 		const double ub = sortedLens[sortedLens.size() * 7 / 10];
 
-		// Variant A: mark links above ub as +inf, keeping all canonical links and crossings
-		Problem withInf = base;
-		int nbInf = 0;
-		for (double & l : withInf.linkLength)
-			if (l > ub) { l = INFINITY; nbInf++; }
-		CHECK(nbInf > 0);
+		// Variant A: mark links above ub unavailable too, keeping all canonical links and crossings
+		const int E = (int)base.links.size();
+		const std::set < int > baseUnavailable(base.unavailable.begin(), base.unavailable.end());
+		Problem withUnav = base;
+		for (int e = 0; e < E; e++)
+			if (base.linkLength[e] > ub && !baseUnavailable.contains(e)) withUnav.unavailable.push_back(e);
+		CHECK(withUnav.unavailable.size() > base.unavailable.size());
 
-		// Variant B: drop links above ub and renumber crossings
+		// Variant B: drop the unavailable links and those above ub, renumbering crossings and unavailable feeders
 		Problem dropped = base;
 		dropped.links.clear();
 		dropped.linkLength.clear();
+		dropped.unavailable.clear();
 		dropped.crossingPairs.clear();
 		dropped.crossingTriples.clear();
 		std::vector < int > localId(base.links.size(), -1);
 		for (size_t e = 0; e < base.links.size(); e++)
 		{
-			if (base.linkLength[e] > ub) continue;
+			if (base.linkLength[e] > ub || baseUnavailable.contains((int)e)) continue;
 			localId[e] = (int)dropped.links.size();
 			dropped.links.push_back(base.links[e]);
 			dropped.linkLength.push_back(base.linkLength[e]);
@@ -1089,51 +1099,52 @@ int main()
 			for (int e : tr) if (e >= 0 && localId[e] >= 0) kept[n++] = localId[e];
 			if (n >= 2) dropped.crossingTriples.push_back(kept);
 		}
+		for (int k : base.unavailable)
+			if (k >= E) dropped.unavailable.push_back((int)dropped.links.size() + k - E);
 
-		AlgorithmParameters infAp = ap;
-		infAp.maxIter = 300;
-		infAp.maxRestarts = 0;
-		infAp.seed = 42;
-		auto prepInf = prepareProblem(withInf);
+		AlgorithmParameters unavAp = ap;
+		unavAp.maxIter = 300;
+		unavAp.maxRestarts = 0;
+		unavAp.seed = 42;
+		auto prepUnav = prepareProblem(withUnav);
 		auto prepDrop = prepareProblem(dropped);
-		CHECK(prepInf->nbLinks == (int)base.links.size());
-		CHECK(prepInf->nbAvailableLinks == prepDrop->nbLinks);
-		CHECK(prepInf->neighbors == prepDrop->neighbors);
-		CHECK(prepInf->maxLength == prepDrop->maxLength);
-		CHECK(prepInf->hasCrossings == prepDrop->hasCrossings);
+		CHECK(prepUnav->nbLinks == (int)base.links.size());
+		CHECK(prepUnav->nbAvailableLinks == prepDrop->nbLinks);
+		CHECK(prepUnav->neighbors == prepDrop->neighbors);
+		CHECK(prepUnav->maxLength == prepDrop->maxLength);
+		CHECK(prepUnav->hasCrossings == prepDrop->hasCrossings);
 
-		auto resInf = solveProblem(prepInf, infAp);
-		auto resDrop = solveProblem(prepDrop, infAp);
-		CHECK(resInf.feasible && resDrop.feasible);
-		CHECK(resInf.best.length == resDrop.best.length);
-		CHECK(resInf.best.groups() == resDrop.best.groups());
-		CHECK(resInf.best.blockage == resDrop.best.blockage);
-		CHECK(resInf.pool.size() == resDrop.pool.size());
-		checkSolution(withInf, resInf.best.groups());
+		// Unavailable links are priced at their lengths, the pairs of dropped links at the straight line: the two
+		// searches differ, but neither uses an unavailable link
+		auto resUnav = solveProblem(prepUnav, unavAp);
+		auto resDrop = solveProblem(prepDrop, unavAp);
+		CHECK(resUnav.feasible && resDrop.feasible);
+		checkSolution(withUnav, resUnav.best.groups());
+		checkSolution(dropped, resDrop.best.groups());
 
-		// A warm start using an +inf link is accepted into the infeasible subpopulation and repaired immediately
-		auto resBase = solveProblem(prepareProblem(base), infAp);
+		// A warm start using an unavailable link is accepted into the infeasible subpopulation and repaired immediately
+		auto resBase = solveProblem(prepareProblem(base), unavAp);
 		CHECK(resBase.feasible);
-		auto resWarm = solveProblem(prepInf, infAp, {resBase.best.linkBits});
+		auto resWarm = solveProblem(prepUnav, unavAp, {resBase.best.linkBits});
 		CHECK(resWarm.feasible && resWarm.unavailable == 0 && resWarm.crossings == 0);
-		checkSolution(withInf, resWarm.best.groups());
+		checkSolution(withUnav, resWarm.best.groups());
 
-		// If the only link of a 2-terminal problem is +inf, the warm start is accepted and repaired into two singletons
+		// If the only link of a 2-terminal problem is unavailable, the warm start is accepted and repaired into two singletons
 		Problem tiny = grid(1, 2, 0., -1., Topology::Radial, 2);
 		auto prepTinyAll = prepareProblem(tiny);
-		auto resTinyAll = solveProblem(prepTinyAll, infAp);
+		auto resTinyAll = solveProblem(prepTinyAll, unavAp);
 		CHECK(resTinyAll.feasible && resTinyAll.best.groups().size() == 1);
-		tiny.linkLength[0] = INFINITY;
-		auto prepTinyInf = prepareProblem(tiny);
-		const LinkBits bits = LinkBits::unpackBigEndian(resTinyAll.best.linkBits, prepTinyInf->nbLinkBits);
-		CHECK(decodeGroupsFromLinkBits(*prepTinyInf, bits).size() == 1);
-		auto resTinyRepaired = solveProblem(prepTinyInf, infAp, {resTinyAll.best.linkBits});
+		tiny.unavailable = {0};
+		auto prepTinyUnav = prepareProblem(tiny);
+		const LinkBits bits = LinkBits::unpackBigEndian(resTinyAll.best.linkBits, prepTinyUnav->nbLinkBits);
+		CHECK(decodeGroupsFromLinkBits(*prepTinyUnav, bits).size() == 1);
+		auto resTinyRepaired = solveProblem(prepTinyUnav, unavAp, {resTinyAll.best.linkBits});
 		CHECK(resTinyRepaired.feasible && resTinyRepaired.unavailable == 0);
 		CHECK(resTinyRepaired.best.groups().size() == 2);
 
-		// When no feasible repair exists (feedersMax=1 forces using the +inf link), it is never reported as feasible
+		// When no feasible repair exists (feedersMax=1 forces using the unavailable link), it is never reported as feasible
 		tiny.feedersMax = 1;
-		auto resTinyUnfeas = solveProblem(prepareProblem(tiny), infAp, {resTinyAll.best.linkBits});
+		auto resTinyUnfeas = solveProblem(prepareProblem(tiny), unavAp, {resTinyAll.best.linkBits});
 		CHECK(!resTinyUnfeas.feasible && resTinyUnfeas.unavailable > 0);
 	});
 
@@ -1158,11 +1169,12 @@ int main()
 		CHECK(bytes[0] == uint8_t(0x80u >> 2));
 		CHECK(bytes[1] == uint8_t(0x80u >> 5));
 
-		// Drop terminal 2 (-1) and point terminals 0 and 1 to shared bend (0, 3)
+		// Drop terminal 2 (-1) and point terminals 0 and 1 to shared bend (0, 3), an extra row before the root
+		std::vector < std::array < double, 2 > > vcBend = vc;
+		vcBend.insert(vcBend.end() - 1, {0., 3.});
 		std::vector < int > targets = {6, 6, -1, 3, 4, 5};
-		std::vector < std::array < double, 2 > > bends = {{0., 3.}};
+		in.vertexC = vcBend;
 		in.blockageTargets = targets;
-		in.blockageCoords = bends;
 		CHECK(computeLinkBlockmapWords(in, words) == 1);
 		CHECK(words[0] == ((1ULL << 0) | (1ULL << 1)));
 		CHECK(words[1] == (1ULL << 5));

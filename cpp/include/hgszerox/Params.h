@@ -46,21 +46,24 @@ enum class Topology { Radial, Ringed };
 // T - 1, and a solution partitions them into groups (subtrees or rings), each an ordered sequence of
 // terminals joined by links and connected to the roots by feeders.
 //
-// A pair of terminals is an available link only if it is listed in links with a finite linkLength, and a
-// terminal has a feeder to a root only if its d2root is finite. A solution using any other connection,
-// crossing two of its links, or breaking the bounds of the feeder counts, the group loads or the root loads
-// is infeasible: the search penalizes it and never reports it as a feasible solution. A connection that is
-// not available is priced at the straight-line length between its ends.
+// A pair of terminals is an available link only if it is listed in links and not in unavailable, and a
+// terminal has a feeder to a root only if that feeder is not in unavailable. A solution using any other
+// connection, crossing two of its links, or breaking the bounds of the feeder counts, the group loads or the
+// root loads is infeasible: the search penalizes it and never reports it as a feasible solution. A listed link
+// or a feeder that is unavailable is priced at its length, and a pair of terminals that is not listed at the
+// straight-line length between them.
 struct Problem
 {
 	Topology topology = Topology::Radial;
-	int nbRoots = 1;									// Number of roots (R >= 1); VertexC has T + R rows and d2root has T * R entries
-	std::vector < std::array < double, 2 > > VertexC;	// Coordinates of the terminals followed by those of the roots (T + R rows)
-	std::vector < double > d2root;						// Feeder length of each (terminal, root) pair, terminal-major [t * R + r] (+inf if unavailable)
+	int nbRoots = 1;									// Number of roots (R >= 1): the last R rows of VertexC; d2root has T * R entries
+	std::vector < std::array < double, 2 > > VertexC;	// Coordinates of the T terminals, then of any extra points (blockage targets), then of the R roots
+	std::vector < double > d2root;						// Feeder length of each (terminal, root) pair, terminal-major [t * R + r]
 	std::vector < std::array < int, 2 > > links;		// Terminal links, as pairs of terminals (in the order of linkbits)
-	std::vector < double > linkLength;					// Length of each link (+inf if unavailable)
-	std::vector < int > blockageTargets;				// Optional (T * R) terminal-major blockage target per (t, r): -1 excludes, 0..T-1 terminal, T..T+M-1 blockageCoords
-	std::vector < std::array < double, 2 > > blockageCoords; // Optional (M, 2) extra blockage target coordinates (e.g. first bends for obstructed feeders)
+	std::vector < double > linkLength;					// Length of each link
+	std::vector < int > unavailable;					// Unavailable links and feeders, by linkbits position: e for link e, E + t * R + r for
+														// the feeder of terminal t to root r
+	std::vector < int > blockageTargets;				// Optional (T * R) terminal-major blockage target per (t, r): -1 excludes, otherwise a row
+														// of VertexC before the roots: a terminal, or an extra point (e.g. the first bend of an obstructed feeder)
 	// Crossings, as OptiWindNet models them: a link of the Delaunay triangulation crosses only the diagonal of the
 	// quadrilateral around it, and the diagonals across the sides of a triangle cross each other inside it
 	std::vector < std::array < int, 2 > > crossingPairs;	// Links that cross, each link in at most one pair (a Delaunay link and its diagonal)
@@ -81,9 +84,12 @@ struct Problem
 // straight to prepareProblem() without copying them into intermediate std::vectors.
 struct ProblemView
 {
-	BlockmapInput geometry;			// Roots, coordinates, links and blockage targets (prepareProblem sets nbTerminals from d2root)
+	BlockmapInput geometry;			// Roots, coordinates, links and blockage targets (prepareProblem sets nbTerminals from d2root and
+									// linkAvailable from unavailable)
 	Topology topology = Topology::Radial;
 	std::span < const double > d2root;
+	std::span < const double > linkLength;
+	std::span < const int > unavailable;
 	std::span < const std::array < int, 2 > > crossingPairs;
 	std::span < const std::array < int, 3 > > crossingTriples;
 	std::span < const int > inflow;
@@ -139,7 +145,7 @@ struct ProblemData
 	bool hasCrossings;									// Whether any two links cross
 
 	std::vector < double > inflow;						// [i] for i in 1..T (inflow[0] = 0)
-	std::vector < double > feederLength;				// [i * R + r] Feeder length (straight-line length if unavailable)
+	std::vector < double > feederLength;				// [i * R + r] Feeder length
 	std::vector < char > isFeederAvailable;				// [i * R + r]
 	std::vector < int > bestRoot;						// [i] Best root for terminal i (available feeder first, then shortest length)
 	std::vector < double > bestFeederLength;			// [i] feederLength[i * R + bestRoot[i]]
@@ -147,8 +153,8 @@ struct ProblemData
 
 	// Dense (T + 1) x (T + 1) matrices over the internal indices; the row and the column of the root are
 	// zero, so that the connections to the root weigh nothing in a sum of link lengths
-	std::vector < double > pairLength;					// Link length, or straight-line length if not a link
-	std::vector < int > pairLink;						// Index of the link (>= 0), -1 if unavailable terminal pair, -2 if root or self
+	std::vector < double > pairLength;					// Link length, or straight-line length if not a listed link
+	std::vector < int > pairLink;						// Index of the available link (>= 0), -1 if unavailable terminal pair, -2 if root or self
 
 	int nbLinks = 0;
 	int nbAvailableLinks = 0;
