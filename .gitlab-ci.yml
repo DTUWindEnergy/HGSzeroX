@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
+# Linting and Linux tests for DTU's self-hosted GitLab; multi-OS tests, docs and
+# releases run on the GitHub mirror (.github/workflows/).
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+default:
+  tags: [linux]
+
+stages:
+  - lint
+  - test
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_PROGRESS_BAR: "off"
+  GIT_DEPTH: "0"  # setuptools-scm needs tags for the version
+
+# Full python:*-trixie images already include GCC 14 (C++23), make and git; cmake
+# comes from PyPI (avoiding slow apt-get on the runners).
+
+lint:
+  stage: lint
+  image: python:3.14-trixie
+  script:
+    - python -m pip install prek reuse
+    - SKIP=pyrefly prek run --all-files --show-diff-on-failure
+    - reuse lint
+
+cpp-lint:
+  stage: lint
+  image: python:3.14-trixie
+  before_script:
+    - python -m pip install --upgrade pip
+    - python -m pip install --group lint numpy nanobind cmake
+  script:
+    - cmake -S cpp -B build-lint -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE="$(which python)"
+        -DHGSZEROX_WERROR=ON -DHGSZEROX_CLANG_TIDY=ON
+    - cmake --build build-lint --parallel
+    - cmake -S . -B build-lint-py -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE="$(which python)"
+        -DSKBUILD_PROJECT_NAME=hgszerox -DSKBUILD_PROJECT_VERSION=0.0.0
+        -DHGSZEROX_WARNINGS=ON -DHGSZEROX_WERROR=ON -DHGSZEROX_CLANG_TIDY=ON
+    - cmake --build build-lint-py --target _core --parallel
+
+test:
+  stage: test
+  image: python:${PYTHON_VERSION}-trixie
+  parallel:
+    matrix:
+      - PYTHON_VERSION: ["3.11", "3.14"]
+  before_script:
+    - python -m pip install --upgrade pip build
+  script:
+    - python -m build --sdist
+    - python -m pip install --group test dist/*.tar.gz
+    - cd /tmp && python -m pytest -v "$CI_PROJECT_DIR/tests"
+
+cpp-test:
+  stage: test
+  image: python:3.14-trixie
+  before_script:
+    - python -m pip install numpy cmake
+  script:
+    - cmake -S cpp -B build-cpp -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE="$(which python)"
+    - cmake --build build-cpp --parallel
+    - ctest --test-dir build-cpp --output-on-failure
