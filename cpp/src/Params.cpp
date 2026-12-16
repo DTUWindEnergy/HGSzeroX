@@ -100,10 +100,6 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		D.totalInflow += inflow;
 		D.maxInflow = std::max<double>(D.maxInflow, inflow);
 	}
-	// Straight-line length between rows a and b of VertexC: the price of a pair of terminals that is not a link
-	auto straight = [&](size_t a, size_t b) {
-		return std::hypot(vertexC[a][0] - vertexC[b][0], vertexC[a][1] - vertexC[b][1]);
-	};
 
 	// Feeders (terminal-major [i * R + r] for internal terminal i in 1..T and root r in 0..R-1)
 	D.maxLength = 0.;
@@ -141,17 +137,33 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 
 	// Pairs of terminals: straight-line lengths, then the links.
 	// pairLink encodes >= 0 for an available link, -1 for an unavailable terminal pair, -2 for root or self.
-	D.pairLength.assign(N * N, 0.);
-	D.pairLink.assign(N * N, -2);
+	// The straight-line lengths, the price of a pair of terminals that is not a link, fill whole rows from the
+	// coordinates laid out by axis, which the compiler vectorizes; the root's row and column and the diagonal
+	// are then reset.
+	std::vector < double > x(N, 0.), y(N, 0.);
 	for (int i = 1; i < N; i++)
-		for (int j = i + 1; j < N; j++)
+	{
+		x[i] = vertexC[size_t(i - 1)][0];
+		y[i] = vertexC[size_t(i - 1)][1];
+	}
+	D.pairLength.resize(size_t(N) * size_t(N));
+	D.pairLink.assign(size_t(N) * size_t(N), -1);
+	std::fill_n(D.pairLength.begin(), N, 0.);
+	std::fill_n(D.pairLink.begin(), N, -2);
+	for (int i = 1; i < N; i++)
+	{
+		double * row = D.pairLength.data() + size_t(i) * size_t(N);
+		const double xi = x[i], yi = y[i];
+		for (int j = 1; j < N; j++)
 		{
-			const double d = straight(size_t(i - 1), size_t(j - 1));
-			D.pairLength[i * N + j] = d;
-			D.pairLength[j * N + i] = d;
-			D.pairLink[i * N + j] = -1;
-			D.pairLink[j * N + i] = -1;
+			const double dx = x[j] - xi, dy = y[j] - yi;
+			row[j] = std::sqrt(dx * dx + dy * dy);
 		}
+		row[0] = 0.;
+		row[i] = 0.;
+		D.pairLink[size_t(i) * size_t(N)] = -2;
+		D.pairLink[size_t(i) * size_t(N) + size_t(i)] = -2;
+	}
 	D.nbLinks = E;
 	D.nbAvailableLinks = 0;
 	D.nbLinkBits = E + T * R;
