@@ -19,15 +19,15 @@
 // When linkAvailable is not empty, links with !linkAvailable[e] are skipped and their output rows remain zeroed.
 struct BlockmapInput
 {
-	int nbTerminals = 0;
-	int nbRoots = 1;
+	int nTerminals = 0;
+	int nRoots = 1;
 	std::span < const std::array < double, 2 > > vertexC;			// T terminals, any extra points, then R roots
 	std::span < const std::array < int, 2 > > links;
 	std::span < const char > linkAvailable;							// Empty, or one entry per link
 	std::span < const int > blockageTargets;						// Empty, or T * R entries, terminal-major
 };
 
-// Validates nbRoots, nbTerminals, vertexC finiteness/size, and link endpoint bounds.
+// Validates nRoots, nTerminals, vertexC finiteness/size, and link endpoint bounds.
 void validateBlockmapGeometry(const BlockmapInput & input);
 
 // Computes LSB-first uint64_t blockage words of shape (E, R, ceil(T / 64)).

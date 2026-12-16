@@ -248,7 +248,7 @@ class Solution(PoolEntry):
         termination: stopping reason — ``'singleton'`` (single terminal),
             ``'time_limit'`` (``time`` reached ``time_limit``),
             ``'iteration_limit'`` (total iterations reached ``max_iter``), or
-            ``'no_improvement'`` (stagnated for ``nb_iter_no_improvement``
+            ``'no_improvement'`` (stagnated for ``n_iter_no_improvement``
             iterations after ``max_restarts`` population restarts).
         log: solver log.
     """
@@ -299,7 +299,7 @@ def _opt_int32(values, *, cols=None, none_as_neg1=False):
     return arr.reshape(-1, cols) if cols else arr
 
 
-def _blockage_targets_arg(blockage_targets, nb_terminals, nb_roots):
+def _blockage_targets_arg(blockage_targets, n_terminals, n_roots):
     """Validate and flatten an optional blockage target array."""
     if blockage_targets is None:
         return np.zeros(0, dtype=np.int32)
@@ -308,13 +308,13 @@ def _blockage_targets_arg(blockage_targets, nb_terminals, nb_roots):
         raise ValueError(
             f'blockage_targets must have an integer dtype, got {arr.dtype}'
         )
-    if arr.ndim == 1 and nb_roots == 1:
-        if arr.shape != (nb_terminals,):
+    if arr.ndim == 1 and n_roots == 1:
+        if arr.shape != (n_terminals,):
             raise ValueError(
-                f'1D blockage_targets must have shape {(nb_terminals,)}, got {arr.shape}'
+                f'1D blockage_targets must have shape {(n_terminals,)}, got {arr.shape}'
             )
     elif arr.ndim == 2:
-        expected = (nb_terminals, nb_roots)
+        expected = (n_terminals, n_roots)
         if arr.shape != expected:
             raise ValueError(
                 f'2D blockage_targets must have shape {expected}, got {arr.shape}'
@@ -330,7 +330,7 @@ def _blockage_targets_arg(blockage_targets, nb_terminals, nb_roots):
 def link_blockmap(
     coords,
     links,
-    nb_roots: int = 1,
+    n_roots: int = 1,
     *,
     blockage_targets=None,
     packed: bool = True,
@@ -349,7 +349,7 @@ def link_blockmap(
             that ``blockage_targets`` refers to, then of the ``R`` roots (the
             last ``R`` rows). Without ``blockage_targets``, ``T + R`` rows.
         links: (E, 2) terminal links, as pairs of terminal indices.
-        nb_roots: number of roots ``R`` at the end of ``coords``.
+        n_roots: number of roots ``R`` at the end of ``coords``.
         blockage_targets: optional integer array of shape ``(T, R)`` (or
             ``(T,)`` when ``R == 1``) giving the blockage target of each
             ``(t, r)``: ``-1`` excludes ``(t, r)``, otherwise a row of
@@ -366,7 +366,7 @@ def link_blockmap(
         ``packed=False``.
     """
     coords_arr = _as_2d_array(coords, np.float64, 'coords', '(T + M + R, 2)')
-    R = int(nb_roots)
+    R = int(n_roots)
     T = (
         int(coords_arr.shape[0]) - R
         if blockage_targets is None
@@ -471,8 +471,8 @@ def solve(
         log_callback: callable receiving each log line.
         **algorithm_parameters: search parameters (see
             :data:`DEFAULT_ALGO_PARAMS`), e.g. ``seed``, ``time_limit``,
-            ``max_iter``, ``nb_iter_no_improvement``, ``min_rel_improvement``,
-            ``max_restarts``, ``num_threads``, ``pool_size``, ``pool_max_dominators``
+            ``max_iter``, ``n_iter_no_improvement``, ``min_rel_improvement``,
+            ``max_restarts``, ``n_threads``, ``pool_size``, ``pool_max_dominators``
             and ``autotune``.
 
             ``pool_max_dominators`` (default ``2``) is the maximum number of
@@ -492,7 +492,7 @@ def solve(
             run takes about ``time_limit`` of wall-clock time on an idle
             machine, and longer under load),
             ``max_iter > 0`` (total iterations across restarts), or stagnation
-            (``nb_iter_no_improvement`` consecutive iterations without a
+            (``n_iter_no_improvement`` consecutive iterations without a
             relative cost improvement of at least ``min_rel_improvement``) once
             ``max_restarts`` restarts have already been performed. When
             stagnation occurs before ``max_restarts`` is reached (or whenever
@@ -515,17 +515,17 @@ def solve(
     coords_arr = _as_2d_array(coords, np.float64, 'coords', '(T + M + R, 2)')
     d2root_arr = np.ascontiguousarray(d2root, dtype=np.float64)
     if d2root_arr.ndim == 1:
-        nb_roots = 1
+        n_roots = 1
         d2root_flat = d2root_arr
     elif d2root_arr.ndim == 2:
-        nb_roots = int(d2root_arr.shape[1])
+        n_roots = int(d2root_arr.shape[1])
         d2root_flat = d2root_arr.reshape(-1)
     else:
         raise ValueError(
             f'd2root must be 1D (T,) or 2D (T, R), got shape {d2root_arr.shape}'
         )
     targets_flat = _blockage_targets_arg(
-        blockage_targets, int(d2root_arr.shape[0]), nb_roots
+        blockage_targets, int(d2root_arr.shape[0]), n_roots
     )
     algorithm = _algorithm_args(algorithm_parameters)
     initial_linkbits = (
@@ -536,7 +536,7 @@ def solve(
     result = _core.solve(
         coords=coords_arr,
         d2root=d2root_flat,
-        nb_roots=nb_roots,
+        n_roots=n_roots,
         links=np.ascontiguousarray(links, dtype=np.int32).reshape(-1, 2),
         link_length=np.ascontiguousarray(link_length, dtype=np.float64),
         unavailable=_opt_int32(unavailable),

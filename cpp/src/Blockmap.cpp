@@ -8,8 +8,8 @@
 
 void validateBlockmapGeometry(const BlockmapInput & input)
 {
-	const int T = input.nbTerminals;
-	const int R = input.nbRoots;
+	const int T = input.nTerminals;
+	const int R = input.nRoots;
 	if (R < 1) throw std::invalid_argument("The problem must have at least one root.");
 	if (T < 1) throw std::invalid_argument("The problem must have at least one terminal.");
 	if (input.vertexC.size() < size_t(T) + size_t(R))
@@ -42,8 +42,8 @@ struct BlockageTarget
 
 void validateBlockmapInput(const BlockmapInput & input, bool validateGeometry)
 {
-	const int T = input.nbTerminals;
-	const int R = input.nbRoots;
+	const int T = input.nTerminals;
+	const int R = input.nRoots;
 	if (validateGeometry) validateBlockmapGeometry(input);
 	if (!input.linkAvailable.empty() && input.linkAvailable.size() != input.links.size())
 		throw std::invalid_argument("linkAvailable must be empty or have one entry per link.");
@@ -63,8 +63,8 @@ void validateBlockmapInput(const BlockmapInput & input, bool validateGeometry)
 int computeLinkBlockmapWords(const BlockmapInput & input, std::vector < uint64_t > & out, bool validateGeometry)
 {
 	validateBlockmapInput(input, validateGeometry);
-	const int T = input.nbTerminals;
-	const int R = input.nbRoots;
+	const int T = input.nTerminals;
+	const int R = input.nRoots;
 	const size_t E = input.links.size();
 	const int W = (T + 63) / 64;
 	const size_t linkStride = size_t(R) * size_t(W);
@@ -204,13 +204,13 @@ int computeLinkBlockmapBytes(const BlockmapInput & input, std::vector < uint8_t 
 {
 	std::vector < uint64_t > words;
 	const int W = computeLinkBlockmapWords(input, words);
-	const int T = input.nbTerminals;
-	const int R = input.nbRoots;
+	const int T = input.nTerminals;
+	const int R = input.nRoots;
 	const size_t E = input.links.size();
 	const int rowBytes = (T + 7) / 8;
-	const size_t nbRows = E * size_t(R);
-	out.assign(nbRows * size_t(rowBytes), 0);
-	for (size_t row = 0; row < nbRows; row++)
+	const size_t nRows = E * size_t(R);
+	out.assign(nRows * size_t(rowBytes), 0);
+	for (size_t row = 0; row < nRows; row++)
 		LinkBits::packBigEndianWords(std::span(words).subspan(row * size_t(W), size_t(W)),
 			std::span(out).subspan(row * size_t(rowBytes), size_t(rowBytes)));
 	return rowBytes;

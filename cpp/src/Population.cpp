@@ -94,7 +94,7 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	{
 		listFeasibilityLoad.push(myIndividual->eval.loadViolation == 0. && myIndividual->eval.rootLoadViolation == 0.);
 		listFeasibilityGroups.push(myIndividual->eval.groupsShortfall == 0 && myIndividual->eval.rootFeedersViolation == 0);
-		listFeasibilityLinks.push(myIndividual->eval.nbUnavailable == 0);
+		listFeasibilityLinks.push(myIndividual->eval.nUnavailable == 0);
 	}
 
 	// Find the adequate subpopulation in relation to the individual feasibility
@@ -131,8 +131,8 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	// Record outputs and best-of-restart before survivor selection may evict and delete myIndividual
 	if (myIndividual->eval.isFeasible) offerOutput(*myIndividual);
 	else if (isSearchFeasible && !bestSolutionOverall.eval.isFeasible &&
-		(!crossingFallback || std::tie(myIndividual->eval.nbCrossings, myIndividual->eval.length) <
-		std::tie(crossingFallback->eval.nbCrossings, crossingFallback->eval.length)))
+		(!crossingFallback || std::tie(myIndividual->eval.nCrossings, myIndividual->eval.length) <
+		std::tie(crossingFallback->eval.nCrossings, crossingFallback->eval.length)))
 	{
 		crossingFallback = std::make_unique<Individual>(*myIndividual);
 		stampDiscovery(*crossingFallback);
@@ -160,7 +160,7 @@ void Population::stampDiscovery(Individual & indiv) const
 {
 	indiv.discoveryTime = params.activeSeconds();
 	indiv.discoveryIter = iterInRestart;
-	indiv.discoveryRestart = nbRestarts;
+	indiv.discoveryRestart = nRestarts;
 }
 
 void Population::offerOutput(const Individual & indiv)
@@ -184,7 +184,7 @@ double Population::outputThreshold() const
 
 bool Population::needsCrossingRepair(const Individual & indiv) const
 {
-	if (!indiv.eval.isSearchFeasible || indiv.eval.nbCrossings <= 0 || indiv.eval.length >= outputThreshold())
+	if (!indiv.eval.isSearchFeasible || indiv.eval.nCrossings <= 0 || indiv.eval.length >= outputThreshold())
 		return false;
 	return !std::binary_search(repairedCrossingHashes.begin(), repairedCrossingHashes.end(), indiv.linkBits.hash);
 }
@@ -211,7 +211,7 @@ void Population::updateBiasedFitnesses(SubPopulation & pop)
 	rankingBuffer.clear();
 	rankingBuffer.reserve(pop.size());
 	for (int i = 0 ; i < (int)pop.size(); i++)
-		rankingBuffer.emplace_back(-averageBrokenPairsDistanceClosest(*pop[i], params.ap.nbClose), i);
+		rankingBuffer.emplace_back(-averageBrokenPairsDistanceClosest(*pop[i], params.ap.nClose), i);
 	std::ranges::sort(rankingBuffer);
 
 	// Updating the biased fitness values
@@ -223,10 +223,10 @@ void Population::updateBiasedFitnesses(SubPopulation & pop)
 		{
 			double divRank = (double)i / (double)(pop.size() - 1); // Ranking from 0 to 1
 			double fitRank = (double)rankingBuffer[i].second / (double)(pop.size() - 1);
-			if ((int)pop.size() <= params.ap.nbElite) // Elite individuals cannot be smaller than population size
+			if ((int)pop.size() <= params.ap.nElite) // Elite individuals cannot be smaller than population size
 				pop[rankingBuffer[i].second]->biasedFitness = fitRank;
 			else
-				pop[rankingBuffer[i].second]->biasedFitness = fitRank + (1.0 - (double)params.ap.nbElite / (double)pop.size()) * divRank;
+				pop[rankingBuffer[i].second]->biasedFitness = fitRank + (1.0 - (double)params.ap.nElite / (double)pop.size()) * divRank;
 		}
 	}
 }
@@ -375,7 +375,7 @@ void Population::offerToPool(const Individual & indiv)
 	indiv.computeBlockage(params, blockageScratch, rootMaskScratch);
 	const std::vector<int> & blockage = blockageScratch;
 	const double eps = params.d().lengthEps;
-	const int R = params.d().nbRoots;
+	const int R = params.d().nRoots;
 	auto dominates = [eps, R](double lenA, const std::vector<int> & blkA, double lenB, const std::vector<int> & blkB) {
 		if (lenA > lenB + eps) return false;
 		for (int r = 0; r < R; r++)
@@ -384,12 +384,12 @@ void Population::offerToPool(const Individual & indiv)
 	};
 
 	// Members are shorter first, so only those up to the length of indiv may dominate it
-	int nbDominating = 0;
+	int nDominating = 0;
 	for (const PoolRecord & member : feasiblePool)
 	{
 		if (member.length > length + eps) break;
 		if (!dominates(member.length, member.blockage, length, blockage)) continue;
-		if (++nbDominating > params.ap.poolMaxDominators) return;
+		if (++nDominating > params.ap.poolMaxDominators) return;
 	}
 
 	PoolRecord record;
@@ -425,11 +425,11 @@ void Population::offerToPool(const Individual & indiv)
 	feasiblePool.resize(std::min(write, size_t(params.ap.poolSize)));
 }
 
-void Population::printState(int nbIter, int nbIterNoImprovement)
+void Population::printState(int nIter, int nIterNoImprovement)
 {
 	if (params.verbose)
 	{
-		std::string trace = std::format("It {:6} {:6} | T(s) {:.2f}", nbIter, nbIterNoImprovement, params.activeSeconds());
+		std::string trace = std::format("It {:6} {:6} | T(s) {:.2f}", nIter, nIterNoImprovement, params.activeSeconds());
 
 		if (const Individual * best = getBestFeasible())
 			trace += std::format(" | Feas {} {:.2f} {:.2f}", feasibleSubpop.size(), best->eval.penalizedCost, getAverageCost(feasibleSubpop));
@@ -452,10 +452,10 @@ double Population::brokenPairsDistance(const Individual & indiv1, const Individu
 	return indiv1.linkBits.normalizedDistance(indiv2.linkBits);
 }
 
-double Population::averageBrokenPairsDistanceClosest(const Individual & indiv, int nbClosest)
+double Population::averageBrokenPairsDistanceClosest(const Individual & indiv, int nClosest)
 {
 	double result = 0.;
-	int maxSize = std::min<int>(nbClosest, indiv.indivsPerProximity.size());
+	int maxSize = std::min<int>(nClosest, indiv.indivsPerProximity.size());
 	auto it = indiv.indivsPerProximity.begin();
 	for (int i = 0; i < maxSize; i++)
 	{
@@ -485,9 +485,9 @@ double Population::getAverageCost(const SubPopulation & pop)
 
 Population::Population(Params & params, LocalSearch & localSearch)
 	: params(params), localSearch(localSearch),
-	  listFeasibilityLoad(params.ap.nbIterPenaltyManagement),
-	  listFeasibilityGroups(params.ap.nbIterPenaltyManagement),
-	  listFeasibilityLinks(params.ap.nbIterPenaltyManagement),
+	  listFeasibilityLoad(params.ap.nIterPenaltyManagement),
+	  listFeasibilityGroups(params.ap.nIterPenaltyManagement),
+	  listFeasibilityLinks(params.ap.nIterPenaltyManagement),
 	  bestSolutionRestart(params), bestSolutionOverall(params)
 {
 	muGiven = params.ap.mu;

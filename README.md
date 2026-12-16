@@ -86,9 +86,9 @@ with ThreadPoolExecutor() as pool:
 
 ### Multi-threaded solves
 
-`num_threads` above `1` runs one solve on several worker threads while the calling thread manages the population and commits finished offspring and crossing repairs as they complete. The default, `num_threads=1`, runs the same algorithm in the calling thread, one offspring at a time, and is deterministic; threaded solves (`num_threads > 1`) commit out of order and therefore depend on thread scheduling. `num_threads` must be at least `1` (`ValueError` otherwise).
+`n_threads` above `1` runs one solve on several worker threads while the calling thread manages the population and commits finished offspring and crossing repairs as they complete. The default, `n_threads=1`, runs the same algorithm in the calling thread, one offspring at a time, and is deterministic; threaded solves (`n_threads > 1`) commit out of order and therefore depend on thread scheduling. `n_threads` must be at least `1` (`ValueError` otherwise).
 
-Threads beyond the number of physical cores bring no gain, and the calling thread needs some CPU of its own. When running several solves concurrently, keep the number of concurrent solves times `num_threads` within the core count.
+Threads beyond the number of physical cores bring no gain, and the calling thread needs some CPU of its own. When running several solves concurrently, keep the number of concurrent solves times `n_threads` within the core count.
 
 ### Stopping and restarts
 
@@ -96,7 +96,7 @@ The search stops as soon as any active stopping criterion is met:
 
 1. **Active solve time (`time_limit > 0`)** → `termination == "time_limit"`. Active solve time is the CPU time of the solver's threads plus the time they wait for each other, averaged over them (`Solution.time`): on an idle machine it equals wall-clock time, and under load the time other processes take is not counted, so the run takes longer.
 2. **Total iterations (`max_iter > 0`)** → `termination == "iteration_limit"`
-3. **Stagnation after `max_restarts` restarts (`max_restarts >= 0`)**: `nb_iter_no_improvement` consecutive iterations pass without a relative cost improvement of at least `min_rel_improvement`, and `max_restarts` population restarts have already been performed → `termination == "no_improvement"`
+3. **Stagnation after `max_restarts` restarts (`max_restarts >= 0`)**: `n_iter_no_improvement` consecutive iterations pass without a relative cost improvement of at least `min_rel_improvement`, and `max_restarts` population restarts have already been performed → `termination == "no_improvement"`
 
 `Solution` reports how the search went: `time` (active solve time), `tuning` (the population size chosen by `autotune`), `iterations` (total across restarts), `n_restarts`, and when the best candidate was recorded: `discovery_time`, `discovery_restart` (restarts performed by then) and `discovery_iter` (iterations of that restart by then, counting the one in progress; `0` for a member of its initial population or an initial solution).
 
@@ -108,21 +108,21 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 | :--- | :--- | :--- |
 | `mu` | `25` | Minimum population size |
 | `lambda_` | `40` | Generation size (offspring created before survivor selection) |
-| `nb_elite` | `4` | Number of elite individuals preserved for diversity |
-| `nb_close` | `5` | Closest individuals considered for diversity contribution |
-| `nb_iter_penalty_management` | `100` | Iterations between penalty updates |
+| `n_elite` | `4` | Number of elite individuals preserved for diversity |
+| `n_close` | `5` | Closest individuals considered for diversity contribution |
+| `n_iter_penalty_management` | `100` | Iterations between penalty updates |
 | `target_feasible` | `0.2` | Target feasible ratio for penalty adaptation |
 | `penalty_decrease` | `0.85` | Penalty multiplier when feasible ratio is above target |
 | `penalty_increase` | `1.2` | Penalty multiplier when feasible ratio is below target |
 | `seed` | `0` | Random seed |
-| `nb_iter_no_improvement` | `5000` | Consecutive iterations without improvement before restarting or stopping |
+| `n_iter_no_improvement` | `5000` | Consecutive iterations without improvement before restarting or stopping |
 | `min_rel_improvement` | `1e-12` | Minimum relative cost improvement required to reset the no-improvement counter (`[0, 1)`) |
 | `max_restarts` | `-1` | Maximum population restarts on stagnation (`-1` = unlimited, `0` = stop on first stagnation) |
 | `max_iter` | `0` | Total iteration limit across restarts (`0` disables it) |
-| `nb_iter_traces` | `500` | Iterations between log trace lines |
+| `n_iter_traces` | `500` | Iterations between log trace lines |
 | `time_limit` | `0.0` | Limit on active solve time in seconds, about wall-clock time on an idle machine (`0.0` disables it) |
 | `use_swap_star` | `True` | Enable SWAP* neighborhood in local search |
-| `num_threads` | `1` | Worker threads per solve (`1` = all in the calling thread) |
+| `n_threads` | `1` | Worker threads per solve (`1` = all in the calling thread) |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
 | `pool_max_dominators` | `2` | Maximum number of other pool entries that may dominate a solution in length and per-root blockage (`0` keeps only undominated solutions) |
 | `autotune` | `True` | Size the population for the budget: halve `mu` and `lambda_` and start from fewer individuals when `time_limit` or `max_iter` leave few iterations (`False` keeps `mu`, `lambda_` and `4 * mu` initial individuals) |

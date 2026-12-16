@@ -11,7 +11,7 @@ void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty
 	{
 		nodeU = &terminals[uIdx];
 		const int lastTestRINodeU = nodeU->whenLastTestedRI;
-		nodeU->whenLastTestedRI = nbMoves;
+		nodeU->whenLastTestedRI = nMoves;
 		bool uLoaded = false;
 		for (int posV = 0; posV < (int)params.correlatedVertices[uIdx].size(); posV++)
 		{
@@ -47,7 +47,7 @@ void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty
 		if (tryEmpty)
 		{
 			const Route * rU = nodeU->route;
-			if (!hasRootBounds && (rU->nbTerminals <= 1
+			if (!hasRootBounds && (rU->nTerminals <= 1
 				|| (loopID >= 2 && data->groupsMin == 0 && rU->whenLastModified <= lastTestRINodeU
 					&& lastEmptyCreatedMove <= lastTestRINodeU)))
 				continue;
@@ -60,7 +60,7 @@ void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty
 				if (hasRootBounds)
 				{
 					bool applied = false;
-					for (int rIdx = 0; rIdx < nbRoots && !applied; rIdx++)
+					for (int rIdx = 0; rIdx < nRoots && !applied; rIdx++)
 					{
 						routes[emptyIdx].rootIds = {rIdx, rIdx};
 						if (move1<HasCrossings, ArmPriced>() || relocatePair<HasCrossings, ArmPriced>(false) || move9<HasCrossings, ArmPriced>()) applied = true;
@@ -88,9 +88,9 @@ void LocalSearch::runSwapStarSweep(const std::vector < int > & routeList, bool i
 	for (int rU : routeList)
 	{
 		routeU = &routes[rU];
-		if (routeU->nbTerminals == 0) continue;
+		if (routeU->nTerminals == 0) continue;
 		const int lastTestSWAPStarRouteU = routeU->whenLastTestedSWAPStar;
-		routeU->whenLastTestedSWAPStar = nbMoves;
+		routeU->whenLastTestedSWAPStar = nMoves;
 		nextStamp(adjacentStamp, adjacentMark);
 		adjacentStamp[rU] = adjacentMark;
 		adjacentRoutes.clear();
@@ -110,7 +110,7 @@ void LocalSearch::runSwapStarSweep(const std::vector < int > & routeList, bool i
 		for (int rV : adjacentRoutes)
 		{
 			routeV = &routes[rV];
-			if (routeU->nbTerminals > 0 && routeV->nbTerminals > 0
+			if (routeU->nTerminals > 0 && routeV->nTerminals > 0
 				&& (ignoreWhenLastModified || std::max<int>(routeU->whenLastModified, routeV->whenLastModified)
 					> lastTestSWAPStarRouteU || (swapStarAcrossOrigins && routeU->origin != routeV->origin)))
 				swapStar();
@@ -136,7 +136,7 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 	// Shuffling the order of the nodes explored by the LS to allow for more diversity in the search, and
 	// that of the neighbors of one terminal in 20 on average, so that these shuffles take linear time overall
 	std::shuffle(orderNodes.begin(), orderNodes.end(), params.ran);
-	for (int i = 1; i <= params.nbTerminals; i++)
+	for (int i = 1; i <= params.nTerminals; i++)
 		if (params.ran() % 20 == 0)
 			std::shuffle(params.correlatedVertices[i].begin(), params.correlatedVertices[i].end(), params.ran);
 
@@ -150,14 +150,14 @@ void LocalSearch::run(Individual & indiv, const Penalties & penalties)
 
 void LocalSearch::markOrigins(const std::vector < char > & origins)
 {
-	// loadIndividual stamped every route as modified at nbMoves
-	const int loaded = nbMoves++;
-	for (int i = 1; i <= params.nbTerminals; i++) terminals[i].whenLastTestedRI = loaded;
+	// loadIndividual stamped every route as modified at nMoves
+	const int loaded = nMoves++;
+	for (int i = 1; i <= params.nTerminals; i++) terminals[i].whenLastTestedRI = loaded;
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		routes[r].origin = origins[r];
 		routes[r].whenLastTestedSWAPStar = loaded;
-		if (origins[r] == 0) routes[r].whenLastModified = nbMoves;
+		if (origins[r] == 0) routes[r].whenLastModified = nMoves;
 	}
 }
 
@@ -170,7 +170,7 @@ void LocalSearch::runFullSearch(bool firstLoopTestsAll)
 	{
 		if (loopID >= 1) // Allows at least two loops since some moves involving empty routes are not checked at the first loop
 			searchCompleted = true;
-		const int improvementsBefore = nbImprovements;
+		const int improvementsBefore = nImprovements;
 
 		/* CLASSICAL ROUTE IMPROVEMENT (RI) MOVES SUBJECT TO A PROXIMITY RESTRICTION */
 		const bool testAll = loopID == 0 && firstLoopTestsAll;
@@ -181,7 +181,7 @@ void LocalSearch::runFullSearch(bool firstLoopTestsAll)
 		if (hasRootBounds)
 		{
 			for (int r = 0; r < params.maxGroups; r++)
-				if (routes[r].nbTerminals > 0)
+				if (routes[r].nTerminals > 0)
 					moveChangeRoot(&routes[r]);
 		}
 
@@ -189,12 +189,12 @@ void LocalSearch::runFullSearch(bool firstLoopTestsAll)
 		// before, its evaluations would go to routes that these moves are still changing. The later sweeps test
 		// only the moves involving a route modified since they were last tested, so a sweep without improvement
 		// leaves a local optimum of these moves.
-		if (params.ap.useSwapStar && nbImprovements == improvementsBefore)
+		if (params.ap.useSwapStar && nImprovements == improvementsBefore)
 		{
 			/* (SWAP*) MOVES (Vidal 2022) FILTERED BY GRANULAR-NEIGHBOR ROUTE ADJACENCY (as in PyVRP, Wouda et al. 2024) */
 			activeRoutes.clear();
 			for (int r = 0; r < params.maxGroups; r++)
-				if (routes[r].nbTerminals > 0) activeRoutes.push_back(r);
+				if (routes[r].nTerminals > 0) activeRoutes.push_back(r);
 			std::shuffle(activeRoutes.begin(), activeRoutes.end(), params.ran);
 			runSwapStarSweep(activeRoutes, swapStarTestsAll);
 			swapStarTestsAll = swapStarAcrossOrigins = false;
@@ -213,9 +213,9 @@ int LocalSearch::nextStamp(std::vector < int > & stamps, int & mark)
 	return mark;
 }
 
-void LocalSearch::addNeighborRoutes(int nbBase, int mark)
+void LocalSearch::addNeighborRoutes(int nBase, int mark)
 {
-	for (int i = 0; i < nbBase; i++)
+	for (int i = 0; i < nBase; i++)
 	{
 		const Route & rt = routes[repairRoutes[i]];
 		for (const Node * u : terminalsOf(&rt))
@@ -223,7 +223,7 @@ void LocalSearch::addNeighborRoutes(int nbBase, int mark)
 			for (int vIdx : params.correlatedVertices[u->cour])
 			{
 				const int rV = terminals[vIdx].route->cour;
-				if (repairRouteStamp[rV] != mark && routes[rV].nbTerminals > 0)
+				if (repairRouteStamp[rV] != mark && routes[rV].nTerminals > 0)
 				{
 					repairRouteStamp[rV] = mark;
 					repairRoutes.push_back(rV);
@@ -255,7 +255,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 	loadIndividual(indiv);
 
 	// Groups shortfall can be fixed by splitting any route, so run full LS directly
-	if (nbNonEmpty < data->groupsMin)
+	if (nNonEmpty < data->groupsMin)
 	{
 		run(indiv, repairPenalties);
 		return indiv.eval.isSearchFeasible;
@@ -263,18 +263,18 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 
 	auto isRouteViolated = [&](int r) -> bool {
 		const Route & rt = routes[r];
-		if (rt.nbTerminals == 0) return false;
+		if (rt.nTerminals == 0) return false;
 		if (rt.penalty > 0.) return true;
 		// A root whose feeders are out of bounds, or that may take more load than its capacity
 		auto isRootViolated = [&](int r) {
 			double load = rootLoads.fixedLoad[r];
-			for (int s = 0; s < nbRoots; s++) load += rootLoads.freeLoad[size_t(std::min(r, s)) * nbRoots + std::max(r, s)];
+			for (int s = 0; s < nRoots; s++) load += rootLoads.freeLoad[size_t(std::min(r, s)) * nRoots + std::max(r, s)];
 			return load > data->rootCapacity[r] || rootLoads.feeders[r] < data->rootFeedersMin[r] || rootLoads.feeders[r] > data->rootFeedersMax[r];
 		};
 		if (hasRootBounds && rootPenaltyNow > 0. && (isRootViolated(rt.rootIds.first) || isRootViolated(rt.rootIds.last)))
 			return true;
 		// Check feeder availability
-		auto isAvailable = [&](int end, int root) { return data->isFeederAvailable[size_t(end) * size_t(nbRoots) + size_t(root)] != 0; };
+		auto isAvailable = [&](int end, int root) { return data->isFeederAvailable[size_t(end) * size_t(nRoots) + size_t(root)] != 0; };
 		if (isRinged)
 		{
 			if (hasRootBounds ? !isAvailable(rt.first, rt.rootIds.first) || !isAvailable(rt.last, rt.rootIds.last)
@@ -295,7 +295,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 		return false;
 	};
 
-	const int startMoves = nbMoves;
+	const int startMoves = nMoves;
 	for (int r = 0; r < params.maxGroups; r++)
 		routes[r].whenLastTestedSWAPStar = startMoves;
 
@@ -330,7 +330,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 		if (hasRootBounds)
 		{
 			for (int r : repairRoutes)
-				if (routes[r].nbTerminals > 0)
+				if (routes[r].nTerminals > 0)
 					moveChangeRoot(&routes[r]);
 		}
 		if (params.ap.useSwapStar)
@@ -338,7 +338,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 	}
 
 	// Rare fallback: if any violation remains (e.g. multi-hop capacity cascade), run full-graph sweep
-	bool stillViolated = (nbNonEmpty < data->groupsMin);
+	bool stillViolated = (nNonEmpty < data->groupsMin);
 	if (!stillViolated)
 	{
 		for (int r = 0; r < params.maxGroups; r++)
@@ -356,7 +356,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 
 bool LocalSearch::repairCrossings(Individual & indiv)
 {
-	if (!data->hasCrossings || indiv.eval.nbCrossings <= 0)
+	if (!data->hasCrossings || indiv.eval.nCrossings <= 0)
 		return indiv.eval.isFeasible;
 
 	this->penalties = params.crossingRepairPenalties();
@@ -366,7 +366,7 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 
 	loadIndividual(indiv);
 
-	const int startMoves = nbMoves;
+	const int startMoves = nMoves;
 	for (int r = 0; r < params.maxGroups; r++)
 		routes[r].whenLastTestedSWAPStar = startMoves;
 
@@ -377,7 +377,7 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 		repairRoutes.clear();
 		for (int r = 0; r < params.maxGroups; r++)
 		{
-			if (routes[r].nbTerminals < 2) continue;
+			if (routes[r].nTerminals < 2) continue;
 			for (const Node * u = routes[r].root->next; !u->next->isRoot; u = u->next)
 			{
 				const int e = linkOf(u->cour, u->next->cour);
@@ -415,16 +415,16 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 		for (loopID = 0; !searchCompleted && currentCrossings > 0; loopID++)
 		{
 			if (loopID >= 1) searchCompleted = true;
-			const int movesBefore = nbMoves;
+			const int movesBefore = nMoves;
 			runRISweep<true>(repairNodes, loopID > 0, loopID == 0);
 			if (hasRootBounds && currentCrossings > 0)
 			{
 				for (int r : repairRoutes)
-					if (routes[r].nbTerminals > 0)
+					if (routes[r].nTerminals > 0)
 						moveChangeRoot(&routes[r]);
 			}
 
-			if (nbMoves != movesBefore && currentCrossings > 0)
+			if (nMoves != movesBefore && currentCrossings > 0)
 			{
 				// Refresh scope to include any newly modified / crossing routes
 				collectCrossingScope(wide);
@@ -433,13 +433,13 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 	}
 
 	// Phase B: dirty-route crossing-guarded polish (only routes modified during Phase A and their neighbors)
-	if (nbMoves > startMoves)
+	if (nMoves > startMoves)
 	{
 		const int mark = nextStamp(repairRouteStamp, repairMark);
 		repairRoutes.clear();
 		for (int r = 0; r < params.maxGroups; r++)
 		{
-			if (routes[r].nbTerminals > 0 && routes[r].whenLastModified > startMoves)
+			if (routes[r].nTerminals > 0 && routes[r].whenLastModified > startMoves)
 			{
 				repairRouteStamp[r] = mark;
 				repairRoutes.push_back(r);
@@ -457,7 +457,7 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 			if (hasRootBounds)
 			{
 				for (int r : repairRoutes)
-					if (routes[r].nbTerminals > 0 && routes[r].whenLastModified > startMoves)
+					if (routes[r].nTerminals > 0 && routes[r].whenLastModified > startMoves)
 						moveChangeRoot(&routes[r]);
 			}
 			if (params.ap.useSwapStar && currentCrossings == 0)
@@ -528,27 +528,27 @@ namespace
 // Links of a change, as link indices, without the pairs that are not links and without the links that
 // are both removed and added
 template < std::invocable < int, int > LinkOf >
-void resolveLinks(const LinkChange & change, LinkOf linkOf, int (&removed)[8], int & nbRemoved, int (&added)[8], int & nbAdded)
+void resolveLinks(const LinkChange & change, LinkOf linkOf, int (&removed)[8], int & nRemoved, int (&added)[8], int & nAdded)
 {
-	nbRemoved = 0;
-	nbAdded = 0;
-	for (int k = 0; k < change.nbRemoved; k++)
+	nRemoved = 0;
+	nAdded = 0;
+	for (int k = 0; k < change.nRemoved; k++)
 	{
 		const int e = linkOf(change.removed[k][0], change.removed[k][1]);
-		if (e >= 0) removed[nbRemoved++] = e;
+		if (e >= 0) removed[nRemoved++] = e;
 	}
-	for (int k = 0; k < change.nbAdded; k++)
+	for (int k = 0; k < change.nAdded; k++)
 	{
 		const int e = linkOf(change.added[k][0], change.added[k][1]);
 		if (e < 0) continue;
 		bool isKept = false;
-		for (int r = 0; r < nbRemoved && !isKept; r++)
+		for (int r = 0; r < nRemoved && !isKept; r++)
 			if (removed[r] == e)
 			{
-				removed[r] = removed[--nbRemoved];
+				removed[r] = removed[--nRemoved];
 				isKept = true;
 			}
-		if (!isKept) added[nbAdded++] = e;
+		if (!isKept) added[nAdded++] = e;
 	}
 }
 
@@ -565,33 +565,33 @@ void resolveLinks(const LinkChange & change, LinkOf linkOf, int (&removed)[8], i
 int LocalSearch::crossingDelta(const LinkChange & change) const
 {
 	const ProblemData & data = params.d();
-	int removed[8], added[8], nbRemoved, nbAdded;
-	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nbRemoved, added, nbAdded);
+	int removed[8], added[8], nRemoved, nAdded;
+	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nRemoved, added, nAdded);
 	auto isCrossing = [&](int e, int f) { return data.isCrossing(e, f); };
 	int delta = 0;
 	if (currentCrossings > 0)
 	{
-		for (int r = 0; r < nbRemoved; r++)
+		for (int r = 0; r < nRemoved; r++)
 		{
 			const int er = removed[r];
 			const int cr = crossCount[er];
 			if (cr == 0) continue;
 			delta -= cr;
-			for (int s = r + 1; s < nbRemoved; s++)
+			for (int s = r + 1; s < nRemoved; s++)
 				if (crossCount[removed[s]] > 0 && isCrossing(er, removed[s])) delta++; // Counted once by each of the two
 		}
 	}
-	for (int a = 0; a < nbAdded; a++)
+	for (int a = 0; a < nAdded; a++)
 	{
 		const int ea = added[a];
 		if (!data.hasCrossing(ea)) continue;
 		delta += crossCount[ea];
 		if (crossCount[ea] > 0)
 		{
-			for (int r = 0; r < nbRemoved; r++)
+			for (int r = 0; r < nRemoved; r++)
 				if (isCrossing(ea, removed[r])) delta--;
 		}
-		for (int b = a + 1; b < nbAdded; b++)
+		for (int b = a + 1; b < nAdded; b++)
 			if (isCrossing(ea, added[b])) delta++;
 	}
 	return delta;
@@ -604,8 +604,8 @@ void LocalSearch::activateLink(int e, int sign, bool markAffected)
 		crossCount[f] += sign;
 		if (markAffected)
 		{
-			terminals[data.linkU[f]].route->whenLastModified = nbMoves;
-			terminals[data.linkV[f]].route->whenLastModified = nbMoves;
+			terminals[data.linkU[f]].route->whenLastModified = nMoves;
+			terminals[data.linkV[f]].route->whenLastModified = nMoves;
 		}
 	});
 }
@@ -613,16 +613,16 @@ void LocalSearch::activateLink(int e, int sign, bool markAffected)
 void LocalSearch::applyLinkChange(const LinkChange & change)
 {
 	if (!hasCrossings) return;
-	int removed[8], added[8], nbRemoved, nbAdded;
-	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nbRemoved, added, nbAdded);
-	for (int r = 0; r < nbRemoved; r++) { activateLink(removed[r], -1); currentCrossings -= crossCount[removed[r]]; }
-	for (int a = 0; a < nbAdded; a++) { currentCrossings += crossCount[added[a]]; activateLink(added[a], 1); }
+	int removed[8], added[8], nRemoved, nAdded;
+	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nRemoved, added, nAdded);
+	for (int r = 0; r < nRemoved; r++) { activateLink(removed[r], -1); currentCrossings -= crossCount[removed[r]]; }
+	for (int a = 0; a < nAdded; a++) { currentCrossings += crossCount[added[a]]; activateLink(added[a], 1); }
 }
 
 template < bool HasCrossings >
 bool LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 {
-	nbMoves++; // Increment move counter before updating route data
+	nMoves++; // Increment move counter before updating route data
 	updateRouteData(routeU);
 	if (!intraRouteMove) updateRouteData(routeV);
 	// Arm overflows are whole numbers of inflow units (see armOverflow), so the guard compares them exactly
@@ -642,7 +642,7 @@ bool LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 		return false;
 	}
 	searchCompleted = false;
-	nbImprovements++;
+	nImprovements++;
 	if constexpr (HasCrossings) applyLinkChange(change);
 #ifdef HGS_CHECK_MOVES
 	runningCost += expectedDelta;
@@ -661,7 +661,7 @@ bool LocalSearch::commitMove(const LinkChange & change, double expectedDelta)
 
 double LocalSearch::armOverflow(const Route * route) const
 {
-	if (route->nbTerminals == 0) return 0.;
+	if (route->nTerminals == 0) return 0.;
 	// The imbalance of the arms is unimodal along the route (see optimalRingSplit in Individual.cpp). With
 	// integer inflows it has the parity of the load, so the larger arm and the overflow are whole numbers.
 	const double load = route->load;
@@ -1094,13 +1094,13 @@ bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 // to each root, and, where rings may connect two roots, each end of a ring to each root.
 bool LocalSearch::moveChangeRoot(Route * route)
 {
-	if (!hasRootBounds || route->nbTerminals == 0) return false;
+	if (!hasRootBounds || route->nTerminals == 0) return false;
 	const RootPair oldRoots = route->rootIds;
 	const RouteEnds ends = endsOf(route);
 	RootPair bestRoots = oldRoots;
 	double bestDelta = -moveEps;
-	for (int r = 0; r < nbRoots; r++)
-		for (int s = 0; s < nbRoots; s++)
+	for (int r = 0; r < nRoots; r++)
+		for (int s = 0; s < nRoots; s++)
 		{
 			const RootPair roots = {.first = r, .last = s};
 			if (roots == oldRoots || (s != r && !(isRinged && data->ringsBetweenRoots))) continue;
@@ -1121,10 +1121,10 @@ bool LocalSearch::moveChangeRoot(Route * route)
 	rootPenaltyNow = pricing.rootPenalty(rootLoads);
 	route->rootIds = bestRoots;
 	route->feederCost = pricing.feederCostForRoots(ends, bestRoots);
-	nbMoves++;
-	nbImprovements++;
+	nMoves++;
+	nImprovements++;
 	searchCompleted = false;
-	route->whenLastModified = nbMoves;
+	route->whenLastModified = nMoves;
 #ifdef HGS_CHECK_MOVES
 	runningCost += bestDelta;
 	const double actual = penalizedCostFromScratch();
@@ -1144,8 +1144,8 @@ bool LocalSearch::swapStar()
 	preprocessInsertions(routeV, routeU);
 
 	const ProblemData & data = params.d();
-	const int nU = routeU->nbTerminals;
-	const int nV = routeV->nbTerminals;
+	const int nU = routeU->nTerminals;
+	const int nV = routeV->nTerminals;
 	const RootPair rURoot = routeU->rootIds;
 	const RootPair rVRoot = routeV->rootIds;
 	const RouteEnds endsU = endsOf(routeU);
@@ -1314,7 +1314,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 {
 	ensureDeltaRemoval(R1);
 	auto & rowR2 = bestInsertTerminal[R2->cour];
-	if (rowR2.empty()) rowR2.resize(params.nbTerminals + 1);
+	if (rowR2.empty()) rowR2.resize(params.nTerminals + 1);
 
 	const int r2Mod = R2->whenLastModified;
 	bool anyStale = false;
@@ -1324,7 +1324,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 	}
 	if (!anyStale) return;
 
-	const int m = R2->nbTerminals;
+	const int m = R2->nTerminals;
 	struct Slot { Node * ptr; int cur, next; double edge; };
 	Slot stackSlots[65];
 	std::vector<Slot> heapSlots;
@@ -1354,7 +1354,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 		ThreeBestInsert & myBestInsert = rowR2[uIdx];
 		if (r2Mod > myBestInsert.whenLastCalculated)
 		{
-			myBestInsert.whenLastCalculated = nbMoves;
+			myBestInsert.whenLastCalculated = nMoves;
 			const double * rowU = pricing.row(uIdx);
 			double b0 = inf, b1 = inf, b2 = inf;
 			Node * l0 = NULL, * l1 = NULL, * l2 = NULL;
@@ -1425,8 +1425,8 @@ double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange &
 		- (routeV->linkCost + routeV->feederCost + routeV->penalty);
 	if (data->groupsMin > 0)
 	{
-		const int after = nbNonEmpty - (int)newU.empty() - (int)newV.empty();
-		delta += pricing.groupsPenalty(after) - pricing.groupsPenalty(nbNonEmpty);
+		const int after = nNonEmpty - (int)newU.empty() - (int)newV.empty();
+		delta += pricing.groupsPenalty(after) - pricing.groupsPenalty(nNonEmpty);
 	}
 	if (hasRootBounds) delta += deltaRootLoads(loadNewU, loadNewV);
 
@@ -1507,7 +1507,7 @@ void LocalSearch::reverseSegment(Node * first, Node * last)
 
 void LocalSearch::updateRouteData(Route * myRoute)
 {
-	const bool wasNonEmpty = (myRoute->nbTerminals > 0);
+	const bool wasNonEmpty = (myRoute->nTerminals > 0);
 	const double oldLoad = wasNonEmpty ? myRoute->load : 0.;
 	int myplace = 0;
 	double myload = 0.;
@@ -1530,15 +1530,15 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	myRoute->load = myload;
 	myRoute->linkCost = mylinkCost;
 	myRoute->penalty = pricing.loadPenalty(myload);
-	myRoute->nbTerminals = myplace - 1;
+	myRoute->nTerminals = myplace - 1;
 	myRoute->first = myRoute->root->next->cour;
 	myRoute->last = myRoute->root->prev->prev->cour;
 	myRoute->feederCost = feederCost(endsOf(myRoute), myRoute->rootIds);
 	myRoute->armOver = data->armCapacity ? armOverflow(myRoute) : 0.;
 	// Remember "when" this route has been last modified (will be used to filter unnecessary move evaluations)
-	myRoute->whenLastModified = nbMoves;
+	myRoute->whenLastModified = nMoves;
 
-	const bool isNonEmpty = (myRoute->nbTerminals > 0);
+	const bool isNonEmpty = (myRoute->nTerminals > 0);
 	if (hasRootBounds)
 	{
 		addRoute(myRoute, oldLoad, -1);
@@ -1547,10 +1547,10 @@ void LocalSearch::updateRouteData(Route * myRoute)
 	}
 	if (wasNonEmpty != isNonEmpty)
 	{
-		nbNonEmpty += isNonEmpty ? 1 : -1;
+		nNonEmpty += isNonEmpty ? 1 : -1;
 		if (!isNonEmpty)
 		{
-			lastEmptyCreatedMove = nbMoves;
+			lastEmptyCreatedMove = nMoves;
 			if (myRoute->cour < firstEmptyRoute) firstEmptyRoute = myRoute->cour;
 		}
 	}
@@ -1561,10 +1561,10 @@ double LocalSearch::penalizedCostFromScratch() const
 {
 	const ProblemData & data = params.d();
 	double total = 0.;
-	int nbNonEmpty = 0;
-	std::vector < int > next(params.nbTerminals + 1, 0);
+	int nNonEmpty = 0;
+	std::vector < int > next(params.nTerminals + 1, 0);
 	RootLoads loads;
-	if (hasRootBounds) loads.reset(nbRoots);
+	if (hasRootBounds) loads.reset(nRoots);
 	for (const Route & route : routes)
 	{
 		std::vector < int > sequence;
@@ -1577,15 +1577,15 @@ double LocalSearch::penalizedCostFromScratch() const
 		}
 		if (sequence.empty()) continue;
 		next[sequence.back()] = 0;
-		nbNonEmpty++;
+		nNonEmpty++;
 		total += sequenceCost(sequence, route.rootIds);
 		if (hasRootBounds) loads.add(data, route.rootIds, ld, 1);
 	}
-	total += pricing.groupsPenalty(nbNonEmpty);
+	total += pricing.groupsPenalty(nNonEmpty);
 	if (hasRootBounds) total += penalties.groups * loads.feederViolation(data) + penalties.load * loads.overflow(data);
 	if (!hasCrossings) return total;
 	int crossingEnds = 0;
-	for (int i = 1; i <= params.nbTerminals; i++)
+	for (int i = 1; i <= params.nTerminals; i++)
 	{
 		const int e = (next[i] == 0) ? -1 : linkOf(i, next[i]);
 		if (e < 0) continue;
@@ -1601,20 +1601,20 @@ double LocalSearch::penalizedCostFromScratch() const
 
 void LocalSearch::loadIndividual(const Individual & indiv)
 {
-	// Keep nbMoves monotonic across runs so routes[r].whenLastModified = nbMoves invalidates
+	// Keep nMoves monotonic across runs so routes[r].whenLastModified = nMoves invalidates
 	// cached SWAP* insertions in O(1) without clearing bestInsertTerminal.
-	if (nbMoves > INT_MAX / 2)
+	if (nMoves > INT_MAX / 2)
 	{
-		nbMoves = 0;
+		nMoves = 0;
 		for (auto & row : bestInsertTerminal)
 			for (auto & slot : row) slot.whenLastCalculated = -1;
 		for (auto & rt : routes) rt.whenLastDeltaRemoval = -1;
 	}
-	nbMoves++;
-	nbNonEmpty = 0;
+	nMoves++;
+	nNonEmpty = 0;
 	firstEmptyRoute = params.maxGroups;
-	lastEmptyCreatedMove = nbMoves;
-	if (hasRootBounds) rootLoads.reset(nbRoots);
+	lastEmptyCreatedMove = nMoves;
+	if (hasRootBounds) rootLoads.reset(nRoots);
 	for (int r = 0; r < params.maxGroups; r++)
 	{
 		Node * myRoot = &roots[r];
@@ -1640,14 +1640,14 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 			}
 			myTerminal->next = myRootEnd;
 			myRootEnd->prev = myTerminal;
-			myRoute->nbTerminals = 0;
+			myRoute->nTerminals = 0;
 			updateRouteData(myRoute);
 		}
 		else
 		{
 			myRoot->next = myRootEnd;
 			myRootEnd->prev = myRoot;
-			myRoute->nbTerminals = 0;
+			myRoute->nTerminals = 0;
 			updateRouteData(myRoute);
 			if (r < firstEmptyRoute) firstEmptyRoute = r;
 		}
@@ -1677,7 +1677,7 @@ void LocalSearch::exportIndividual(Individual & indiv)
 	int out = 0;
 	for (int r = 0; r < params.maxGroups; r++)
 	{
-		if (routes[r].nbTerminals == 0) continue;
+		if (routes[r].nTerminals == 0) continue;
 		indiv.chromR[out].clear();
 		for (const Node * node : nodesFrom(roots[r].next))
 			indiv.chromR[out].push_back(node->cour);
@@ -1692,8 +1692,8 @@ void LocalSearch::exportIndividual(Individual & indiv)
 
 LocalSearch::LocalSearch(Params & params)
 	: params(params),
-	  nbMoves(0),
-	  terminals(size_t(params.nbTerminals + 1)),
+	  nMoves(0),
+	  terminals(size_t(params.nTerminals + 1)),
 	  roots(size_t(params.maxGroups)),
 	  rootsEnd(size_t(params.maxGroups)),
 	  routes(size_t(params.maxGroups)),
@@ -1704,17 +1704,17 @@ LocalSearch::LocalSearch(Params & params)
 	if (data->hasCrossings) crossCount.assign(data->linkU.size(), 0);
 	hasCrossings = data->hasCrossings;
 	isRinged = (data->topology == Topology::Ringed);
-	nbRoots = data->nbRoots;
+	nRoots = data->nRoots;
 	hasRootBounds = data->hasRootBounds;
-	if (hasRootBounds) rootLoads.reset(nbRoots);
+	if (hasRootBounds) rootLoads.reset(nRoots);
 	activeRoutes.reserve(params.maxGroups);
 	adjacentStamp.assign(params.maxGroups, 0);
 	adjacentRoutes.reserve(params.maxGroups);
 	repairRouteStamp.assign(params.maxGroups, 0);
 	repairRoutes.reserve(params.maxGroups);
-	repairNodes.reserve(params.nbTerminals);
+	repairNodes.reserve(params.nTerminals);
 
-	for (int i = 0; i <= params.nbTerminals; i++)
+	for (int i = 0; i <= params.nTerminals; i++)
 	{
 		terminals[i].cour = i;
 		terminals[i].isRoot = false;
@@ -1723,7 +1723,7 @@ LocalSearch::LocalSearch(Params & params)
 	for (int i = 0; i < params.maxGroups; i++)
 	{
 		routes[i].cour = i;
-		routes[i].nbTerminals = 0;
+		routes[i].nTerminals = 0;
 		routes[i].whenLastTestedSWAPStar = -1;
 		routes[i].whenLastDeltaRemoval = -1;
 		routes[i].root = &roots[i];
@@ -1734,5 +1734,5 @@ LocalSearch::LocalSearch(Params & params)
 		rootsEnd[i].isRoot = true;
 		rootsEnd[i].route = &routes[i];
 	}
-	for (int i = 1 ; i <= params.nbTerminals ; i++) orderNodes.push_back(i);
+	for (int i = 1 ; i <= params.nTerminals ; i++) orderNodes.push_back(i);
 }

@@ -2,7 +2,7 @@
 
 void Genetic::run()
 {	
-	if (params.nbTerminals == 1)
+	if (params.nTerminals == 1)
 	{
 		population.addIndividual(Individual(params, std::vector < std::vector < int > >{{0}}, true), false);
 		population.decideTuning(0., 1, 0.);
@@ -13,23 +13,23 @@ void Genetic::run()
 	search();
 }
 
-bool Genetic::finishIteration(int nbIter, int & nbIterNoImprovement, bool isNewBest)
+bool Genetic::finishIteration(int nIter, int & nIterNoImprovement, bool isNewBest)
 {
-	if (isNewBest) nbIterNoImprovement = 1;
-	else nbIterNoImprovement++;
+	if (isNewBest) nIterNoImprovement = 1;
+	else nIterNoImprovement++;
 
-	if (nbIter % params.ap.nbIterPenaltyManagement == 0) population.managePenalties();
-	if (nbIter % params.ap.nbIterTraces == 0) population.printState(nbIter, nbIterNoImprovement);
+	if (nIter % params.ap.nIterPenaltyManagement == 0) population.managePenalties();
+	if (nIter % params.ap.nIterTraces == 0) population.printState(nIter, nIterNoImprovement);
 
-	return nbIterNoImprovement > params.ap.nbIterNoImprovement
-		&& (params.ap.maxRestarts < 0 || population.nbRestarts < params.ap.maxRestarts)
-		&& (params.ap.maxIter == 0 || nbIter + 1 < params.ap.maxIter);
+	return nIterNoImprovement > params.ap.nIterNoImprovement
+		&& (params.ap.maxRestarts < 0 || population.nRestarts < params.ap.maxRestarts)
+		&& (params.ap.maxIter == 0 || nIter + 1 < params.ap.maxIter);
 }
 
-void Genetic::logFinished(int nbIter) const
+void Genetic::logFinished(int nIter) const
 {
 	if (params.verbose)
-		params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nbIter << " ITERATIONS. TIME SPENT: " << activeTime << std::endl;
+		params.log() << "----- GENETIC ALGORITHM FINISHED AFTER " << nIter << " ITERATIONS. TIME SPENT: " << activeTime << std::endl;
 }
 
 // Selective Route Exchange (SREX) crossover (Nagata & Kobayashi 2010; Wouda, Lan & Kool 2024 / PyVRP):
@@ -38,8 +38,8 @@ void Genetic::logFinished(int nbIter) const
 void Genetic::crossoverSREX(Individual & result, const Individual & parent1, const Individual & parent2, Params & params, Pricing & pricing, SREXScratch & scratch)
 {
 	const ProblemData & data = params.d();
-	const int T = params.nbTerminals;
-	const int R = data.nbRoots;
+	const int T = params.nTerminals;
+	const int R = data.nRoots;
 	const bool hasRootBounds = data.hasRootBounds;
 	pricing.select(params.penalties);
 	auto routeFeeder = [&](int first, int last, int len, RootPair roots) { return pricing.feederCost({.first = first, .last = last, .count = len}, roots); };

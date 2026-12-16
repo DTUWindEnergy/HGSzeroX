@@ -20,11 +20,11 @@ PROBLEM = instances.load('cazzaro_2022')
 
 
 def solve(seed, **kwargs):
-    # nb_iter_no_improvement with max_restarts=0 and time_limit=0 keeps each run deterministic.
+    # n_iter_no_improvement with max_restarts=0 and time_limit=0 keeps each run deterministic.
     lines = []
     solution = hgszerox.solve(
         **PROBLEM, capacity=6,
-        seed=seed, nb_iter_no_improvement=300, max_restarts=0, verbose=True,
+        seed=seed, n_iter_no_improvement=300, max_restarts=0, verbose=True,
         log_callback=lines.append, **kwargs,
     )
     return solution, ''.join(lines)
@@ -51,7 +51,7 @@ def test_concurrent_solves_match_sequential():
 
 @pytest.mark.parametrize('threads', [2, 4])
 def test_worker_threads_produce_valid_solution(threads):
-    sol, _ = solve(1, num_threads=threads)
+    sol, _ = solve(1, n_threads=threads)
     assert sol.feasible
     assert sol.n_crossings == 0
 
@@ -75,18 +75,18 @@ def test_concurrent_pool_reads():
         assert other_groups == groups
 
 
-def test_num_threads_must_be_positive():
+def test_n_threads_must_be_positive():
     with pytest.raises(ValueError):
         hgszerox.solve(
-            **PROBLEM, capacity=6, nb_iter_no_improvement=10, max_restarts=0, num_threads=0,
+            **PROBLEM, capacity=6, n_iter_no_improvement=10, max_restarts=0, n_threads=0,
         )
 
 
 @pytest.mark.parametrize('threads', [2, 4])
 def test_worker_threads_with_max_iter_and_restarts(threads):
     sol = hgszerox.solve(
-        **PROBLEM, capacity=6, seed=1, nb_iter_no_improvement=150, max_iter=500,
-        time_limit=0.0, num_threads=threads,
+        **PROBLEM, capacity=6, seed=1, n_iter_no_improvement=150, max_iter=500,
+        time_limit=0.0, n_threads=threads,
     )
     assert sol.feasible
     assert sol.termination == 'iteration_limit'
@@ -96,8 +96,8 @@ def test_worker_threads_with_max_iter_and_restarts(threads):
 def test_time_limit_bounds_active_solve_time(threads):
     start = time.monotonic()
     sol = hgszerox.solve(
-        **PROBLEM, capacity=6, seed=1, nb_iter_no_improvement=10**9, time_limit=0.5,
-        num_threads=threads,
+        **PROBLEM, capacity=6, seed=1, n_iter_no_improvement=10**9, time_limit=0.5,
+        n_threads=threads,
     )
     elapsed = time.monotonic() - start
     assert sol.termination == 'time_limit'

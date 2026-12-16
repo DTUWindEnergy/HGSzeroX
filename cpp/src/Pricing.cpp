@@ -3,18 +3,18 @@
 #include <algorithm>
 
 Pricing::Pricing(const ProblemData & data)
-	: data(data), stride(data.nbTerminals + 1), nbRoots(data.nbRoots),
+	: data(data), stride(data.nTerminals + 1), nRoots(data.nRoots),
 	  isRinged(data.topology == Topology::Ringed), hasRootBounds(data.hasRootBounds) {}
 
 void Pricing::select(const Penalties & penalties)
 {
 	weights = penalties;
-	nbSelections++;
+	nSelections++;
 	auto found = std::ranges::find(tables, penalties.link, &Tables::linkPenalty);
 	Tables & selected = (found != tables.end()) ? *found : *std::ranges::min_element(tables, {}, &Tables::lastUse);
 	if (found == tables.end())
 	{
-		const size_t N = size_t(stride), R = size_t(data.nbRoots);
+		const size_t N = size_t(stride), R = size_t(data.nRoots);
 		selected.link.resize(N * N);
 		selected.feeder.resize(N * R);
 		selected.bestFeeder.resize(N);
@@ -23,7 +23,7 @@ void Pricing::select(const Penalties & penalties)
 		for (size_t i = 0; i < N; i++) selected.bestFeeder[i] = data.bestFeederLength[i] + (data.hasAvailableFeeder[i] ? 0. : penalties.link);
 		selected.linkPenalty = penalties.link;
 	}
-	selected.lastUse = nbSelections;
+	selected.lastUse = nSelections;
 	linkCosts = selected.link.data();
 	feederCosts = selected.feeder.data();
 	bestFeederCosts = selected.bestFeeder.data();

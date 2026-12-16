@@ -98,7 +98,7 @@ class Population
    // one and enter the pool
    void offerOutput(const Individual & indiv);
 
-   // Stamps indiv with the time and search position (nbRestarts, iterInRestart) of its recording
+   // Stamps indiv with the time and search position (nRestarts, iterInRestart) of its recording
    void stampDiscovery(Individual & indiv) const;
 
    // Shared by addIndividual overloads
@@ -107,7 +107,7 @@ class Population
    public:
 
    // Position of the search, stamped on the recorded candidates; maintained by Genetic
-   int nbRestarts = 0;							// Restarts performed so far
+   int nRestarts = 0;							// Restarts performed so far
    int iterInRestart = 0;						// Iterations of the current restart, counting the one in progress
 
    /* AUTOTUNE (see AlgorithmParameters::autotune)
@@ -214,13 +214,13 @@ class Population
    const std::vector < PoolRecord > & getFeasiblePool() const;
 
    // Prints population state
-   void printState(int nbIter, int nbIterNoImprovement);
+   void printState(int nIter, int nIterNoImprovement);
 
    // Distance measure between two individuals, used for diversity calculations
    double brokenPairsDistance(const Individual & indiv1, const Individual & indiv2) const;
 
-   // Returns the average broken pairs distance of this individual with the nbClosest individuals in the population
-   double averageBrokenPairsDistanceClosest(const Individual & indiv, int nbClosest);
+   // Returns the average broken pairs distance of this individual with the nClosest individuals in the population
+   double averageBrokenPairsDistanceClosest(const Individual & indiv, int nClosest);
 
    // Returns the average diversity value among the 50% best individuals in the subpopulation
    double getDiversity(const SubPopulation & pop);

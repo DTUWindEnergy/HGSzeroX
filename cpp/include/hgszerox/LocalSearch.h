@@ -35,7 +35,7 @@ struct Route
 {
 	int cour;							// Route index
 	RootPair rootIds;					// Explicit roots (used when hasRootBounds)
-	int nbTerminals;					// Number of terminals in the route
+	int nTerminals;					// Number of terminals in the route
 	int first;							// First terminal (0 if empty)
 	int last;							// Last terminal (0 if empty)
 	int whenLastModified;				// "When" this route has been last modified
@@ -90,10 +90,10 @@ struct LinkChange
 {
 	int removed[8][2];
 	int added[8][2];
-	int nbRemoved = 0;
-	int nbAdded = 0;
-	void remove(int a, int b) { removed[nbRemoved][0] = a; removed[nbRemoved][1] = b; nbRemoved++; }
-	void add(int a, int b) { added[nbAdded][0] = a; added[nbAdded][1] = b; nbAdded++; }
+	int nRemoved = 0;
+	int nAdded = 0;
+	void remove(int a, int b) { removed[nRemoved][0] = a; removed[nRemoved][1] = b; nRemoved++; }
+	void add(int a, int b) { added[nAdded][0] = a; added[nAdded][1] = b; nAdded++; }
 };
 
 // Structure used in SWAP* to remember the three best insertion positions of a terminal in a given route
@@ -147,8 +147,8 @@ private:
 	Params & params ;							// Problem parameters
 	Penalties penalties;						// Penalty weights of the current run
 	bool searchCompleted;						// Tells whether all moves have been evaluated without success
-	int nbMoves;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
-	int nbImprovements = 0;						// Moves that took effect: unlike nbMoves, not those that the arm guard undid (see commitMove)
+	int nMoves;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
+	int nImprovements = 0;						// Moves that took effect: unlike nMoves, not those that the arm guard undid (see commitMove)
 	std::vector < int > orderNodes;				// Randomized order for checking the nodes in the RI local search
 	std::vector < int > activeRoutes;			// Non-empty route indices (reused in SWAP* and shuffled per loop)
 	std::vector < int > adjacentStamp;			// Timestamp per route for granular-neighbor adjacency in SWAP*
@@ -158,9 +158,9 @@ private:
 	std::vector < int > repairRoutes;			// Scratch list of routes active in scoped repair
 	std::vector < int > repairNodes;			// Scratch list of terminals active in scoped repair
 	int repairMark = 0;							// Monotonic stamp for repairRouteStamp
-	int nbNonEmpty = 0;							// Number of non-empty routes
+	int nNonEmpty = 0;							// Number of non-empty routes
 	int firstEmptyRoute = 0;					// Lower bound on the smallest index of an empty route
-	int lastEmptyCreatedMove = 0;				// nbMoves when a route last became empty
+	int lastEmptyCreatedMove = 0;				// nMoves when a route last became empty
 	int loopID;									// Current loop index
 
 	/* THE SOLUTION IS REPRESENTED AS A LINKED LIST OF ELEMENTS */
@@ -200,7 +200,7 @@ private:
 	inline double cost(int i, int j) const { return pricing.cost(i, j); }
 	const ProblemData * data;					// Problem data (shorthand for params.d())
 	bool isRinged;
-	int nbRoots = 1;
+	int nRoots = 1;
 	bool hasRootBounds = false;
 	RootLoads rootLoads;						// Feeders and loads of the roots of the routes (when hasRootBounds)
 	double rootPenaltyNow = 0.;					// Root penalties of rootLoads (when hasRootBounds)
@@ -236,17 +236,17 @@ private:
 	}
 	inline bool canPruneInterRouteFeeder(double delta, double gain) const
 	{
-		return !hasRootBounds && routeV->nbTerminals > 0
+		return !hasRootBounds && routeV->nTerminals > 0
 			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty;
 	}
 	inline double feederCost(const RouteEnds & ends, RootPair roots) const { return pricing.feederCost(ends, roots); }
 	int findFirstEmptyRoute()
 	{
-		if (nbNonEmpty >= params.maxGroups) return -1;
-		while (routes[firstEmptyRoute].nbTerminals > 0) firstEmptyRoute++;
+		if (nNonEmpty >= params.maxGroups) return -1;
+		while (routes[firstEmptyRoute].nTerminals > 0) firstEmptyRoute++;
 		return firstEmptyRoute;
 	}
-	static inline RouteEnds endsOf(const Route * route) { return {.first = route->first, .last = route->last, .count = route->nbTerminals}; }
+	static inline RouteEnds endsOf(const Route * route) { return {.first = route->first, .last = route->last, .count = route->nTerminals}; }
 
 	// Ends of a route after the removal of its consecutive nodes a to b (k terminals)
 	static inline RouteEnds afterRemoval(RouteEnds ends, const Node * a, const Node * b, int k)
@@ -277,10 +277,10 @@ private:
 		{
 			if (endsV != endsOf(routeV))
 				delta += feederCost(endsV, routeV->rootIds) - routeV->feederCost;
-			const int dCountU = (endsU.count > 0) - (routeU->nbTerminals > 0);
-			const int dCountV = (endsV.count > 0) - (routeV->nbTerminals > 0);
+			const int dCountU = (endsU.count > 0) - (routeU->nTerminals > 0);
+			const int dCountV = (endsV.count > 0) - (routeV->nTerminals > 0);
 			if (data->groupsMin > 0 && (dCountU + dCountV) != 0)
-				delta += pricing.groupsPenalty(nbNonEmpty + dCountU + dCountV) - pricing.groupsPenalty(nbNonEmpty);
+				delta += pricing.groupsPenalty(nNonEmpty + dCountU + dCountV) - pricing.groupsPenalty(nNonEmpty);
 		}
 		return delta;
 	}
@@ -292,7 +292,7 @@ private:
 		const int e = linkOf(a, b);
 		return e >= 0 ? crossCount[e] : 0;
 	}
-	int crossingDelta(const LinkChange & change) const;	// Change of nbCrossings if the move is applied (see LocalSearch.cpp)
+	int crossingDelta(const LinkChange & change) const;	// Change of nCrossings if the move is applied (see LocalSearch.cpp)
 	void applyLinkChange(const LinkChange & change);	// Updates the crossing state for an applied move
 	void activateLink(int e, int sign, bool markAffected = true); // Adds (sign = 1) or removes (sign = -1) link e from the solution
 	// Completes the evaluation of a move priced at delta without its crossings and arm overflows, whose largest
@@ -351,8 +351,8 @@ private:
 	static int nextStamp(std::vector < int > & stamps, int & mark);
 
 	// Appends to repairRoutes the non-empty routes of the granular neighbors of the terminals of its first
-	// nbBase routes that do not carry the stamp mark in repairRouteStamp, and stamps them
-	void addNeighborRoutes(int nbBase, int mark);
+	// nBase routes that do not carry the stamp mark in repairRouteStamp, and stamps them
+	void addNeighborRoutes(int nBase, int mark);
 
 	// Fills repairNodes with the terminals of the routes in repairRoutes, in random order
 	void collectRepairNodes();

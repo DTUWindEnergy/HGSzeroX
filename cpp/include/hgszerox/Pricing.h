@@ -51,14 +51,14 @@ public:
 	double feederCostForRoots(const RouteEnds & ends, RootPair roots) const
 	{
 		if (ends.count == 0) return 0.;
-		const size_t kf = size_t(ends.first) * size_t(nbRoots) + size_t(roots.first);
-		const size_t kl = size_t(ends.last) * size_t(nbRoots) + size_t(isRinged ? roots.last : roots.first);
+		const size_t kf = size_t(ends.first) * size_t(nRoots) + size_t(roots.first);
+		const size_t kl = size_t(ends.last) * size_t(nRoots) + size_t(isRinged ? roots.last : roots.first);
 		return chooseFeeder(ends.count, feederCosts[kf], feederCosts[kl], data.isFeederAvailable[kf], data.isFeederAvailable[kl]);
 	}
 
 	// Penalty of the load of a group, and of the excess load of the larger arm of a ring if any
 	double loadPenalty(double load, double armExcess = 0.) const { return (armExcess + data.groupLoadViolation(load)) * weights.load; }
-	double groupsPenalty(int nbGroups) const { return std::max<int>(0, data.groupsMin - nbGroups) * weights.groups; }
+	double groupsPenalty(int nGroups) const { return std::max<int>(0, data.groupsMin - nGroups) * weights.groups; }
 	double rootPenalty(const RootLoads & loads) const
 	{
 		return weights.groups * loads.feederViolation(data) + weights.load * loads.overflow(data);
@@ -77,11 +77,11 @@ private:
 
 	const ProblemData & data;
 	const int stride;							// T + 1
-	const int nbRoots;
+	const int nRoots;
 	const bool isRinged, hasRootBounds;			// Copies of data's, read on every feeder price
 	Penalties weights;
 	std::array < Tables, 3 > tables;
-	int nbSelections = 0;
+	int nSelections = 0;
 	const double * linkCosts = nullptr;			// [i * (T + 1) + j] of the selected tables
 	const double * feederCosts = nullptr;		// [i * R + r] Feeder length of terminal i to root r, plus the link penalty if unavailable
 	const double * bestFeederCosts = nullptr;	// [i] Cost of the best feeder of terminal i, to any root

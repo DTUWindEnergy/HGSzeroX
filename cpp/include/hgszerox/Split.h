@@ -47,7 +47,7 @@ class Split
  std::vector < int > tour;			// Giant tour, as internal indices from position 1
  std::vector < double > prefixLinkCost;	// Cumulative link cost along tour (from position 1)
  std::vector < double > prefixLoad;		// Cumulative inflow along tour (from position 1)
- std::vector < int > nbGroups;			// Scratch group counts for splitUnlimited
+ std::vector < int > nGroups;			// Scratch group counts for splitUnlimited
 
  // Least cost of cutting the tour into groups, with the number of groups unconstrained; returns that
  // number, or -1 if no cut stays within the load allowance
@@ -66,8 +66,8 @@ public:
 
   // Fills the groups of indiv by cutting a random shuffled giant tour, trying first an unconstrained
   // number of groups and, if that breaks the group count bounds, the best count up to
-  // max(nbMaxGroups, the trivial bin packing bound, groupsMin); then optionally evaluates indiv
-  void generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand & rng, bool evaluate = true);
+  // max(nMaxGroups, the trivial bin packing bound, groupsMin); then optionally evaluates indiv
+  void generalSplit(Individual & indiv, int nMaxGroups, std::minstd_rand & rng, bool evaluate = true);
 
   // Constructor
   Split(const Params & params, Pricing & pricing);

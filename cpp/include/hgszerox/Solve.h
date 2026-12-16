@@ -15,7 +15,7 @@ struct DecodedSolution
 struct SolutionEntry
 {
 	std::vector<uint8_t> linkBits;        // Packed big-endian (E terminal-link bits + T * R feeder bits); empty if !isSearchFeasible
-	int nbLinkBits = 0;                   // Number of valid bits in linkBits (0 when linkBits is empty)
+	int nLinkBits = 0;                   // Number of valid bits in linkBits (0 when linkBits is empty)
 	double length = 0.;
 	std::vector<int> blockage;
 
@@ -53,7 +53,7 @@ struct SolveResult
 	// Search position when the best candidate was recorded: restarts performed, and iterations of that restart counting
 	// the one in progress (0: while building its population, or from the initial solutions)
 	int discoveryRestart = 0, discoveryIter = 0;
-	int nbRestarts = 0, nbIterations = 0;     // Population restarts performed, and iterations across all restarts
+	int nRestarts = 0, nIterations = 0;     // Population restarts performed, and iterations across all restarts
 	// Stopping reason: "singleton" (single terminal), "time_limit" (activeTime >= timeLimit),
 	// "iteration_limit" (iterations >= maxIter), or "no_improvement" (stagnated after maxRestarts restarts).
 	std::string termination;

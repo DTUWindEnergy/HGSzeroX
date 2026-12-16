@@ -24,7 +24,7 @@
 // Unlike assert, also active in release builds
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(std::string("CHECK failed at line ") + std::to_string(__LINE__) + ": " #condition); } while (0)
 
-static int nbFailures = 0;
+static int nFailures = 0;
 
 template < class Test >
 static void run(const std::string & name, Test test)
@@ -36,7 +36,7 @@ static void run(const std::string & name, Test test)
 	}
 	catch (const std::exception & e)
 	{
-		nbFailures++;
+		nFailures++;
 		std::cout << "[FAIL] " << name << ": " << e.what() << std::endl;
 	}
 }
@@ -163,9 +163,9 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 		CHECK(load <= groupCap);
 	}
 	for (int t = 0; t < T; t++) CHECK(seen[t] == 1);
-	const int nbFeeders = (problem.topology == Topology::Ringed ? 2 : 1) * (int)groups.size();
-	CHECK(nbFeeders >= problem.feedersMin);
-	CHECK(problem.feedersMax < 0 || nbFeeders <= problem.feedersMax);
+	const int nFeeders = (problem.topology == Topology::Ringed ? 2 : 1) * (int)groups.size();
+	CHECK(nFeeders >= problem.feedersMin);
+	CHECK(problem.feedersMax < 0 || nFeeders <= problem.feedersMax);
 	for (const auto & pair : problem.crossingPairs)
 		CHECK(!(used.count(pair[0]) && used.count(pair[1]))); // no crossings
 	for (const auto & triple : problem.crossingTriples)
@@ -181,7 +181,7 @@ static void checkPool(const Result & result, int poolSize, int poolMaxDominators
 	for (size_t i = 0; i < result.pool.size(); i++)
 	{
 		if (i > 0) CHECK(result.pool[i - 1].first <= result.pool[i].first);
-		int nbDominating = 0;
+		int nDominating = 0;
 		const double eps = 1.e-8 * std::max(1., result.eval.length);
 		for (size_t j = 0; j < result.pool.size(); j++)
 		{
@@ -189,18 +189,18 @@ static void checkPool(const Result & result, int poolSize, int poolMaxDominators
 			bool dom = true;
 			for (size_t r = 0; r < result.pool[i].second.size(); r++)
 				if (result.pool[j].second[r] > result.pool[i].second[r]) { dom = false; break; }
-			if (dom) nbDominating++;
+			if (dom) nDominating++;
 		}
-		CHECK(nbDominating <= poolMaxDominators);
+		CHECK(nDominating <= poolMaxDominators);
 	}
 }
 
 // Moves the root of a grid problem to the given roots, at the end of VertexC
 static void setRoots(Problem & problem, const std::vector < std::array < double, 2 > > & roots)
 {
-	const int T = (int)problem.d2root.size() / problem.nbRoots;
+	const int T = (int)problem.d2root.size() / problem.nRoots;
 	const int R = (int)roots.size();
-	problem.nbRoots = R;
+	problem.nRoots = R;
 	problem.VertexC.resize(T);
 	problem.VertexC.insert(problem.VertexC.end(), roots.begin(), roots.end());
 	problem.d2root.assign(size_t(T) * size_t(R), 0.);
@@ -247,7 +247,7 @@ static void checkTwoRoots(const Problem & problem, const SolutionEntry & entry)
 int main()
 {
 	AlgorithmParameters ap;
-	ap.nbIterNoImprovement = 2000;
+	ap.nIterNoImprovement = 2000;
 	ap.maxRestarts = 0;
 	ap.seed = 1;
 
@@ -310,7 +310,7 @@ int main()
 			Problem problem = site("triborkum", topo);
 			CHECK(!problem.inflow.empty());
 			AlgorithmParameters ap2 = ap;
-			ap2.nbIterNoImprovement = 500;
+			ap2.nIterNoImprovement = 500;
 			Result result = solve(problem, ap2);
 			checkSolution(problem, result.groups);
 		}
@@ -339,7 +339,7 @@ int main()
 	run("a larger site", [&] {
 		Problem problem = site("triborkum", Topology::Radial);
 		AlgorithmParameters ap2 = ap;
-		ap2.nbIterNoImprovement = 1000;
+		ap2.nIterNoImprovement = 1000;
 		Result result = solve(problem, ap2);
 		checkSolution(problem, result.groups);
 		checkPool(result, ap2.poolSize, ap2.poolMaxDominators);
@@ -358,12 +358,12 @@ int main()
 		try { Individual(params, {{0, 1, 2, 3}, {4, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // exceeds capacity 3
 		Individual unavail(params, {{0, 2, 1}, {3, 4, 5}});
-		CHECK(unavail.eval.nbUnavailable == 1 && !unavail.eval.isFeasible && !unavail.eval.isSearchFeasible); // 0-2 is not a link, accepted for repair
+		CHECK(unavail.eval.nUnavailable == 1 && !unavail.eval.isFeasible && !unavail.eval.isSearchFeasible); // 0-2 is not a link, accepted for repair
 		thrown = false;
 		try { Individual(params, {{0, 4}, {1, 3}, {2, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // the diagonals 0-4 and 1-3 cross
 		Individual infeasible(params, {{0, 4}, {1, 3}, {2, 5}}, true);
-		CHECK(infeasible.eval.nbCrossings == 1 && !infeasible.eval.isFeasible);
+		CHECK(infeasible.eval.nCrossings == 1 && !infeasible.eval.isFeasible);
 		Result result = solve(problem, ap, {{{0, 1, 2}, {3, 4, 5}}});
 		checkSolution(problem, result.groups);
 	});
@@ -376,7 +376,7 @@ int main()
 		Individual swapped(params, {{3, 4, 5}, {0, 2, 1}});
 		Individual otherLinks(params, {{2, 0, 1}, {3, 4, 5}});
 		Individual otherPairs(params, {{0, 2, 1}, {3, 5, 4}});
-		CHECK(a.eval.nbUnavailable == 1 && otherPairs.eval.nbUnavailable == 2);
+		CHECK(a.eval.nUnavailable == 1 && otherPairs.eval.nUnavailable == 2);
 		CHECK(a.linkBits.popcount == 6 && otherPairs.linkBits.popcount == 6); // T links in a radial topology
 		CHECK(a.linkBits == swapped.linkBits && a.linkBits.hammingDistance(swapped.linkBits) == 0);
 		CHECK(!(a.linkBits == otherLinks.linkBits) && a.linkBits.hammingDistance(otherLinks.linkBits) > 0);
@@ -406,8 +406,8 @@ int main()
 		Individual * best = solver.population.resultCandidate();
 		CHECK(best != nullptr);
 		best->ensureCrossings(params);
-		CHECK(!best->eval.isFeasible && best->eval.nbCrossings == 1);
-		CHECK(best->eval.nbUnavailable == 0 && best->eval.loadViolation == 0.);
+		CHECK(!best->eval.isFeasible && best->eval.nCrossings == 1);
+		CHECK(best->eval.nUnavailable == 0 && best->eval.loadViolation == 0.);
 	});
 
 	run("malformed problems are rejected", [&] {
@@ -435,8 +435,8 @@ int main()
 		for (int threads : {2, 4})
 		{
 			AlgorithmParameters ap2 = ap;
-			ap2.nbIterNoImprovement = 500;
-			ap2.numThreads = threads;
+			ap2.nIterNoImprovement = 500;
+			ap2.nThreads = threads;
 			Result res = solve(problem, ap2);
 			checkSolution(problem, res.groups);
 		}
@@ -452,8 +452,8 @@ int main()
 		for (int threads : {1, 2})
 		{
 			AlgorithmParameters options = ap;
-			options.numThreads = threads;
-			options.nbIterNoImprovement = 5;
+			options.nThreads = threads;
+			options.nIterNoImprovement = 5;
 			const auto result = solveProblem(prepared, options);
 			CHECK(result.feasible && result.best.groups().size() == 7);
 			CHECK(std::isfinite(result.best.length));
@@ -486,14 +486,14 @@ int main()
 			Problem problem = site("cazzaro_2022", topo, topo == Topology::Ringed ? 3 : 6);
 			auto prepared = prepareProblem(problem);
 			AlgorithmParameters options = ap;
-			options.nbIterNoImprovement = 400;
+			options.nIterNoImprovement = 400;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
 			CHECK(!result.best.linkBits.empty());
 			CHECK(result.best.blockage.size() == 1);
-			CHECK(result.best.nbLinkBits == prepared->nbLinkBits);
-			CHECK(result.nbRestarts == 0 && result.discoveryRestart == 0);
-			CHECK(result.discoveryIter >= 0 && result.discoveryIter <= result.nbIterations);
+			CHECK(result.best.nLinkBits == prepared->nLinkBits);
+			CHECK(result.nRestarts == 0 && result.discoveryRestart == 0);
+			CHECK(result.discoveryIter >= 0 && result.discoveryIter <= result.nIterations);
 			const auto decoded = result.best.groups();
 			CHECK(result.best.ringSplits().size() == (topo == Topology::Ringed ? decoded.size() : 0));
 			const double len = checkSolution(problem, decoded);
@@ -562,7 +562,7 @@ int main()
 		// Rows as groups use every horizontal link: 3 crossings in each full triple, 1 in the one of two
 		const std::vector < std::vector < int > > rows = {{0, 1, 2, 3, 4, 5}, {6, 7, 8, 9, 10, 11}, {12, 13, 14, 15, 16, 17}};
 		Individual byRows(params, rows, true);
-		CHECK(byRows.eval.nbCrossings == 7 && expected(rows) == 7);
+		CHECK(byRows.eval.nCrossings == 7 && expected(rows) == 7);
 
 		// Random solutions: the linkBits count of the search-feasible ones, the deferred count of the others,
 		// on the grid and on the sites, whose triples are the diagonals across the sides of a triangle
@@ -620,10 +620,10 @@ int main()
 			Problem problem = site("neart", topo, 6);
 			const int T = (int)problem.d2root.size() / 2;
 			auto prepared = prepareProblem(problem);
-			CHECK(prepared->nbRoots == 2);
-			CHECK(prepared->nbLinkBits == (int)problem.links.size() + T * 2);
+			CHECK(prepared->nRoots == 2);
+			CHECK(prepared->nLinkBits == (int)problem.links.size() + T * 2);
 			AlgorithmParameters options = ap;
-			options.nbIterNoImprovement = 400;
+			options.nIterNoImprovement = 400;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
 			CHECK(!result.best.linkBits.empty());
@@ -649,7 +649,7 @@ int main()
 			for (int threads : {2, 4})
 			{
 				AlgorithmParameters par = options;
-				par.numThreads = threads;
+				par.nThreads = threads;
 				auto r = solveProblem(prepared, par);
 				CHECK(r.feasible);
 				CHECK(r.crossings == 0);
@@ -669,7 +669,7 @@ int main()
 			auto prepared = prepareProblem(problem);
 			CHECK(prepared->hasRootBounds);
 			AlgorithmParameters options = ap;
-			options.nbIterNoImprovement = 600;
+			options.nIterNoImprovement = 600;
 			auto result = solveProblem(prepared, options);
 			CHECK(result.feasible);
 			CHECK(result.best.blockage.size() == 2);
@@ -700,7 +700,7 @@ int main()
 		Problem two = grid(4, 6, -1.5, 1.5, Topology::Ringed, 6, 0.2);
 		{
 			const int T = 4 * 6;
-			two.nbRoots = 2;
+			two.nRoots = 2;
 			two.VertexC.resize(T + 2);
 			two.VertexC[T] = {-1.5, 1.5};
 			two.VertexC[T + 1] = {6.5, 1.5};
@@ -803,9 +803,9 @@ int main()
 		auto overflow = [&](std::vector < int > capacities) {
 			problem.rootCapacity = capacities;
 			Params params(problem, ap);
-			const int E = params.d().nbLinks, R = 3;
+			const int E = params.d().nLinks, R = 3;
 			LinkBits bits;
-			bits.reset(params.d().nbLinkBits);
+			bits.reset(params.d().nLinkBits);
 			for (int e : {0, 1, 2, 4}) bits.set(e); // Links t - (t + 1)
 			for (auto [t, r] : {std::pair{0, 0}, {3, 1}, {4, 1}, {5, 1}}) bits.set(E + t * R + r);
 			bits.finalize();
@@ -852,10 +852,10 @@ int main()
 		Problem problem = grid(1, 3, -1., 0., Topology::Ringed, 3);
 		setRoots(problem, {{-1., 0.}, {3., 0.}});
 		auto prepared = prepareProblem(problem);
-		const int E = prepared->nbLinks, R = 2;
+		const int E = prepared->nLinks, R = 2;
 		auto encode = [&](const std::vector < int > & links, const std::vector < std::pair < int, int > > & feeders) {
 			LinkBits bits;
-			bits.reset(prepared->nbLinkBits);
+			bits.reset(prepared->nLinkBits);
 			for (int e : links) bits.set(e);
 			for (auto [t, r] : feeders) bits.set(E + t * R + r);
 			bits.finalize();
@@ -889,10 +889,10 @@ int main()
 		Problem problem = site("toy", Topology::Radial, 4);
 		auto prepared = prepareProblem(problem);
 
-		// Validation rejects nbIterNoImprovement < 1 and maxIter < 0
+		// Validation rejects nIterNoImprovement < 1 and maxIter < 0
 		{
 			AlgorithmParameters bad = ap;
-			bad.nbIterNoImprovement = 0;
+			bad.nIterNoImprovement = 0;
 			bool thrown = false;
 			try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
 			CHECK(thrown);
@@ -932,7 +932,7 @@ int main()
 		// Stagnation stop with maxRestarts = 0 (even with a safety maxIter cap) reports "no_improvement"
 		{
 			AlgorithmParameters opts = ap;
-			opts.nbIterNoImprovement = 50;
+			opts.nIterNoImprovement = 50;
 			opts.maxRestarts = 0;
 			opts.maxIter = 10000;
 			opts.timeLimit = 0.;
@@ -944,11 +944,11 @@ int main()
 		for (int threads : {1, 2})
 		{
 			AlgorithmParameters opts = ap;
-			opts.nbIterNoImprovement = 80;
+			opts.nIterNoImprovement = 80;
 			opts.maxRestarts = 2;
 			opts.maxIter = 0;
 			opts.timeLimit = 0.;
-			opts.numThreads = threads;
+			opts.nThreads = threads;
 			std::ostringstream log;
 			auto r = solveProblem(prepared, opts, {}, true, log);
 			CHECK(r.feasible);
@@ -958,14 +958,14 @@ int main()
 			for (size_t pos = 0; (pos = text.find("RESET: CREATING A NEW POPULATION", pos)) != std::string::npos; pos += 1)
 				resets++;
 			CHECK(resets == 2);
-			CHECK(r.nbRestarts == 2 && r.discoveryRestart <= 2);
-			CHECK(r.nbIterations >= 3 * opts.nbIterNoImprovement);
+			CHECK(r.nRestarts == 2 && r.discoveryRestart <= 2);
+			CHECK(r.nIterations >= 3 * opts.nIterNoImprovement);
 		}
 
 		// Total iteration budget with default unlimited restarts triggers resets and stops with "iteration_limit"
 		{
 			AlgorithmParameters opts = ap;
-			opts.nbIterNoImprovement = 150;
+			opts.nIterNoImprovement = 150;
 			opts.maxRestarts = -1;
 			opts.maxIter = 500;
 			opts.timeLimit = 0.;
@@ -975,8 +975,8 @@ int main()
 			CHECK(r.termination == "iteration_limit");
 			CHECK(log.str().find("RESET: CREATING A NEW POPULATION") != std::string::npos);
 			CHECK(log.str().find("FINISHED AFTER 500 ITERATIONS") != std::string::npos);
-			CHECK(r.nbIterations == 500 && r.nbRestarts > 0);
-			CHECK(r.discoveryRestart <= r.nbRestarts && r.discoveryIter <= r.nbIterations);
+			CHECK(r.nIterations == 500 && r.nRestarts > 0);
+			CHECK(r.discoveryRestart <= r.nRestarts && r.discoveryIter <= r.nIterations);
 		}
 
 		// Multi-threaded determinism under maxIter with restarts
@@ -984,15 +984,15 @@ int main()
 			for (int threads : {2, 4})
 			{
 				AlgorithmParameters par = ap;
-				par.nbIterNoImprovement = 150;
+				par.nIterNoImprovement = 150;
 				par.maxRestarts = -1;
 				par.maxIter = 500;
 				par.timeLimit = 0.;
-				par.numThreads = threads;
+				par.nThreads = threads;
 				auto r = solveProblem(prepared, par);
 				CHECK(r.feasible);
 				CHECK(r.termination == "iteration_limit");
-				CHECK(r.nbIterations == 500 && r.nbRestarts > 0 && r.discoveryRestart <= r.nbRestarts);
+				CHECK(r.nIterations == 500 && r.nRestarts > 0 && r.discoveryRestart <= r.nRestarts);
 			}
 		}
 	});
@@ -1008,7 +1008,7 @@ int main()
 		{
 			opts.maxIter = iterations;
 			auto r = solveProblem(prepared, opts);
-			CHECK(r.feasible && r.tuning == level && r.nbIterations == iterations);
+			CHECK(r.feasible && r.tuning == level && r.nIterations == iterations);
 		}
 		opts.maxIter = 300;
 		opts.autotune = false;
@@ -1022,9 +1022,9 @@ int main()
 		for (int threads : {1, 2})
 		{
 			opts = ap;
-			opts.nbIterNoImprovement = 1000000000;
+			opts.nIterNoImprovement = 1000000000;
 			opts.timeLimit = 0.2;
-			opts.numThreads = threads;
+			opts.nThreads = threads;
 			const auto wallStart = std::chrono::steady_clock::now();
 			auto r = solveProblem(prepared, opts);
 			const double wallElapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
@@ -1107,8 +1107,8 @@ int main()
 		unavAp.seed = 42;
 		auto prepUnav = prepareProblem(withUnav);
 		auto prepDrop = prepareProblem(dropped);
-		CHECK(prepUnav->nbLinks == (int)base.links.size());
-		CHECK(prepUnav->nbAvailableLinks == prepDrop->nbLinks);
+		CHECK(prepUnav->nLinks == (int)base.links.size());
+		CHECK(prepUnav->nAvailableLinks == prepDrop->nLinks);
 		CHECK(prepUnav->neighbors == prepDrop->neighbors);
 		CHECK(prepUnav->maxLength == prepDrop->maxLength);
 		CHECK(prepUnav->hasCrossings == prepDrop->hasCrossings);
@@ -1135,7 +1135,7 @@ int main()
 		CHECK(resTinyAll.feasible && resTinyAll.best.groups().size() == 1);
 		tiny.unavailable = {0};
 		auto prepTinyUnav = prepareProblem(tiny);
-		const LinkBits bits = LinkBits::unpackBigEndian(resTinyAll.best.linkBits, prepTinyUnav->nbLinkBits);
+		const LinkBits bits = LinkBits::unpackBigEndian(resTinyAll.best.linkBits, prepTinyUnav->nLinkBits);
 		CHECK(decodeGroupsFromLinkBits(*prepTinyUnav, bits).size() == 1);
 		auto resTinyRepaired = solveProblem(prepTinyUnav, unavAp, {resTinyAll.best.linkBits});
 		CHECK(resTinyRepaired.feasible && resTinyRepaired.unavailable == 0);
@@ -1154,7 +1154,7 @@ int main()
 			{-1., 1.}, {1., 1.}, {0., 2.}, {-1., -1.}, {-1., 0.5}, {-2., 0.}, {0., 0.},
 		};
 		std::vector < std::array < int, 2 > > links = {{0, 1}, {3, 4}};
-		BlockmapInput in{.nbTerminals = 6, .nbRoots = 1, .vertexC = vc, .links = links};
+		BlockmapInput in{.nTerminals = 6, .nRoots = 1, .vertexC = vc, .links = links};
 
 		std::vector < uint64_t > words;
 		CHECK(computeLinkBlockmapWords(in, words) == 1);
@@ -1179,9 +1179,9 @@ int main()
 		CHECK(words[1] == (1ULL << 5));
 	});
 
-	if (nbFailures > 0)
+	if (nFailures > 0)
 	{
-		std::cout << nbFailures << " test(s) failed" << std::endl;
+		std::cout << nFailures << " test(s) failed" << std::endl;
 		return 1;
 	}
 	std::cout << "All tests passed" << std::endl;

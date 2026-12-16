@@ -25,7 +25,7 @@ def test_solution_uses_available_links_without_crossings(name, topology):
     problem = instances.load(name)
     solution = hgszerox.solve(
         **problem, capacity=5, topology=topology, seed=1,
-        nb_iter_no_improvement=500, max_restarts=0,
+        n_iter_no_improvement=500, max_restarts=0,
     )
     assert solution.feasible and solution.n_crossings == 0
     length = check(solution, problem, topology=topology, capacity=5)
@@ -36,7 +36,7 @@ def test_radial_subtrees_start_from_the_shorter_feeder():
     problem = instances.load('cazzaro_2022')
     d2root = problem['d2root'][:, 0]
     solution = hgszerox.solve(**problem, capacity=4, seed=1,
-                               nb_iter_no_improvement=500, max_restarts=0)
+                               n_iter_no_improvement=500, max_restarts=0)
     for group in solution.groups:
         assert d2root[group[0]] <= d2root[group[-1]]
 
@@ -48,12 +48,12 @@ def test_pool_keeps_the_solutions_few_others_dominate(max_dominators):
     blockmap = hgszerox.link_blockmap(
         problem['coords'],
         problem['links'],
-        nb_roots=1,
+        n_roots=1,
         blockage_targets=problem.get('blockage_targets'),
         packed=False,
     )[:, 0]
     solution = hgszerox.solve(
-        **problem, capacity=5, seed=1, nb_iter_no_improvement=1000,
+        **problem, capacity=5, seed=1, n_iter_no_improvement=1000,
         max_restarts=0, pool_size=10, pool_max_dominators=max_dominators,
     )
     pool = solution.pool
@@ -84,7 +84,7 @@ def test_bounds_on_feeders_and_loads():
     problem = instances.load('toy')
     solution = hgszerox.solve(
         **problem, capacity=5, balanced=True, feeders_lb=3, feeders_ub=3,
-        seed=1, nb_iter_no_improvement=1000, max_restarts=0,
+        seed=1, n_iter_no_improvement=1000, max_restarts=0,
     )
     assert len(solution.groups) == 3
     check(solution, problem, capacity=5, balanced=True)
@@ -95,7 +95,7 @@ def test_unequal_inflow(topology):
     problem = instances.load('triborkum')
     assert len(set(problem['inflow'].tolist())) > 1
     solution = hgszerox.solve(**problem, topology=topology, seed=1,
-                               nb_iter_no_improvement=500, max_restarts=0)
+                               n_iter_no_improvement=500, max_restarts=0)
     assert solution.feasible
     check(solution, problem, topology=topology, capacity=problem['capacity'],
           inflow=problem['inflow'])
@@ -107,7 +107,7 @@ def test_unequal_inflow_and_root_capacities_keep_rings_at_one_root():
     limit = int(0.6 * inflow.sum())
     sol = hgszerox.solve(
         **problem, topology='ringed', root_capacity=[limit, None], seed=1,
-        nb_iter_no_improvement=500, max_restarts=0,
+        n_iter_no_improvement=500, max_restarts=0,
     )
     assert sol.feasible
     check(sol, problem, topology='ringed', capacity=capacity, inflow=inflow)
@@ -122,7 +122,7 @@ def test_terminal_without_feeder_is_inside_its_subtree():
     T, E = len(problem['d2root']), len(problem['links'])
     problem['unavailable'] = np.union1d(problem['unavailable'], E + np.arange(0, T, 4))
     solution = hgszerox.solve(**problem, capacity=6, seed=1,
-                               nb_iter_no_improvement=500, max_restarts=0)
+                               n_iter_no_improvement=500, max_restarts=0)
     assert solution.feasible
     assert np.isfinite(check(solution, problem, capacity=6))
 
@@ -132,7 +132,7 @@ def test_initial_linkbits_are_validated():
     T = len(d2root)
     kwargs = {
         'crossing_pairs': crossings, 'capacity': 3, 'seed': 1,
-        'nb_iter_no_improvement': 100, 'max_restarts': 0,
+        'n_iter_no_improvement': 100, 'max_restarts': 0,
     }
     valid = linkbits(links, T, [[0, 1, 2], [3, 4, 5]])
     solution = hgszerox.solve(coords, d2root, links, link_length,
@@ -161,7 +161,7 @@ def test_ring_feeder_bounds_round_to_even_counts():
     coords, d2root, links, link_length, crossings = grid(2, 4, ROOT)
     kwargs = {
         'crossing_pairs': crossings, 'capacity': 4, 'topology': 'ringed',
-        'seed': 1, 'nb_iter_no_improvement': 100, 'max_restarts': 0,
+        'seed': 1, 'n_iter_no_improvement': 100, 'max_restarts': 0,
     }
     # 3 feeders round up to the 4 of two rings, 5 down to the same 4
     solution = hgszerox.solve(coords, d2root, links, link_length,
@@ -204,7 +204,7 @@ def test_crossing_pairs_and_triples_allow_one_link_each():
     pairs, triples = problem['crossing_pairs'], problem['crossing_triples']
     assert (triples[:, 2] >= 0).any() and (triples[:, 2] < 0).any()
     solution = hgszerox.solve(**problem, capacity=5, seed=1,
-                               nb_iter_no_improvement=500, max_restarts=0)
+                               n_iter_no_improvement=500, max_restarts=0)
     assert solution.feasible and solution.n_crossings == 0
     check(solution, problem, capacity=5)  # one link used of a pair or triple
 
@@ -238,7 +238,7 @@ def test_malformed_problems_are_rejected():
         hgszerox.solve(coords, d2root, links, link_length, capacity=2,
                         topology='branched')
     with pytest.raises(TypeError, match='Unknown algorithm parameters'):
-        hgszerox.solve(coords, d2root, links, link_length, capacity=2, nb_iters=1)
+        hgszerox.solve(coords, d2root, links, link_length, capacity=2, n_iters=1)
 
 
 def test_infeasible_outcome_is_reported():
@@ -246,7 +246,7 @@ def test_infeasible_outcome_is_reported():
     coords = np.array([(0.0, 0.0), (1.0, 0.0), (0.5, -1.0)])
     solution = hgszerox.solve(coords, [1.2, 1.2], [(0, 1)], [1.0],
                                unavailable=[1, 2], capacity=2, seed=1,
-                               nb_iter_no_improvement=50, max_restarts=0)
+                               n_iter_no_improvement=50, max_restarts=0)
     assert not solution.feasible
     assert solution.n_unavailable >= 1
     assert len(solution.pool) == 0
@@ -256,8 +256,8 @@ def test_unlinked_terminals_are_singletons():
     xy = np.array([(i, 1.0) for i in range(7)] + [(0.0, 0.0)])
     for threads in (1, 2):
         result = hgszerox.solve(
-            xy, np.ones(7), [], [], capacity=7, seed=2, num_threads=threads,
-            nb_iter_no_improvement=10, max_restarts=0,
+            xy, np.ones(7), [], [], capacity=7, seed=2, n_threads=threads,
+            n_iter_no_improvement=10, max_restarts=0,
         )
         assert result.feasible and sorted(result.groups) == [[i] for i in range(7)]
         assert result.discovery_time <= result.time
@@ -275,7 +275,7 @@ def test_one_terminal_is_solved_directly(threads):
         [],
         topology='ringed',
         capacity=1,
-        num_threads=threads,
+        n_threads=threads,
         max_restarts=0,
     )
     assert result.feasible and result.length == 6 and result.termination == 'singleton'
@@ -292,7 +292,7 @@ def test_weighted_ring_requires_a_feasible_open_point():
     )
     opts = {
         'topology': 'ringed', 'feeders_ub': 2, 'capacity': 3,
-        'nb_iter_no_improvement': 5, 'max_restarts': 0,
+        'n_iter_no_improvement': 5, 'max_restarts': 0,
     }
     assert not hgszerox.solve(*args, inflow=[2, 2, 2], **opts).feasible
     result = hgszerox.solve(*args, inflow=[3, 1, 2], **opts)
@@ -305,14 +305,14 @@ def test_weighted_ring_requires_a_feasible_open_point():
 @pytest.mark.parametrize(
     'bad',
     [
-        {'nb_iter_penalty_management': 0, 'max_restarts': 0},
-        {'nb_iter_no_improvement': 0, 'max_restarts': 0},
+        {'n_iter_penalty_management': 0, 'max_restarts': 0},
+        {'n_iter_no_improvement': 0, 'max_restarts': 0},
         {'min_rel_improvement': -0.1, 'max_restarts': 0},
         {'min_rel_improvement': 1.0, 'max_restarts': 0},
         {'max_restarts': -2, 'max_iter': 10},
         {'max_restarts': -1, 'max_iter': 0, 'time_limit': 0.0},
         {'max_iter': -1, 'max_restarts': 0},
-        {'nb_iter_traces': 0, 'max_restarts': 0},
+        {'n_iter_traces': 0, 'max_restarts': 0},
         {'mu': 0, 'max_restarts': 0},
         {'pool_max_dominators': -1, 'max_restarts': 0},
         {'time_limit': -1.0, 'max_restarts': 0},
@@ -345,7 +345,7 @@ def test_reverse_of_tied_radial_path_keeps_both_feeders():
 def test_linkbits_export_and_warmstart_roundtrip(topology):
     problem = instances.load('cazzaro_2022')
     p = {**problem, 'capacity': 5, 'topology': topology}
-    sol = hgszerox.solve(**p, seed=1, nb_iter_no_improvement=300, max_restarts=0)
+    sol = hgszerox.solve(**p, seed=1, n_iter_no_improvement=300, max_restarts=0)
     assert sol.feasible and sol.linkbits is not None
     E, T = len(problem['links']), len(problem['d2root'])
     assert len(sol.linkbits) == (E + T + 7) // 8
@@ -353,14 +353,14 @@ def test_linkbits_export_and_warmstart_roundtrip(topology):
 
     warm = hgszerox.solve(
         **p, initial_linkbits=[sol.linkbits], seed=2,
-        nb_iter_no_improvement=300, max_restarts=0,
+        n_iter_no_improvement=300, max_restarts=0,
     )
     assert warm.feasible and warm.length <= sol.length + 1e-6
 
     with pytest.raises(hgszerox.InitialSolutionError, match='Input linkbits'):
         hgszerox.solve(
             **p, initial_linkbits=[b'\xff'], seed=1,
-            nb_iter_no_improvement=10, max_restarts=0,
+            n_iter_no_improvement=10, max_restarts=0,
         )
 
 
@@ -370,7 +370,7 @@ def test_multi_root_solve_and_linkbits_roundtrip(name, topology):
     problem = instances.load(name)
     T, R = problem['d2root'].shape
     p = {**problem, 'capacity': 5, 'topology': topology}
-    sol = hgszerox.solve(**p, seed=1, nb_iter_no_improvement=300, max_restarts=0)
+    sol = hgszerox.solve(**p, seed=1, n_iter_no_improvement=300, max_restarts=0)
     assert sol.feasible and sol.linkbits is not None
     E = len(problem['links'])
     assert len(sol.linkbits) == (E + T * R + 7) // 8
@@ -388,7 +388,7 @@ def test_multi_root_solve_and_linkbits_roundtrip(name, topology):
     assert check(sol, problem, topology=topology, capacity=5) == pytest.approx(sol.length)
     warm = hgszerox.solve(
         **p, initial_linkbits=[sol.linkbits], seed=2,
-        nb_iter_no_improvement=300, max_restarts=0,
+        n_iter_no_improvement=300, max_restarts=0,
     )
     assert warm.feasible and warm.length <= sol.length + 1e-6
 
@@ -403,7 +403,7 @@ def test_multi_root_per_root_bounds(topology):
     sol = hgszerox.solve(
         **problem, capacity=capacity, topology=topology,
         root_feeders_lb=[0, 4], root_feeders_ub=[4, None], root_capacity=[20, None],
-        seed=1, nb_iter_no_improvement=600, max_restarts=0,
+        seed=1, n_iter_no_improvement=600, max_restarts=0,
     )
     assert sol.feasible
     assert sol.root_feeders_violation == 0
@@ -441,7 +441,7 @@ def test_ring_between_two_roots():
     links = np.array([(t, t + 1) for t in range(T - 1)])
     link_length = np.ones(len(links))
     kwargs = {'capacity': 3, 'topology': 'ringed', 'seed': 1,
-              'nb_iter_no_improvement': 300, 'max_restarts': 0}
+              'n_iter_no_improvement': 300, 'max_restarts': 0}
     sol = hgszerox.solve(coords, d2root, links, link_length, **kwargs)
     assert sol.feasible
     assert sol.length == pytest.approx(7.0)
@@ -491,8 +491,8 @@ def test_max_iter_triggers_restarts_and_iteration_limit(threads):
         **instances.load('toy'),
         capacity=4,
         seed=1,
-        num_threads=threads,
-        nb_iter_no_improvement=150,
+        n_threads=threads,
+        n_iter_no_improvement=150,
         max_iter=500,
         time_limit=0.0,
         verbose=True,
@@ -513,8 +513,8 @@ def test_finite_max_restarts_and_safety_cap(threads):
         **instances.load('toy'),
         capacity=4,
         seed=1,
-        num_threads=threads,
-        nb_iter_no_improvement=80,
+        n_threads=threads,
+        n_iter_no_improvement=80,
         max_restarts=2,
         max_iter=10000,
         time_limit=0.0,
@@ -525,7 +525,7 @@ def test_finite_max_restarts_and_safety_cap(threads):
     assert sol.log.count('RESET: CREATING A NEW POPULATION') == 2
     assert sol.n_restarts == 2
     assert 0 <= sol.discovery_restart <= 2
-    # Each of the 3 populations runs at least nb_iter_no_improvement iterations
+    # Each of the 3 populations runs at least n_iter_no_improvement iterations
     assert sol.iterations >= 3 * 80
 
 
@@ -540,12 +540,12 @@ def test_multi_root_blockmap_root_masked_pareto(topology):
         vc_mr[:T, 0:1] - roots[:, 0],
         vc_mr[:T, 1:2] - roots[:, 1],
     )
-    blockmap_bool = hgszerox.link_blockmap(vc_mr, links, nb_roots=R, packed=False)
+    blockmap_bool = hgszerox.link_blockmap(vc_mr, links, n_roots=R, packed=False)
 
     sol = hgszerox.solve(
         vc_mr, d2root, links, link_length, crossing_pairs=crossings,
         capacity=4, topology=topology,
-        seed=1, nb_iter_no_improvement=500, max_restarts=0,
+        seed=1, n_iter_no_improvement=500, max_restarts=0,
         pool_size=20, pool_max_dominators=0,
     )
     assert sol.feasible
@@ -637,7 +637,7 @@ def test_autotune_sizes_the_population_for_the_iteration_budget():
     assert tuning(max_iter=3000) == 'long'
     assert tuning(max_iter=300, autotune=False) == 'off'
     # Without a budget, the population keeps its size
-    assert tuning(nb_iter_no_improvement=200, max_restarts=0) == 'long'
+    assert tuning(n_iter_no_improvement=200, max_restarts=0) == 'long'
 
 
 def test_unavailable_links_behave_as_dropped_links():
@@ -746,8 +746,8 @@ def test_link_blockmap_geometry_and_targets():
         [0.0, 4.0],  # root 1
     ])
     links = np.array([[0, 1], [1, 0], [0, 3]])
-    bm_packed = hgszerox.link_blockmap(coords, links, nb_roots=2, packed=True)
-    bm_bool = hgszerox.link_blockmap(coords, links, nb_roots=2, packed=False)
+    bm_packed = hgszerox.link_blockmap(coords, links, n_roots=2, packed=True)
+    bm_bool = hgszerox.link_blockmap(coords, links, n_roots=2, packed=False)
     assert bm_packed.dtype == np.uint8 and bm_packed.shape == (3, 2, 1)
     assert bm_bool.dtype == np.bool_ and bm_bool.shape == (3, 2, 4)
     np.testing.assert_array_equal(
@@ -769,14 +769,14 @@ def test_link_blockmap_geometry_and_targets():
         [2, 3],  # terminal 3 -> terminal 2 for root 0
     ], dtype=np.int32)
     bm_t = hgszerox.link_blockmap(
-        coords_bend, links[:1], nb_roots=2, blockage_targets=targets, packed=False,
+        coords_bend, links[:1], n_roots=2, blockage_targets=targets, packed=False,
     )
     np.testing.assert_array_equal(bm_t[0, 0], [True, True, False, True])
     np.testing.assert_array_equal(bm_t[0, 1], [False, False, False, False])
 
     # Empty links returns empty (0, R, ceil(T/8)) / (0, R, T)
-    assert hgszerox.link_blockmap(coords, np.empty((0, 2), dtype=np.int32), nb_roots=2).shape == (0, 2, 1)
-    assert hgszerox.link_blockmap(coords, [], nb_roots=2, packed=False).shape == (0, 2, 4)
+    assert hgszerox.link_blockmap(coords, np.empty((0, 2), dtype=np.int32), n_roots=2).shape == (0, 2, 1)
+    assert hgszerox.link_blockmap(coords, [], n_roots=2, packed=False).shape == (0, 2, 4)
 
 
 def test_malformed_blockage_targets_rejected():

@@ -5,7 +5,7 @@ template < std::invocable < int, double > Visitor >
 void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 {
 	const ProblemData & data = params.d();
-	const int T = params.nbTerminals;
+	const int T = params.nTerminals;
 	const double loadAllowance = 1.5 * data.groupLoadMax;
 	const double baseLinkCost = prefixLinkCost[i + 1];
 	const double baseLoad = prefixLoad[i];
@@ -36,8 +36,8 @@ void Split::forEachGroup(int i, bool isLoadBounded, Visitor visit) const
 
 int Split::splitUnlimited()
 {
-	const int T = params.nbTerminals;
-	nbGroups[0] = 0;
+	const int T = params.nTerminals;
+	nGroups[0] = 0;
 	potential[0] = 0.;
 	std::fill(potential.begin() + 1, potential.begin() + T + 1, std::numeric_limits<double>::infinity());
 	for (int i = 0; i < T; i++)
@@ -48,16 +48,16 @@ int Split::splitUnlimited()
 			{
 				potential[j] = potential[i] + cost;
 				pred[j] = i;
-				nbGroups[j] = nbGroups[i] + 1;
+				nGroups[j] = nGroups[i] + 1;
 			}
 		});
 	}
-	return !std::isfinite(potential[T]) ? -1 : nbGroups[T];
+	return !std::isfinite(potential[T]) ? -1 : nGroups[T];
 }
 
 bool Split::splitLimited(int maxK, bool isLoadBounded)
 {
-	const int T = params.nbTerminals;
+	const int T = params.nTerminals;
 	const int N = T + 1;
 	potential.resize(size_t(maxK + 1) * N);
 	pred.resize(potential.size());
@@ -87,10 +87,10 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 	return isReached;
 }
 
-void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand & rng, bool evaluate)
+void Split::generalSplit(Individual & indiv, int nMaxGroups, std::minstd_rand & rng, bool evaluate)
 {
 	const ProblemData & data = params.d();
-	const int T = params.nbTerminals;
+	const int T = params.nTerminals;
 	const int N = T + 1;
 	pricing.select(params.penalties);
 	for (int p = 1; p <= T; p++) tour[p] = p;
@@ -120,17 +120,17 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 	};
 
 	// First without bounding the number of groups, which is cheap and usually within the bounds
-	int nbGroups = splitUnlimited();
-	if (nbGroups > 0 && nbGroups <= params.maxGroups && nbGroups >= data.groupsMin)
+	int nGroups = splitUnlimited();
+	if (nGroups > 0 && nGroups <= params.maxGroups && nGroups >= data.groupsMin)
 	{
-		fill(nbGroups, T, [&](int, int end) { return pred[end]; });
+		fill(nGroups, T, [&](int, int end) { return pred[end]; });
 		if (evaluate || data.armCapacity) indiv.evaluateCompleteCost(params);
 		return;
 	}
 
 	// Otherwise with each number of groups up to the limit, choosing the cheapest with its penalty
 	const int lowerBound = (int)std::ceil(data.totalInflow / data.groupLoadMax);
-	const int maxK = std::min<int>(params.maxGroups, std::max<int>(std::max<int>(nbMaxGroups, lowerBound), data.groupsMin));
+	const int maxK = std::min<int>(params.maxGroups, std::max<int>(std::max<int>(nMaxGroups, lowerBound), data.groupsMin));
 	if (!splitLimited(maxK, true) && !splitLimited(maxK, false))
 		throw std::runtime_error("Split found no way of cutting the giant tour into groups: this should not occur in HGS");
 	int bestK = -1;
@@ -144,10 +144,10 @@ void Split::generalSplit(Individual & indiv, int nbMaxGroups, std::minstd_rand &
 Split::Split(const Params & params, Pricing & pricing)
 	: params(params),
 	  pricing(pricing),
-	  potential(size_t(params.nbTerminals + 1), std::numeric_limits<double>::infinity()),
-	  pred(size_t(params.nbTerminals + 1), 0),
-	  tour(size_t(params.nbTerminals + 1), 0),
-	  prefixLinkCost(size_t(params.nbTerminals + 1), 0.),
-	  prefixLoad(size_t(params.nbTerminals + 1), 0.),
-	  nbGroups(size_t(params.nbTerminals + 1), 0)
+	  potential(size_t(params.nTerminals + 1), std::numeric_limits<double>::infinity()),
+	  pred(size_t(params.nTerminals + 1), 0),
+	  tour(size_t(params.nTerminals + 1), 0),
+	  prefixLinkCost(size_t(params.nTerminals + 1), 0.),
+	  prefixLoad(size_t(params.nTerminals + 1), 0.),
+	  nGroups(size_t(params.nTerminals + 1), 0)
 {}

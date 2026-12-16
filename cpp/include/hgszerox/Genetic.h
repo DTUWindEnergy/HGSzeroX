@@ -44,7 +44,7 @@ public:
 
 	Params & params;				// Problem parameters
 	std::string termination = "no_improvement";
-	int nbIterations = 0;			// Iterations performed across all restarts (restarts are counted by population.nbRestarts)
+	int nIterations = 0;			// Iterations performed across all restarts (restarts are counted by population.nRestarts)
 	double activeTime = 0.;			// Active solve time of the run when it ended (see Params::activeSeconds)
 	LocalSearch localSearch;		// Local search of the calling thread, for the initial solutions given to the solve
 	Population population;			// Population (public for now to give access to the solutions, but should be be improved later on)
@@ -59,10 +59,10 @@ public:
 private:
 
 	// Updates stagnation tracking, penalty/trace cadence, and returns whether a restart should occur
-	bool finishIteration(int nbIter, int & nbIterNoImprovement, bool isNewBest);
-	void logFinished(int nbIter) const;
+	bool finishIteration(int nIter, int & nIterNoImprovement, bool isNewBest);
+	void logFinished(int nIter) const;
 
-	// The genetic algorithm: this thread manages the population while params.ap.numThreads worker threads build
+	// The genetic algorithm: this thread manages the population while params.ap.nThreads worker threads build
 	// and improve the individuals, or, with a single thread, does both (see GeneticParallel.cpp)
 	void search();
 

@@ -9,7 +9,7 @@ DecodedSolution SolutionEntry::decode() const
 	DecodedSolution out;
 	if (!linkBits.empty() && problemData)
 	{
-		const LinkBits bits = LinkBits::unpackBigEndian(linkBits, nbLinkBits);
+		const LinkBits bits = LinkBits::unpackBigEndian(linkBits, nLinkBits);
 		out.groups = decodeGroupsFromLinkBits(*problemData, bits, &out.groupRoots);
 	}
 	else
@@ -53,7 +53,7 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 		{
 			throw InitialSolutionError(std::format("initial_linkbits[{}]: {}", i, e.what()));
 		}
-		if (!initial->eval.isSearchFeasible && params.nbTerminals > 1)
+		if (!initial->eval.isSearchFeasible && params.nTerminals > 1)
 		{
 			solver.population.addIndividual(*initial, false);
 			if (solver.localSearch.repairInfeasible(*initial, params.infeasibleRepairPenalties(params.penalties)))
@@ -78,7 +78,7 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 		if (individual.eval.isSearchFeasible && !individual.linkBits.empty())
 		{
 			entry.linkBits = individual.linkBits.packBigEndian();
-			entry.nbLinkBits = individual.linkBits.nBits;
+			entry.nLinkBits = individual.linkBits.nBits;
 		}
 		else
 		{
@@ -93,7 +93,7 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 		entry.blockage = record.blockage;
 		entry.problemData = problem;
 		entry.linkBits = record.linkBits.packBigEndian();
-		entry.nbLinkBits = record.linkBits.nBits;
+		entry.nLinkBits = record.linkBits.nBits;
 		return entry;
 	};
 
@@ -105,15 +105,15 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.feedersShortfall = problem->feedersPerGroup() * eval.groupsShortfall;
 	result.rootFeedersViolation = eval.rootFeedersViolation;
 	result.rootLoadViolation = eval.rootLoadViolation;
-	result.unavailable = eval.nbUnavailable;
-	result.crossings = eval.nbCrossings;
+	result.unavailable = eval.nUnavailable;
+	result.crossings = eval.nCrossings;
 	result.activeTime = solver.activeTime;
 	result.tuning = solver.population.tuning;
 	result.discoveryTime = best->discoveryTime;
 	result.discoveryIter = best->discoveryIter;
 	result.discoveryRestart = best->discoveryRestart;
-	result.nbRestarts = solver.population.nbRestarts;
-	result.nbIterations = solver.nbIterations;
+	result.nRestarts = solver.population.nRestarts;
+	result.nIterations = solver.nIterations;
 	result.termination = solver.termination;
 	const auto & pool = solver.population.getFeasiblePool();
 	result.pool.reserve(pool.size());

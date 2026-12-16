@@ -74,21 +74,21 @@ static std::span<const T> rows(const Array& array) {
 static void forEachAlgoParam(AlgorithmParameters& ap, auto&& fn) {
     fn("mu", ap.mu);
     fn("lambda_", ap.lambda);
-    fn("nb_elite", ap.nbElite);
-    fn("nb_close", ap.nbClose);
-    fn("nb_iter_penalty_management", ap.nbIterPenaltyManagement);
+    fn("n_elite", ap.nElite);
+    fn("n_close", ap.nClose);
+    fn("n_iter_penalty_management", ap.nIterPenaltyManagement);
     fn("target_feasible", ap.targetFeasible);
     fn("penalty_decrease", ap.penaltyDecrease);
     fn("penalty_increase", ap.penaltyIncrease);
     fn("seed", ap.seed);
-    fn("nb_iter_no_improvement", ap.nbIterNoImprovement);
+    fn("n_iter_no_improvement", ap.nIterNoImprovement);
     fn("min_rel_improvement", ap.minRelImprovement);
     fn("max_restarts", ap.maxRestarts);
     fn("max_iter", ap.maxIter);
-    fn("nb_iter_traces", ap.nbIterTraces);
+    fn("n_iter_traces", ap.nIterTraces);
     fn("time_limit", ap.timeLimit);
     fn("use_swap_star", ap.useSwapStar);
-    fn("num_threads", ap.numThreads);
+    fn("n_threads", ap.nThreads);
     fn("pool_size", ap.poolSize);
     fn("pool_max_dominators", ap.poolMaxDominators);
     fn("autotune", ap.autotune);
@@ -147,8 +147,8 @@ NB_MODULE(_core, m) {
         .def_ro("discovery_time", &PyResult::discoveryTime)
         .def_ro("discovery_iter", &PyResult::discoveryIter)
         .def_ro("discovery_restart", &PyResult::discoveryRestart)
-        .def_ro("n_restarts", &PyResult::nbRestarts)
-        .def_ro("iterations", &PyResult::nbIterations)
+        .def_ro("n_restarts", &PyResult::nRestarts)
+        .def_ro("iterations", &PyResult::nIterations)
         .def_ro("log", &PyResult::log)
         .def_prop_ro("n_pool", [](const PyResult& self) { return self.pool.size(); })
         // reference_internal wraps the member in place and keeps the parent alive
@@ -158,13 +158,13 @@ NB_MODULE(_core, m) {
         return algoParamsToDict({});
     });
 
-    m.def("link_blockmap", [](CoordArray coords, int nb_terminals, int nb_roots, LinkArray links,
+    m.def("link_blockmap", [](CoordArray coords, int n_terminals, int n_roots, LinkArray links,
                               IntArray blockage_targets) {
         const size_t E = links.shape(0);
 
         const BlockmapInput input{
-            .nbTerminals = nb_terminals,
-            .nbRoots = nb_roots,
+            .nTerminals = n_terminals,
+            .nRoots = n_roots,
             .vertexC = rows<std::array<double, 2>>(coords),
             .links = rows<std::array<int, 2>>(links),
             .blockageTargets = rows<int>(blockage_targets),
@@ -180,16 +180,16 @@ NB_MODULE(_core, m) {
         nb::capsule owner(out.release(), [](void * p) noexcept {
             delete static_cast<std::vector<uint8_t> *>(p);
         });
-        size_t shape[3] = {E, size_t(nb_roots), size_t(rowBytes)};
+        size_t shape[3] = {E, size_t(n_roots), size_t(rowBytes)};
         return nb::ndarray<nb::numpy, uint8_t, nb::shape<-1, -1, -1>>(
             dataPtr, 3, shape, owner);
     },
-    nb::arg("coords"), nb::arg("nb_terminals"), nb::arg("nb_roots"), nb::arg("links"),
+    nb::arg("coords"), nb::arg("n_terminals"), nb::arg("n_roots"), nb::arg("links"),
     nb::arg("blockage_targets"));
 
     // The problem is prepared and solved in one call: preparing it takes a fraction of a millisecond,
     // so keeping a prepared problem across solves would save nothing.
-    m.def("solve", [](CoordArray coords, DoubleArray d2root, int nb_roots, LinkArray links, DoubleArray link_length,
+    m.def("solve", [](CoordArray coords, DoubleArray d2root, int n_roots, LinkArray links, DoubleArray link_length,
                       IntArray unavailable, IntArray blockage_targets,
                       LinkArray crossing_pairs, TripleArray crossing_triples, IntArray inflow,
                       bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub,
@@ -199,7 +199,7 @@ NB_MODULE(_core, m) {
                       std::vector<nb::bytes> initial_linkbits) {
         const ProblemView problem{
             .geometry = {
-                .nbRoots = nb_roots,
+                .nRoots = n_roots,
                 .vertexC = rows<std::array<double, 2>>(coords),
                 .links = rows<std::array<int, 2>>(links),
                 .blockageTargets = rows<int>(blockage_targets),
@@ -241,7 +241,7 @@ NB_MODULE(_core, m) {
         result.log = buf.get_log();
         return result;
     },
-    nb::arg("coords"), nb::arg("d2root"), nb::arg("nb_roots"), nb::arg("links"), nb::arg("link_length"),
+    nb::arg("coords"), nb::arg("d2root"), nb::arg("n_roots"), nb::arg("links"), nb::arg("link_length"),
     nb::arg("unavailable"), nb::arg("blockage_targets"),
     nb::arg("crossing_pairs"), nb::arg("crossing_triples"), nb::arg("inflow"),
     nb::arg("ringed"), nb::arg("capacity"), nb::arg("balanced"),

@@ -49,7 +49,7 @@ struct RootLoads
 	std::vector < double > fixedLoad;		// [r] Load that root r takes wherever the rings open
 	std::vector < double > freeLoad;		// [a * R + b], a < b: load of the rings between roots a and b that either may take
 
-	void reset(int nbRoots);
+	void reset(int nRoots);
 	// Adds sign times the feeders and the load of a non-empty group at the given roots
 	void add(const ProblemData & data, RootPair roots, double load, int sign);
 	// Feeder counts outside [rootFeedersMin, rootFeedersMax], summed over the roots
@@ -66,14 +66,14 @@ struct EvalIndiv
 	static constexpr int UNKNOWN_CROSSINGS = -1;
 
 	double penalizedCost = 0.;		// Length plus the penalties of the violations
-	int nbGroups = 0;				// Number of groups (non-empty routes)
+	int nGroups = 0;				// Number of groups (non-empty routes)
 	double length = 0.;				// Total length of the links and feeders
 	double loadViolation = 0.;		// Sum over the groups of their load above groupLoadMax or below groupLoadMin
 	int groupsShortfall = 0;		// Number of groups missing below groupsMin
 	int rootFeedersViolation = 0;	// Sum over roots of feeder counts outside [rootFeedersMin, rootFeedersMax]
 	double rootLoadViolation = 0.;	// Sum over roots of total inflow above rootCapacity
-	int nbUnavailable = 0;			// Number of connections that are not available links or feeders
-	int nbCrossings = 0;			// Number of pairs of crossing links (UNKNOWN_CROSSINGS when deferred on an infeasible individual)
+	int nUnavailable = 0;			// Number of connections that are not available links or feeders
+	int nCrossings = 0;			// Number of pairs of crossing links (UNKNOWN_CROSSINGS when deferred on an infeasible individual)
 	bool isFeasible = false;		// Whether there is no violation
 	bool isSearchFeasible = false;	// Whether there is no violation but crossings: the feasibility that the genetic search works with
 
@@ -82,7 +82,7 @@ struct EvalIndiv
 	{
 		return length + penalties.load * (loadViolation + rootLoadViolation)
 			+ penalties.groups * (groupsShortfall + rootFeedersViolation)
-			+ penalties.link * nbUnavailable + (nbCrossings > 0 ? penalties.crossing * nbCrossings : 0.);
+			+ penalties.link * nUnavailable + (nCrossings > 0 ? penalties.crossing * nCrossings : 0.);
 	}
 };
 
@@ -107,7 +107,7 @@ public:
   // When !isSearchFeasible and knownCrossings == UNKNOWN_CROSSINGS, defers the crossing scan until ensureCrossings().
   void evaluateCompleteCost(const Params & params, int knownCrossings = EvalIndiv::UNKNOWN_CROSSINGS);
 
-  // Computes eval.nbCrossings if it was deferred (UNKNOWN_CROSSINGS), updating penalizedCost.
+  // Computes eval.nCrossings if it was deferred (UNKNOWN_CROSSINGS), updating penalizedCost.
   int ensureCrossings(const Params & params);
 
   // Computes the per-root blockage vector (length R): for each active link e and root r,
@@ -163,7 +163,7 @@ inline bool largerArmFirst(RootPair roots) { return roots.first <= roots.last; }
 // prefers roots where both feeders are available, then one available, then shortest total length.
 inline int bestRingRoot(const ProblemData & data, int first, int last)
 {
-	const int R = data.nbRoots;
+	const int R = data.nRoots;
 	if (R == 1) return 0;
 	if (first == last) return data.bestRoot[first];
 	int bestR = 0;
@@ -188,7 +188,7 @@ inline int bestRingRoot(const ProblemData & data, int first, int last)
 // Whether a radial subtree with these ends is connected at its last terminal rather than its first (at a fixed root)
 inline bool isFedAtLastForRoot(const ProblemData & data, int first, int last, int rootIdx)
 {
-	const int R = data.nbRoots;
+	const int R = data.nRoots;
 	const size_t kf = size_t(first) * size_t(R) + size_t(rootIdx);
 	const size_t kl = size_t(last) * size_t(R) + size_t(rootIdx);
 	if (data.isFeederAvailable[kf] != data.isFeederAvailable[kl]) return data.isFeederAvailable[kl];

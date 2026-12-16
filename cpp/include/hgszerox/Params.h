@@ -54,7 +54,7 @@ enum class Topology { Radial, Ringed };
 struct Problem
 {
 	Topology topology = Topology::Radial;
-	int nbRoots = 1;									// Number of roots (R >= 1): the last R rows of VertexC; d2root has T * R entries
+	int nRoots = 1;									// Number of roots (R >= 1): the last R rows of VertexC; d2root has T * R entries
 	std::vector < std::array < double, 2 > > VertexC;	// Coordinates of the T terminals, then of any extra points (blockage targets), then of the R roots
 	std::vector < double > d2root;						// Feeder length of each (terminal, root) pair, terminal-major [t * R + r]
 	std::vector < std::array < int, 2 > > links;		// Terminal links, as pairs of terminals (in the order of linkbits)
@@ -83,7 +83,7 @@ struct Problem
 // straight to prepareProblem() without copying them into intermediate std::vectors.
 struct ProblemView
 {
-	BlockmapInput geometry;			// Roots, coordinates, links and blockage targets (prepareProblem sets nbTerminals from d2root and
+	BlockmapInput geometry;			// Roots, coordinates, links and blockage targets (prepareProblem sets nTerminals from d2root and
 									// linkAvailable from unavailable)
 	Topology topology = Topology::Radial;
 	std::span < const double > d2root;
@@ -119,8 +119,8 @@ struct ProblemData
 	int capacity;										// Maximum load of a radial subtree or of each arm of a ring
 	int armCapacity;
 	Topology topology;
-	int nbTerminals;
-	int nbRoots = 1;
+	int nTerminals;
+	int nRoots = 1;
 	int groupLoadMax;
 	int groupLoadMin;
 	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; } // A radial subtree has one feeder, a ring two
@@ -155,9 +155,9 @@ struct ProblemData
 	std::vector < double > pairLength;					// Link length, or straight-line length if not a listed link
 	std::vector < int > pairLink;						// Index of the available link (>= 0), -1 if unavailable terminal pair, -2 if root or self
 
-	int nbLinks = 0;
-	int nbAvailableLinks = 0;
-	int nbLinkBits = 0;									// nbLinks + nbTerminals * nbRoots
+	int nLinks = 0;
+	int nAvailableLinks = 0;
+	int nLinkBits = 0;									// nLinks + nTerminals * nRoots
 
 	std::vector < int > linkU, linkV;					// Internal indices of the ends of each link
 	int blockmapWords = 0;								// Words per (link, root) terminal blockage bitset (0 if none)
@@ -203,10 +203,10 @@ std::shared_ptr<const ProblemData> prepareProblem(const Problem & problem);
 struct AlgorithmParameters {
 	int mu = 25;					// Minimum population size
 	int lambda = 40;				// Number of solutions created before reaching the maximum population size (i.e., generation size)
-	int nbElite = 4;				// Number of elite individuals
-	int nbClose = 5;				// Number of closest solutions/individuals considered when calculating diversity contribution
+	int nElite = 4;				// Number of elite individuals
+	int nClose = 5;				// Number of closest solutions/individuals considered when calculating diversity contribution
 
-	int nbIterPenaltyManagement = 100;	// Number of iterations between penalty updates
+	int nIterPenaltyManagement = 100;	// Number of iterations between penalty updates
 	double targetFeasible = 0.2;		// Reference proportion for the number of feasible individuals, used for the adaptation of the penalty parameters
 	double penaltyDecrease = 0.85;		// Multiplier used to decrease penalty parameters if there are sufficient feasible individuals
 	double penaltyIncrease = 1.2;		// Multiplier used to increase penalty parameters if there are insufficient feasible individuals
@@ -217,20 +217,20 @@ struct AlgorithmParameters {
 	// The search stops as soon as any active limit is reached:
 	//   1. timeLimit > 0 and the active solve time of the solve reaches timeLimit ("time_limit"; see Params::activeSeconds),
 	//   2. maxIter > 0 and total iterations reach maxIter ("iteration_limit"), or
-	//   3. nbIterNoImprovement consecutive iterations pass without a relative cost improvement
+	//   3. nIterNoImprovement consecutive iterations pass without a relative cost improvement
 	//      of at least minRelImprovement after maxRestarts restarts have already been performed
 	//      ("no_improvement").
 	// When stagnation occurs before maxRestarts is reached (or whenever maxRestarts == -1), the
 	// population is restarted and the no-improvement counter resets. At least one stopping
 	// criterion must be active (timeLimit > 0, maxIter > 0, or maxRestarts >= 0).
-	int nbIterNoImprovement = 5000;	// Consecutive iterations without improvement before restarting or stopping
+	int nIterNoImprovement = 5000;	// Consecutive iterations without improvement before restarting or stopping
 	double minRelImprovement = 1e-12;// Minimum relative cost improvement required to reset the no-improvement counter (in [0, 1))
 	int maxRestarts = -1;			// Maximum population restarts on stagnation (-1 = unlimited, 0 = stop on first stagnation)
 	int maxIter = 0;				// Total iteration limit across restarts (0 = inactive)
-	int nbIterTraces = 500;			// Number of iterations between traces display during HGS execution
+	int nIterTraces = 500;			// Number of iterations between traces display during HGS execution
 	double timeLimit = 0.;			// Limit on the active solve time in seconds: its CPU time plus the time its threads wait for each other, which matches the wall-clock time on an idle machine (see Params::activeSeconds); 0 = inactive
 	bool useSwapStar = true;		// Use SWAP* local search or not
-	int numThreads = 1;				// Number of threads breeding and improving offspring (1 = all in the calling thread)
+	int nThreads = 1;				// Number of threads breeding and improving offspring (1 = all in the calling thread)
 	int poolSize = 65;				// Maximum number of solutions in the pool of feasible solutions (see Population::getFeasiblePool)
 	int poolMaxDominators = 2;		// Maximum number of other pool entries that may dominate a solution in length and per-root blockage
 	bool autotune = true;			// Size the population for the budget (see Population::decideTuning): false keeps mu, lambda and 4 * mu initial individuals
@@ -268,7 +268,7 @@ public:
 	std::vector < std::vector < int > > correlatedVertices;
 
 	/* SHORTHANDS */
-	int nbTerminals;
+	int nTerminals;
 	int maxGroups;
 	Topology topology;
 
@@ -279,7 +279,7 @@ public:
 	// Validates the problem and prepares its data.
 	// Throws std::invalid_argument if the problem is malformed or cannot be feasible (e.g. the group
 	// bounds cannot accommodate the inflow), if the lengths are on a scale that risks numerical
-	// instability, or if ap.numThreads is below 1.
+	// instability, or if ap.nThreads is below 1.
 	Params(const Problem & problem, const AlgorithmParameters & ap, bool verbose = false, std::ostream & logStream = std::cout);
 
 	Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParameters & ap, bool verbose = false, std::ostream & logStream = std::cout);

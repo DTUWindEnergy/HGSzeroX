@@ -20,7 +20,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const Problem & problem)
 {
 	return prepareProblem(ProblemView{
 		.geometry = {
-			.nbRoots = problem.nbRoots,
+			.nRoots = problem.nRoots,
 			.vertexC = problem.VertexC,
 			.links = problem.links,
 			.blockageTargets = problem.blockageTargets,
@@ -46,15 +46,15 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 {
 	auto data = std::make_shared < ProblemData >();
 	ProblemData & D = *data;
-	const int R = problem.geometry.nbRoots;
+	const int R = problem.geometry.nRoots;
 	if (R < 1) throw std::invalid_argument("The problem must have at least one root.");
 	if (problem.d2root.size() % size_t(R) != 0)
-		throw std::invalid_argument("d2root length must be a multiple of nbRoots.");
+		throw std::invalid_argument("d2root length must be a multiple of nRoots.");
 	const int T = (int)(problem.d2root.size() / size_t(R));
 	if (T > 46339)
 		throw std::invalid_argument("Too many terminals for dense matrix indices.");
 	BlockmapInput geometry = problem.geometry;
-	geometry.nbTerminals = T;
+	geometry.nTerminals = T;
 	validateBlockmapGeometry(geometry);
 	const auto vertexC = geometry.vertexC;
 	const auto links = geometry.links;
@@ -79,8 +79,8 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 
 	D.topology = problem.topology;
 	if (problem.capacity < 1) throw std::invalid_argument("capacity must be at least 1.");
-	D.nbTerminals = T;
-	D.nbRoots = R;
+	D.nTerminals = T;
+	D.nRoots = R;
 	const int N = T + 1;
 
 	// Terminals, then extra points, then roots, in the rows of VertexC: used to price the pairs of terminals that are
@@ -164,9 +164,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		D.pairLink[size_t(i) * size_t(N)] = -2;
 		D.pairLink[size_t(i) * size_t(N) + size_t(i)] = -2;
 	}
-	D.nbLinks = E;
-	D.nbAvailableLinks = 0;
-	D.nbLinkBits = E + T * R;
+	D.nLinks = E;
+	D.nAvailableLinks = 0;
+	D.nLinkBits = E + T * R;
 	D.linkU.resize(E);
 	D.linkV.resize(E);
 	for (int e = 0; e < E; e++)
@@ -187,7 +187,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		if (avail)
 		{
 			D.maxLength = std::max<double>(D.maxLength, length);
-			D.nbAvailableLinks++;
+			D.nAvailableLinks++;
 		}
 	}
 	const int W = computeLinkBlockmapWords(geometry, D.linkBlockmap, false);
@@ -395,13 +395,13 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	// This marks the starting time of the algorithm
 	cpuStart = threadCpuSeconds();
 
-	if (ap.numThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
+	if (ap.nThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
 	if (ap.poolMaxDominators < 0) throw std::invalid_argument("The maximum number of pool dominators must be non-negative.");
 
 	if (!data) throw std::invalid_argument("The prepared problem is missing.");
-	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nbClose < 1 || ap.nbElite < 0 ||
-		ap.nbIterNoImprovement < 1 || ap.maxIter < 0 || ap.maxRestarts < -1 || ap.nbIterPenaltyManagement < 1 || ap.nbIterTraces < 1 ||
+	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nClose < 1 || ap.nElite < 0 ||
+		ap.nIterNoImprovement < 1 || ap.maxIter < 0 || ap.maxRestarts < -1 || ap.nIterPenaltyManagement < 1 || ap.nIterTraces < 1 ||
 		!std::isfinite(ap.minRelImprovement) || ap.minRelImprovement < 0. || ap.minRelImprovement >= 1. ||
 		!std::isfinite(ap.timeLimit) || ap.timeLimit < 0.)
 		throw std::invalid_argument("Invalid population, iteration or time limit.");
@@ -411,10 +411,10 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 		!(ap.penaltyDecrease > 0. && ap.penaltyDecrease <= 1.) ||
 		!std::isfinite(ap.penaltyIncrease) || ap.penaltyIncrease < 1.)
 		throw std::invalid_argument("Invalid penalty adaptation parameters.");
-	nbTerminals = data->nbTerminals;
+	nTerminals = data->nTerminals;
 	maxGroups = data->maxGroups;
 	topology = data->topology;
-	stride = nbTerminals + 1;
+	stride = nTerminals + 1;
 	correlatedVertices = data->neighbors;
 	ran.seed(ap.seed);
 
@@ -431,7 +431,7 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	penaltiesMax = penalties.scaled(1.e4);
 
 	if (verbose)
-		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nbTerminals << " TERMINALS, " << data->nbAvailableLinks << " LINKS, "
+		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nTerminals << " TERMINALS, " << data->nAvailableLinks << " LINKS, "
 			<< std::ranges::count_if(data->crossMate, [](int f) { return f >= 0; }) / 2 << " CROSSING PAIRS, "
 			<< data->triples.size() << " CROSSING TRIPLES AND UP TO " << maxGroups << " GROUPS" << std::endl;
 }
