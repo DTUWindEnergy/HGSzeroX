@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Technical University of Denmark
 # SPDX-License-Identifier: MIT
 
-# clang-tidy checks of the C++ library, its tests and the Python extension (see README.md, "Linting").
+# clang-tidy checks of the C++ library, its tests and the Python extension (see CONTRIBUTING.md).
 # The selection favours checks that find bugs and slow code over style checks: the style of the code
 # comes from HGS-CVRP (public structs, short index names, static helper functions, dense algorithms),
 # and checks that would only restate it are left out, each with its reason.

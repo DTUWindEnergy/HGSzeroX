@@ -6,6 +6,7 @@ path = [
     ".github/**",
     ".gitignore",
     "CHANGELOG.md",
+    "CONTRIBUTING.md",
     "README.md",
     "pyproject.toml",
     "cpp/third_party/xxhash/README.md",

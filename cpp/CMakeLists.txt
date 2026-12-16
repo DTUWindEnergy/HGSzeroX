@@ -43,7 +43,7 @@ endif (MSVC)
 
 find_package(Threads REQUIRED)
 
-# Linting (see README.md, "Linting"): extra compiler warnings, on by default only when this project is built on
+# Linting (see CONTRIBUTING.md): extra compiler warnings, on by default only when this project is built on
 # its own (not for the Python package); warnings as errors; and clang-tidy, configured by the .clang-tidy file at
 # the root of the repository, run on every file compiled. hgszerox_lint(target) applies them to a target.
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
