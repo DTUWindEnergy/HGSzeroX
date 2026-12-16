@@ -8,6 +8,7 @@ path = [
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "README.md",
+    "docs/*.md",
     "pyproject.toml",
     "cpp/third_party/xxhash/README.md",
     "src/hgszerox/py.typed",

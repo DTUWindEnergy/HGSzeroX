@@ -1,6 +1,7 @@
 # HGSzeroX
 
 **Hybrid Genetic Search enabling crossing-free routing of capacitated collection and distribution networks**
+<!-- docs-intro-start -->
 
 `HGSzeroX` (`hgszerox`) solves single- and multi-root network design problems where `T` terminals (numbered from `0`) are partitioned into radial subtrees (paths from a root) or rings (paths from a root to a root). Each group is an ordered sequence of terminals joined by inter-terminal links and connected to roots by feeder links: a subtree by one feeder link, at the end listed first; a ring by one feeder link at each end. The feeder links of a ring may go to two different roots, the link between those roots being implicit (it is not one of the given inter-terminal links and adds no length), unless root capacities are given with unequal inflows.
 
@@ -13,6 +14,9 @@ Besides the best solution, `solve()` returns a pool of the solutions that few ot
 The name reads HGS with zero crossings (zeroX): unlike [Thibaut Vidal's HGS-CVRP](https://github.com/vidalt/HGS-CVRP), from which it derives, HGSzeroX enables crossing-free network routing: it enforces within the search, rather than by repairing its output afterwards, that no two inter-terminal links cross, and it measures how inter-terminal links obstruct feeder links.
 
 The repository hosts both a standalone C++23 library (`cpp/`) derived from HGS-CVRP and its Python bindings (`src/hgszerox/`) built with [nanobind](https://github.com/wjakob/nanobind) and [scikit-build-core](https://github.com/scikit-build/scikit-build-core).
+
+<!-- docs-intro-end -->
+The documentation is at [hgszerox.readthedocs.io](https://hgszerox.readthedocs.io).
 
 ## Repository layout
 
@@ -29,6 +33,7 @@ HGSzeroX/
 
 ## Python
 
+<!-- docs-usage-start -->
 ### Installation
 
 ```bash
@@ -127,6 +132,7 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 | `pool_max_dominators` | `2` | Maximum number of other pool entries that may dominate a solution in length and per-root blockage (`0` keeps only undominated solutions) |
 | `autotune` | `True` | Size the population for the budget: halve `mu` and `lambda_` and start from fewer individuals when `time_limit` or `max_iter` leave few iterations (`False` keeps `mu`, `lambda_` and `4 * mu` initial individuals) |
 
+<!-- docs-usage-end -->
 ### Running Python tests
 
 ```bash
@@ -136,6 +142,7 @@ pytest tests
 Most tests solve OptiWindNet sites stored in `tests/instances`: one `.npz` per site with the problem arguments of `solve()` that OptiWindNet passes for it (coordinates, feeder and inter-terminal link lengths, unavailable inter-terminal and feeder links, crossing pairs and triples, optional blockage target overrides, and the inflow of sites with unequal turbine power), loaded by `tests.instances.load(name)`; `manifest.json` records where each came from. `python -m tests.instances.export [name ...]` rewrites them, and needs OptiWindNet, which the tests do not.
 
 ## C++ library
+<!-- docs-cpp-start -->
 
 The core solver in `cpp/` has no Python dependency and can be built standalone with CMake. Its tests also solve the sites of `tests/instances`, which a Python script with numpy writes as C++ at build time (pass `-DPython_EXECUTABLE=...` to choose the interpreter):
 
@@ -159,10 +166,12 @@ auto prepared = prepareProblem(problem);
 SolveResult result = solveProblem(prepared, params);
 ```
 
+<!-- docs-cpp-end -->
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, the checks and tests, and how to contribute.
 
+<!-- docs-about-start -->
 ## References
 
 - Vidal, T., Crainic, T. G., Gendreau, M., Lahrichi, N., & Rei, W. (2012). *A hybrid genetic algorithm for multidepot and periodic vehicle routing problems*. Operations Research, 60(3), 611–624.
@@ -179,3 +188,4 @@ HGSzeroX derives from [HGS-CVRP](https://github.com/vidalt/HGS-CVRP) by Thibaut 
 HGSzeroX is released under the MIT license (`LICENSE`), copyright 2026 Technical University of Denmark. The code derived from HGS-CVRP is also copyright 2020 Thibaut Vidal, under the MIT license (`cpp/LICENSE`), and the vendored xxHash is copyright 2012-2023 Yann Collet, under the BSD 2-Clause license (`cpp/third_party/xxhash/LICENSE`).
 
 Every file states its copyright and license in [SPDX](https://spdx.dev/) form, in its header or in `REUSE.toml`, following the [REUSE specification](https://reuse.software/); the license texts are in `LICENSES/`.
+<!-- docs-about-end -->

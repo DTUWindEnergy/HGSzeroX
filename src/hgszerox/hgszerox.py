@@ -46,8 +46,8 @@ __all__ = (
 InitialSolutionError = _core.InitialSolutionError
 InitialSolutionError.__doc__ = (
     'An initial solution is malformed or infeasible (a :class:`ValueError`).\n\n'
-    'Its message starts by naming the rejected initial solution, e.g.\n'
-    '``initial_linkbits[0]: ``.'
+    'Its message starts by naming the rejected initial solution and a colon,\n'
+    'e.g. ``initial_linkbits[0]:``.'
 )
 
 DEFAULT_ALGO_PARAMS = _core.default_algorithm_parameters()

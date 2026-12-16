@@ -15,7 +15,7 @@ pip install -e . --group dev
 prek install
 ```
 
-The `dev` dependency group of `pyproject.toml` gathers the `test` and `lint` groups, which can also be installed on their own (`--group` needs pip 25.1 or newer). The installation builds the C++ extension: after changing the C++ code, run `pip install -e .` again. Ruff, the linter and formatter of the Python code, is supplied through prek from the version pinned in `.pre-commit-config.yaml`. `prek install` adds the commit hook; the same configuration can also be run with `pre-commit` if that is already part of your workflow.
+The `dev` dependency group of `pyproject.toml` gathers the `test`, `lint` and `docs` groups, which can also be installed on their own (`--group` needs pip 25.1 or newer). The installation builds the C++ extension: after changing the C++ code, run `pip install -e .` again. Ruff, the linter and formatter of the Python code, is supplied through prek from the version pinned in `.pre-commit-config.yaml`. `prek install` adds the commit hook; the same configuration can also be run with `pre-commit` if that is already part of your workflow.
 
 The `lint` group includes [clang-tidy](https://clang.llvm.org/extra/clang-tidy/), for linting the C++ code; applying its fixes with `run-clang-tidy` needs `clang-apply-replacements`, from LLVM's clang tools.
 
@@ -85,7 +85,8 @@ The Test workflow on GitHub runs, for every push to `main` and every pull reques
 - the hooks of `.pre-commit-config.yaml` except Pyrefly, which needs the compiled extension, and the [REUSE](https://reuse.software/) compliance check;
 - the Python tests, on the package installed from the sdist, on Linux, Windows and macOS;
 - the C++ tests on the same platforms;
-- the C++ lint build above, with GCC and clang-tidy, followed by the Python extension.
+- the C++ lint build above, with GCC and clang-tidy, followed by the Python extension;
+- the documentation, with warnings as errors.
 
 ### Project-specific details
 
@@ -93,6 +94,14 @@ The Test workflow on GitHub runs, for every push to `main` and every pull reques
 - Prefer a narrow, explained suppression when a checker is wrong (`# noqa: <code>` or `// NOLINT(<check>)`, with the reason) instead of loosening the project-wide configuration.
 - Every file states its copyright and license in [SPDX](https://spdx.dev/) form: a new source file starts with the `SPDX-FileCopyrightText` and `SPDX-License-Identifier` lines of its neighbors, and a file that cannot carry them is covered by `REUSE.toml`. `reuse lint` checks them.
 - Solves with `n_threads=1` are deterministic for a given seed on a given platform; results may differ between platforms and compilers. Threaded solves depend on thread scheduling.
+
+## Documentation
+
+The documentation in `docs/` is built with Sphinx and published at [hgszerox.readthedocs.io](https://hgszerox.readthedocs.io). Its pages include the sections of `README.md` between `<!-- docs-... -->` markers, and the Python API comes from the docstrings, so most changes to the documentation are made there. To build it as Read the Docs does, with warnings as errors (the `docs` dependency group has what it needs):
+
+```sh
+python -m sphinx -W --keep-going -b html docs docs/_build/html
+```
 
 ## Making a reviewable contribution
 

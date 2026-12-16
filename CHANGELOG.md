@@ -17,4 +17,5 @@ The first release of HGSzeroX, the Hybrid Genetic Search for capacitated, crossi
 ## Packaging & Maintenance
 
 - Requires Python 3.11 or newer and numpy. Wheels for Linux (glibc and musl) on x86-64 and ARM64, Windows on x86-64, and macOS on Apple silicon; the sdist builds with scikit-build-core and nanobind, and needs a C++23 compiler.
+- Documentation at [hgszerox.readthedocs.io](https://hgszerox.readthedocs.io).
 - Licensed under the MIT license, copyright Technical University of Denmark, with the code derived from HGS-CVRP also copyright Thibaut Vidal; the vendored xxHash is under the BSD 2-Clause license. Every file states its copyright and license in SPDX form, following the REUSE specification.
