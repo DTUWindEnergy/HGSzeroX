@@ -1,5 +1,9 @@
 # Opens pull requests against the default branch (main) when the GitHub
 # Actions used by the workflows have new releases.
+#
+# This repository is a mirror of DTU's GitLab, which overwrites whatever is
+# merged here: the pull requests only give notice. Make the same change on
+# GitLab; once the mirror brings it here, Dependabot closes its pull request.
 version: 2
 updates:
   - package-ecosystem: github-actions

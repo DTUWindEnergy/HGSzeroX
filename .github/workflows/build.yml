@@ -46,6 +46,15 @@ jobs:
             os: ubuntu-latest
             cibw_build: "*musllinux*"
             musllinux_image: musllinux_1_2
+          # Linux on ARM64, built natively on GitHub's ARM runners
+          - label: manylinux_2_28-aarch64
+            os: ubuntu-24.04-arm
+            cibw_build: "*manylinux*"
+            manylinux_image: manylinux_2_28
+          - label: musllinux_1_2-aarch64
+            os: ubuntu-24.04-arm
+            cibw_build: "*musllinux*"
+            musllinux_image: musllinux_1_2
           - label: windows
             os: windows-latest
           - label: macos-arm64
@@ -60,6 +69,8 @@ jobs:
           CIBW_ARCHS: auto64
           CIBW_MANYLINUX_X86_64_IMAGE: ${{ matrix.manylinux_image || '' }}
           CIBW_MUSLLINUX_X86_64_IMAGE: ${{ matrix.musllinux_image || '' }}
+          CIBW_MANYLINUX_AARCH64_IMAGE: ${{ matrix.manylinux_image || '' }}
+          CIBW_MUSLLINUX_AARCH64_IMAGE: ${{ matrix.musllinux_image || '' }}
           # Each built wheel is installed in a clean venv and tested
           CIBW_TEST_GROUPS: test
           CIBW_TEST_COMMAND: pytest {project}/tests
