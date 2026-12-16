@@ -551,9 +551,7 @@ def solve(
     )
     algorithm = _algorithm_args(algorithm_parameters)
     initial_linkbits = (
-        []
-        if initial_linkbits is None
-        else [bytes(bits) for bits in initial_linkbits]
+        [] if initial_linkbits is None else [bytes(bits) for bits in initial_linkbits]
     )
     result = _core.solve(
         coords=coords_arr,

@@ -34,6 +34,8 @@ version_file = "src/hgszerox/_version.py"
 # ones); .pre-commit-config.yaml runs it, at the version it pins
 [tool.ruff.format]
 quote-style = "single"
+# The examples of the README are laid out for reading
+exclude = ["*.md"]
 
 [tool.ruff.lint]
 extend-select = ["E501", "W505"]

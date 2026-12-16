@@ -8,8 +8,9 @@ from itertools import pairwise
 import numpy as np
 
 
-def check(solution, problem, *, topology='radial', capacity, inflow=None,
-          balanced=False):
+def check(
+    solution, problem, *, topology='radial', capacity, inflow=None, balanced=False
+):
     """Check a solution against a problem and return its length.
 
     Args:

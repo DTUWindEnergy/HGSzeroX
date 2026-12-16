@@ -65,7 +65,15 @@ def _origin():
     source = Path(optiwindnet.__file__).parent
     try:
         return subprocess.run(
-            ['git', '-C', str(source), 'describe', '--always', '--dirty', '--abbrev=10'],
+            [
+                'git',
+                '-C',
+                str(source),
+                'describe',
+                '--always',
+                '--dirty',
+                '--abbrev=10',
+            ],
             capture_output=True,
             text=True,
             check=True,

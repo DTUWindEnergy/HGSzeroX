@@ -31,7 +31,9 @@ def _rows(array, fmt):
 
 def _instance(name, npz, entry):
     lines = [f'static Problem {name}()', '{', '\tProblem p;']
-    lines.append(f'\tp.nRoots = {npz["d2root"].shape[1] if npz["d2root"].ndim == 2 else 1};')
+    lines.append(
+        f'\tp.nRoots = {npz["d2root"].shape[1] if npz["d2root"].ndim == 2 else 1};'
+    )
     fields = [
         ('coords', 'VertexC', _rows, _float),
         ('d2root', 'd2root', _values, _float),
@@ -79,7 +81,11 @@ def main(output, directory):
         '{',
     ]
     parts += [f'\tif (name == "{name}") return {name}();' for name in manifest]
-    parts += ['\tthrow std::invalid_argument("Unknown test instance: " + name);', '}', '']
+    parts += [
+        '\tthrow std::invalid_argument("Unknown test instance: " + name);',
+        '}',
+        '',
+    ]
     Path(output).write_text('\n'.join(parts))
 
 
