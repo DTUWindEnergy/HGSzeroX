@@ -215,7 +215,7 @@ struct AlgorithmParameters {
 	bool useSwapStar = true;		// Use SWAP* local search or not
 	int nThreads = 1;				// Number of threads breeding and improving offspring (1 = all in the calling thread)
 	int poolSize = 65;				// Maximum number of solutions in the pool of feasible solutions (see Population::getFeasiblePool)
-	int poolMaxDominators = 2;		// Maximum number of other pool entries that may dominate a solution in length and per-root blockage
+	int poolMaxDominators = 3;		// Maximum number of other pool entries that may dominate a solution in length and per-root blockage
 	bool autotune = true;			// Size the population for the budget (see Population::decideTuning): false keeps mu, lambda and 4 * mu initial individuals
 };
 

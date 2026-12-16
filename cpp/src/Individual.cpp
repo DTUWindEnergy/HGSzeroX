@@ -33,6 +33,19 @@ struct SmallIntBuffer
 namespace
 {
 
+// optimalRingSplit is defined below; forEachGroupFeeder calls visit(end, root) for each feeder link of a group.
+template <typename Fn>
+inline void forEachGroupFeeder(const ProblemData & data, RootPair roots, int first, int last, Fn && visit)
+{
+	if (data.topology == Topology::Ringed)
+	{
+		visit(first, roots.first);
+		visit(last, roots.last);
+	}
+	else
+		visit(isFedAtLastForRoot(data, first, last, roots.first) ? last : first, roots.first);
+}
+
 // Optimal prefix size for a ring's balanced arm split and the resulting larger arm load. Of two equally balanced
 // prefixes, the longer one if largerFirst (see largerArmFirst; the prefix of a single terminal may then be empty)
 inline int optimalRingSplit(const ProblemData & data, const std::vector<int> & group, bool oneBased, bool largerFirst, double load, double & largerArm)
@@ -160,19 +173,12 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		// Feeder links: those of a ring's ends (twice the same one for a single terminal at a single root), or the one
 		// of a radial subtree's ends chosen by groups()
 		const RootPair roots = data.hasRootBounds ? chromRoot[r] : defaultRoots(data, first, last);
-		auto addFeeder = [&](int end, int root) {
+		forEachGroupFeeder(data, roots, first, last, [&](int end, int root) {
 			const size_t k = size_t(end) * size_t(R) + size_t(root);
 			eval.length += data.feederLength[k];
 			if (!data.isFeederAvailable[k]) eval.nUnavailable++;
 			linkBits.set(data.nLinks + (end - 1) * R + root);
-		};
-		if (data.topology == Topology::Ringed)
-		{
-			addFeeder(first, roots.first);
-			addFeeder(last, roots.last);
-		}
-		else
-			addFeeder(isFedAtLastForRoot(data, first, last, roots.first) ? last : first, roots.first);
+		});
 		if (data.hasRootBounds) rootLoads.add(data, roots, load, 1);
 
 		if (data.armCapacity)
@@ -235,24 +241,16 @@ void Individual::computeBlockage(const Params & params, std::vector<int> & out, 
 		const int first = group.front(), last = group.back();
 		const RootPair roots = data.hasRootBounds ? chromRoot[g] : defaultRoots(data, first, last);
 
-		// The terminals of each arm of a ring between two roots are connected to the root of that arm
-		int split = (int)group.size();
-		if (roots.first != roots.last)
-		{
-			double load = 0., larger = 0.;
-			for (int t : group) load += data.inflow[t];
-			split = optimalRingSplit(data, group, true, largerArmFirst(roots), load, larger);
-		}
-		for (int k = 0; k < (int)group.size(); k++)
-		{
-			const int t = group[k] - 1;
-			uint64_t * mask = &rootMask[size_t(k < split ? roots.first : roots.last) * size_t(W)];
+		// Only terminals incident on a feeder link can have their feeder link obstructed
+		forEachGroupFeeder(data, roots, first, last, [&](int end, int root) {
+			const int t = end - 1;
+			uint64_t * mask = &rootMask[size_t(root) * size_t(W)];
 			mask[size_t(t >> 6)] |= (1ULL << (t & 63));
-			if (k > 0)
-			{
-				const int e = params.pairLink(group[k - 1], group[k]);
-				if (e >= 0) active.push_back(e);
-			}
+		});
+		for (int k = 1; k < (int)group.size(); k++)
+		{
+			const int e = params.pairLink(group[k - 1], group[k]);
+			if (e >= 0) active.push_back(e);
 		}
 	}
 

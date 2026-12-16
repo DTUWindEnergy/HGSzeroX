@@ -49,7 +49,7 @@ def test_radial_subtrees_start_from_the_shorter_feeder():
         assert d2root[group[0]] <= d2root[group[-1]]
 
 
-@pytest.mark.parametrize('max_dominators', [0, 2])
+@pytest.mark.parametrize('max_dominators', [0, 3])
 def test_pool_keeps_the_solutions_few_others_dominate(max_dominators):
     problem = instances.load('cazzaro_2022')
     # the terminals that each link blocks from the single root
@@ -75,12 +75,15 @@ def test_pool_keeps_the_solutions_few_others_dominate(max_dominators):
     assert pool[0].blockage == solution.blockage
     lengths = [entry.length for entry in pool]
     assert lengths == sorted(lengths)
+    T = len(problem['d2root'])
     link_idx = {frozenset(pair): e for e, pair in enumerate(problem['links'].tolist())}
     max_observed_dominators = 0
     for i, a in enumerate(pool):
         check(a, problem, capacity=5)
+        fed_mask = np.zeros(T, dtype=np.bool_)
+        fed_mask[[g[0] for g in a.groups]] = True
         expected_blk = sum(
-            int(blockmap[link_idx[frozenset((x, y))]].sum())
+            int((blockmap[link_idx[frozenset((x, y))]] & fed_mask).sum())
             for g in a.groups
             for x, y in itertools.pairwise(g)
         )
@@ -691,13 +694,12 @@ def test_multi_root_blockmap_root_masked_pareto(topology):
     link_idx = {frozenset(pair): e for e, pair in enumerate(links.tolist())}
     for i, a in enumerate(sol.pool):
         assert len(a.blockage) == R
-        # The terminals of a ring between two roots are split between them, half
-        # on each, the odd one on the lower-index root
+        # Only terminals incident on a feeder link can have their feeder link obstructed
         root_masks = np.zeros((R, T), dtype=np.bool_)
         for grp, (first, last) in zip(a.groups, _end_roots(a.group_roots, topology)):
-            n = len(grp) if first == last else (len(grp) + (first < last)) // 2
-            root_masks[first, grp[:n]] = True
-            root_masks[last, grp[n:]] = True
+            root_masks[first, grp[0]] = True
+            if topology == 'ringed':
+                root_masks[last, grp[-1]] = True
         expected = [0] * R
         for grp in a.groups:
             for x, y in itertools.pairwise(grp):

@@ -7,7 +7,7 @@
 
 Only the given inter-terminal links and the feeder links not listed as `unavailable` may be used, no two inter-terminal links of a crossing pair or triple may both be used, and the feeder link counts and the loads must stay within the given bounds. The search penalizes solutions that break these rules and never returns one as feasible.
 
-Besides the best solution, `solve()` returns a pool of the solutions that few others dominate in length and per-root blockage (for each root, the obstructions by the active inter-terminal links: each pair of such a link and a terminal connected to that root whose straight line to the root the link crosses, so a terminal crossed by two links counts twice; the terminals of a ring between two roots are connected to the root of their arm, split at its most balanced open point, the middle terminal of two equally balanced ones going on the arm of the lower-index root).
+Besides the best solution, `solve()` returns a pool of the solutions that few others dominate in length and per-root blockage (for each root, the obstructions by the active inter-terminal links: each pair of such a link and a terminal incident on a feeder link to that root whose target-to-root line the link crosses, so a feeder link crossed by two links counts twice).
 
 `HGSzeroX` was developed as the cable routing solver of [OptiWindNet](https://optiwindnet.readthedocs.io), which designs the collection networks of wind farms. It does not depend on OptiWindNet (`solve()` takes the problem as plain arrays, from Python or C++), but it settles only part of a cable layout. No two inter-terminal links of its solutions cross. Feeder links, however, are straight lines to the roots that inter-terminal links may cross: HGSzeroX does not route feeder links around such obstructions, but counts them as blockage and returns a pool of solutions that trade length for blockage. OptiWindNet completes the layout: it builds the arrays from a site (the available inter-terminal and feeder links, the crossings and the blockage targets), and detours the obstructed feeder links of the solutions it gets back. Used on its own, HGSzeroX leaves that last step to the caller.
 
@@ -129,7 +129,7 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 | `use_swap_star` | `True` | Enable SWAP* neighborhood in local search |
 | `n_threads` | `1` | Worker threads per solve (`1` = all in the calling thread) |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
-| `pool_max_dominators` | `2` | Maximum number of other pool entries that may dominate a solution in length and per-root blockage (`0` keeps only undominated solutions) |
+| `pool_max_dominators` | `3` | Maximum number of other pool entries that may dominate a solution in length and per-root blockage (`0` keeps only undominated solutions) |
 | `autotune` | `True` | Size the population for the budget: halve `mu` and `lambda_` and start from fewer individuals when `time_limit` or `max_iter` leave few iterations (`False` keeps `mu`, `lambda_` and `4 * mu` initial individuals) |
 
 <!-- docs-usage-end -->

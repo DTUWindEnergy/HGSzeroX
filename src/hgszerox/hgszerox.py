@@ -74,9 +74,9 @@ class PoolEntry:
             ``groups``.
         blockage: per-root tuple of length ``R`` counting, for each root ``r``,
             the obstructions by the active inter-terminal links of ``groups``:
-            each pair of such a link and a terminal connected to ``r`` whose
-            straight line to ``r`` the link crosses (a terminal crossed by two
-            links counts twice).
+            each pair of such a link and a terminal incident on a feeder link
+            to ``r`` whose target-to-``r`` line the link crosses (a feeder
+            link crossed by two links counts twice).
         linkbits: packed big-endian bits of the inter-terminal and feeder links
             used: ``E`` inter-terminal link bits, in the order of ``links``,
             then ``T * R`` feeder link bits, terminal-major (bit
@@ -213,9 +213,9 @@ class Solution(PoolEntry):
             ``groups``.
         blockage: per-root tuple of length ``R`` counting, for each root ``r``,
             the obstructions by the active inter-terminal links of ``groups``:
-            each pair of such a link and a terminal connected to ``r`` whose
-            straight line to ``r`` the link crosses (a terminal crossed by two
-            links counts twice).
+            each pair of such a link and a terminal incident on a feeder link
+            to ``r`` whose target-to-``r`` line the link crosses (a feeder
+            link crossed by two links counts twice).
         linkbits: packed big-endian inter-terminal and feeder links of the best
             candidate (see
             :class:`PoolEntry`), or ``None`` when it is not search-feasible.
@@ -496,7 +496,7 @@ def solve(
             ``max_restarts``, ``n_threads``, ``pool_size``, ``pool_max_dominators``
             and ``autotune``.
 
-            ``pool_max_dominators`` (default ``2``) is the maximum number of
+            ``pool_max_dominators`` (default ``3``) is the maximum number of
             other pool entries that may dominate a solution in length and
             per-root blockage. ``0`` keeps only undominated solutions.
 

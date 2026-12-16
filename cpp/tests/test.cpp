@@ -1184,6 +1184,36 @@ int main()
 		CHECK(words[1] == (1ULL << 5));
 	});
 
+	run("blockage counts only terminals incident on feeder links", [&] {
+		// Root 0 at (0, 0); link (0, 1) blocks both terminal 2 and terminal 3 w.r.t. root 0.
+		// In group {2, 3}, radial feeds only terminal 2 (blockage 1), while ringed feeds both 2 and 3 (blockage 2).
+		auto makeProb = [&](Topology topo) {
+			Problem p;
+			p.topology = topo;
+			p.nRoots = 1;
+			p.capacity = 2;
+			p.VertexC = {{-1., 1.}, {1., 1.}, {0., 2.}, {0., 3.}, {0., 0.}};
+			p.d2root = {std::hypot(-1., 1.), std::hypot(1., 1.), 2., 3.};
+			p.links = {{0, 1}, {2, 3}};
+			p.linkLength = {2., 1.};
+			return p;
+		};
+		Params radParams(prepareProblem(makeProb(Topology::Radial)), ap);
+		Individual radIndiv(radParams, std::vector < std::vector < int > >{{0, 1}, {2, 3}});
+		CHECK(radIndiv.computeBlockage(radParams) == std::vector < int >{1});
+
+		// With an interior terminal 4 at (0, 4) in {2, 4, 3}, ringed still counts only the fed ends {2, 3} -> 2.
+		Problem ring = makeProb(Topology::Ringed);
+		ring.capacity = 3;
+		ring.VertexC = {{-1., 1.}, {1., 1.}, {0., 2.}, {0., 3.}, {0., 4.}, {0., 0.}};
+		ring.d2root = {std::hypot(-1., 1.), std::hypot(1., 1.), 2., 3., 4.};
+		ring.links = {{0, 1}, {2, 4}, {4, 3}};
+		ring.linkLength = {2., 2., 1.};
+		Params ringParams(prepareProblem(ring), ap);
+		Individual ringIndiv(ringParams, std::vector < std::vector < int > >{{0, 1}, {2, 4, 3}});
+		CHECK(ringIndiv.computeBlockage(ringParams) == std::vector < int >{2});
+	});
+
 	if (nFailures > 0)
 	{
 		std::cout << nFailures << " test(s) failed" << std::endl;
