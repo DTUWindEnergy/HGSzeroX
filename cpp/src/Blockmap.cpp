@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <stdexcept>
 
 void validateBlockmapGeometry(const BlockmapInput & input)
@@ -32,7 +33,7 @@ void validateBlockmapGeometry(const BlockmapInput & input)
 namespace
 {
 
-constexpr double PI_EXACT = 3.14159265358979323846;
+constexpr double PI_EXACT = std::numbers::pi;
 
 struct BlockageTarget
 {
@@ -103,7 +104,7 @@ int computeLinkBlockmapWords(const BlockmapInput & input, std::vector < uint64_t
 		}
 		else
 		{
-			std::fill(idSlot.begin(), idSlot.end(), -1);
+			std::ranges::fill(idSlot, -1);
 			targets.reserve(size_t(T));
 			for (int t = 0; t < T; t++)
 			{

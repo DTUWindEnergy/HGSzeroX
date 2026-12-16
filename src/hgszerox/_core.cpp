@@ -113,6 +113,7 @@ static AlgorithmParameters algoParamsFromDict(const nb::dict& overrides) {
 
 NB_MODULE(_core, m) {
     // A ValueError, like the other invalid arguments, that callers can single out to retry without the initial solutions
+    // NOLINTNEXTLINE(bugprone-unused-raii,bugprone-throw-keyword-missing): constructing it registers the exception type
     nb::exception<InitialSolutionError>(m, "InitialSolutionError", PyExc_ValueError);
 
     // decode() unpacks linkBits once and returns (groups, group_roots, ring_splits).
@@ -161,8 +162,8 @@ NB_MODULE(_core, m) {
         return algoParamsToDict({});
     });
 
-    m.def("link_blockmap", [](CoordArray coords, int n_terminals, int n_roots, LinkArray links,
-                              IntArray blockage_targets) {
+    m.def("link_blockmap", [](const CoordArray& coords, int n_terminals, int n_roots, const LinkArray& links,
+                              const IntArray& blockage_targets) {
         const size_t E = links.shape(0);
 
         const BlockmapInput input{
@@ -192,14 +193,15 @@ NB_MODULE(_core, m) {
 
     // The problem is prepared and solved in one call: preparing it takes a fraction of a millisecond,
     // so keeping a prepared problem across solves would save nothing.
-    m.def("solve", [](CoordArray coords, DoubleArray d2root, int n_roots, LinkArray links, DoubleArray link_length,
-                      IntArray unavailable, IntArray blockage_targets,
-                      LinkArray crossing_pairs, TripleArray crossing_triples, IntArray inflow,
+    m.def("solve", [](const CoordArray& coords, const DoubleArray& d2root, int n_roots, const LinkArray& links,
+                      const DoubleArray& link_length,
+                      const IntArray& unavailable, const IntArray& blockage_targets,
+                      const LinkArray& crossing_pairs, const TripleArray& crossing_triples, const IntArray& inflow,
                       bool ringed, int capacity, bool balanced, int feeders_lb, int feeders_ub,
-                      IntArray root_feeders_lb, IntArray root_feeders_ub, IntArray root_capacity,
-                      nb::dict algorithm_parameters,
+                      const IntArray& root_feeders_lb, const IntArray& root_feeders_ub, const IntArray& root_capacity,
+                      const nb::dict& algorithm_parameters,
                       bool verbose, nb::handle log_callback,
-                      std::vector<nb::bytes> initial_linkbits) {
+                      const std::vector<nb::bytes>& initial_linkbits) {
         const ProblemView problem{
             .geometry = {
                 .nRoots = n_roots,

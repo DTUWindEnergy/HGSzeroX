@@ -4,6 +4,7 @@
 // Derived from HGS-CVRP: https://github.com/vidalt/HGS-CVRP
 
 #include "Split.h"
+#include <algorithm>
 #include <stdexcept>
 
 template < std::invocable < int, double > Visitor >
@@ -66,7 +67,7 @@ bool Split::splitLimited(int maxK, bool isLoadBounded)
 	const int N = T + 1;
 	potential.resize(size_t(maxK + 1) * N);
 	pred.resize(potential.size());
-	std::fill(potential.begin(), potential.end(), std::numeric_limits<double>::infinity());
+	std::ranges::fill(potential, std::numeric_limits<double>::infinity());
 	potential[0] = 0.;
 	for (int k = 0; k < maxK; k++)
 		for (int i = k; i < T; i++)
@@ -135,7 +136,7 @@ void Split::generalSplit(Individual & indiv, int nMaxGroups, std::minstd_rand & 
 
 	// Otherwise with each number of groups up to the limit, choosing the cheapest with its penalty
 	const int lowerBound = (int)std::ceil(data.totalInflow / data.groupLoadMax);
-	const int maxK = std::min<int>(params.maxGroups, std::max<int>(std::max<int>(nMaxGroups, lowerBound), data.groupsMin));
+	const int maxK = std::min<int>(params.maxGroups, std::max<int>({nMaxGroups, lowerBound, data.groupsMin}));
 	if (!splitLimited(maxK, true) && !splitLimited(maxK, false))
 		throw std::runtime_error("Split found no way of cutting the giant tour into groups: this should not occur in HGS");
 	int bestK = -1;

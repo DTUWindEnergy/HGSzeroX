@@ -4,6 +4,7 @@ artifacts/
 src/hgszerox/_version.py
 _skbuild/
 cmake-build-*/
+build-*/
 out/
 .idea
 .vscode/

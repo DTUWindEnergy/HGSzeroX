@@ -12,16 +12,19 @@
 #include "Genetic.h"
 #include "Solve.h"
 #include "instances.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Unlike assert, also active in release builds
@@ -60,7 +63,6 @@ static Problem grid(int rows, int cols, double rootX, double rootY, Topology top
 			problem.d2root.push_back(std::hypot(c - rootX, r - rootY));
 		}
 	problem.VertexC.push_back({rootX, rootY});
-	const int T = rows * cols;
 	auto addLink = [&](int a, int b) {
 		problem.links.push_back({a, b});
 		const auto & A = problem.VertexC[a];
@@ -114,7 +116,7 @@ static Result solve(const Problem & problem, AlgorithmParameters ap, const std::
 	Result result{best->groups(params), best->eval, {}, {}};
 	for (const PoolRecord & member : solver.population.getFeasiblePool())
 	{
-		result.pool.push_back({member.length, member.blockage});
+		result.pool.emplace_back(member.length, member.blockage);
 		result.poolGroups.push_back(decodeGroupsFromLinkBits(params.d(), member.linkBits));
 	}
 	return result;
@@ -170,9 +172,9 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 	CHECK(nFeeders >= problem.feedersMin);
 	CHECK(problem.feedersMax < 0 || nFeeders <= problem.feedersMax);
 	for (const auto & pair : problem.crossingPairs)
-		CHECK(!(used.count(pair[0]) && used.count(pair[1]))); // no crossings
+		CHECK(!(used.contains(pair[0]) && used.contains(pair[1]))); // no crossings
 	for (const auto & triple : problem.crossingTriples)
-		CHECK(std::count_if(triple.begin(), triple.end(), [&](int e) { return e >= 0 && used.count(e); }) <= 1);
+		CHECK(std::count_if(triple.begin(), triple.end(), [&](int e) { return e >= 0 && used.contains(e); }) <= 1);
 	return length;
 }
 
@@ -414,19 +416,19 @@ int main()
 	});
 
 	run("malformed problems are rejected", [&] {
-		auto rejects = [&](Problem problem) {
+		auto rejects = [&](const Problem & problem) {
 			try { Params params(problem, ap, false); } catch (const std::invalid_argument &) { return true; }
 			return false;
 		};
 		Problem base = grid(2, 2, 0.5, -1., Topology::Radial, 2);
 		Problem p = base; p.links.push_back({0, 0}); p.linkLength.push_back(1.); CHECK(rejects(p));
 		p = base; p.linkLength[0] = -1.; CHECK(rejects(p));
-		p = base; p.linkLength[0] = -INFINITY; CHECK(rejects(p));
-		p = base; p.linkLength[0] = INFINITY; CHECK(rejects(p));
-		p = base; p.d2root[0] = INFINITY; CHECK(rejects(p));
+		p = base; p.linkLength[0] = -std::numeric_limits<double>::infinity(); CHECK(rejects(p));
+		p = base; p.linkLength[0] = std::numeric_limits<double>::infinity(); CHECK(rejects(p));
+		p = base; p.d2root[0] = std::numeric_limits<double>::infinity(); CHECK(rejects(p));
 		p = base; p.unavailable = {-1}; CHECK(rejects(p));
 		p = base; p.unavailable = {(int)base.links.size() + 4}; CHECK(rejects(p)); // past the last feeder link
-		p = base; p.linkLength[0] = NAN; CHECK(rejects(p));
+		p = base; p.linkLength[0] = std::numeric_limits<double>::quiet_NaN(); CHECK(rejects(p));
 		p = base; p.crossingPairs.push_back({0, 99}); CHECK(rejects(p));
 		p = base; p.feedersMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
 		p = base; p.VertexC.pop_back(); CHECK(rejects(p));
@@ -451,7 +453,7 @@ int main()
 		problem.linkLength.clear();
 		problem.crossingPairs.clear();
 		auto prepared = prepareProblem(problem);
-		problem.d2root.assign(7, NAN);
+		problem.d2root.assign(7, std::numeric_limits<double>::quiet_NaN());
 		for (int threads : {1, 2})
 		{
 			AlgorithmParameters options = ap;
@@ -510,7 +512,7 @@ int main()
 			// Reject malformed linkbits (wrong byte count / non-zero padding), naming the initial solution
 			bool thrown = false;
 			try { solveProblem(prepared, options, {result.best.linkBits, {0xFF}}); }
-			catch (const InitialSolutionError & e) { thrown = std::string(e.what()).rfind("initial_linkbits[1]: ", 0) == 0; }
+			catch (const InitialSolutionError & e) { thrown = std::string(e.what()).starts_with("initial_linkbits[1]: "); }
 			CHECK(thrown);
 
 			// Invalid options are not blamed on a valid initial solution
@@ -558,7 +560,7 @@ int main()
 					if (e >= 0) used.insert(e);
 				}
 			int count = 0;
-			for (auto [e, f] : expanded) count += used.count(e) && used.count(f);
+			for (auto [e, f] : expanded) count += used.contains(e) && used.contains(f);
 			return count;
 		};
 
@@ -585,7 +587,7 @@ int main()
 						if (e >= 0) used.insert(e);
 					}
 				int count = 0;
-				for (auto [e, f] : pairs) count += used.count(e) && used.count(f);
+				for (auto [e, f] : pairs) count += used.contains(e) && used.contains(f);
 				CHECK(indiv.ensureCrossings(params) == count);
 			}
 		};
@@ -603,7 +605,7 @@ int main()
 		}
 
 		// The structure OptiWindNet guarantees is required
-		auto rejects = [&](Problem p) {
+		auto rejects = [&](const Problem & p) {
 			try { prepareProblem(p); } catch (const std::invalid_argument &) { return true; }
 			return false;
 		};
@@ -729,7 +731,7 @@ int main()
 		two.feedersMin = 0;
 
 		// With unequal inflows and root capacities, rings stay at one root, which takes both their feeder links
-		two.inflow.assign(4 * 6, 1);
+		two.inflow.assign(size_t(4 * 6), 1);
 		two.inflow[0] = 2;
 		two.rootCapacity = {20, 20};
 		prepared = prepareProblem(two);
@@ -804,7 +806,7 @@ int main()
 		Problem problem = grid(1, 6, -1., 0., Topology::Ringed, 3);
 		setRoots(problem, {{-1., 0.}, {6., 0.}, {2.5, 5.}});
 		auto overflow = [&](std::vector < int > capacities) {
-			problem.rootCapacity = capacities;
+			problem.rootCapacity = std::move(capacities);
 			Params params(problem, ap);
 			const int E = params.d().nLinks, R = 3;
 			LinkBits bits;
@@ -907,7 +909,7 @@ int main()
 			try { solveProblem(prepared, bad); } catch (const std::invalid_argument &) { thrown = true; }
 			CHECK(thrown);
 		}
-		for (double badTol : {-1.e-6, 1., 2., double(NAN)})
+		for (double badTol : {-1.e-6, 1., 2., std::numeric_limits<double>::quiet_NaN()})
 		{
 			AlgorithmParameters bad = ap;
 			bad.minRelImprovement = badTol;
@@ -1065,7 +1067,7 @@ int main()
 		Problem base = site("cazzaro_2022", Topology::Radial, 6);
 		// Pick a threshold that drops a substantial subset of links while keeping the instance feasible
 		std::vector < double > sortedLens = base.linkLength;
-		std::sort(sortedLens.begin(), sortedLens.end());
+		std::ranges::sort(sortedLens);
 		const double ub = sortedLens[sortedLens.size() * 7 / 10];
 
 		// Variant A: mark links above ub unavailable too, keeping all canonical links and crossings

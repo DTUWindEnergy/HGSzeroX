@@ -9,7 +9,7 @@
 #include "Individual.h"
 #include "LocalSearch.h"
 
-typedef std::vector <Individual*> SubPopulation ;
+using SubPopulation = std::vector <Individual*> ;
 
 // Compact snapshot of a feasible solution kept in the output pool.
 // linkBits alone identifies the topology and decodes groups/ringSplits on demand.
@@ -31,7 +31,7 @@ class Population
       size_t head = 0;
       int countTrue = 0;
 
-      explicit FeasibilityWindow(int size) : values(size_t(size), 1), head(0), countTrue(size) {}
+      explicit FeasibilityWindow(int size) : values(size_t(size), 1), countTrue(size) {}
 
       void push(bool value)
       {
@@ -209,7 +209,7 @@ class Population
    double getDiversity(const SubPopulation & pop);
 
    // Returns the average solution value among the 50% best individuals in the subpopulation
-   double getAverageCost(const SubPopulation & pop);
+   double getAverageCost(const SubPopulation & pop) const;
 
    // Constructor
    Population(Params & params, LocalSearch & localSearch);

@@ -4,7 +4,7 @@
 // Derived from HGS-CVRP: https://github.com/vidalt/HGS-CVRP
 
 #include "Params.h"
-#if defined(_WIN32)
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -13,7 +13,7 @@
 #endif
 #include <windows.h>
 #else
-#include <time.h>
+#include <ctime>
 #endif
 #include "Blockmap.h"
 #include <climits>
@@ -395,10 +395,8 @@ Params::Params(const Problem & problem, const AlgorithmParameters & ap, bool ver
 	: Params(prepareProblem(problem), ap, verbose, logStream) {}
 
 Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParameters & ap, bool verbose, std::ostream & logStream)
-	: verbose(verbose), ap(ap), logStream(&logStream), data(std::move(prepared))
+	: verbose(verbose), ap(ap), logStream(&logStream), data(std::move(prepared)), cpuStart(threadCpuSeconds())
 {
-	// This marks the starting time of the algorithm
-	cpuStart = threadCpuSeconds();
 
 	if (ap.nThreads < 1) throw std::invalid_argument("The number of threads must be at least 1.");
 	if (ap.poolSize < 1) throw std::invalid_argument("The pool size must be at least 1.");
@@ -443,13 +441,13 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 
 double threadCpuSeconds()
 {
-#if defined(_WIN32)
+#ifdef _WIN32
 	FILETIME creation, exit, kernel, user;
 	if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user)) return 0.;
 	const auto ticks = [](const FILETIME & t) { return (unsigned long long)t.dwHighDateTime << 32 | t.dwLowDateTime; };
 	return 1.e-7 * (double)(ticks(kernel) + ticks(user)); // 100 ns units
 #else
-	timespec ts;
+	timespec ts{};
 	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
 	return (double)ts.tv_sec + 1.e-9 * (double)ts.tv_nsec;
 #endif

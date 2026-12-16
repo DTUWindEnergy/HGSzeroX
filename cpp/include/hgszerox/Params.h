@@ -99,32 +99,32 @@ struct Penalties
 // is the root and index t + 1 is terminal t.
 struct ProblemData
 {
-	int capacity;										// Maximum load of a radial subtree or of each arm of a ring
-	int armCapacity;
-	Topology topology;
-	int nTerminals;
+	int capacity = 0;										// Maximum load of a radial subtree or of each arm of a ring
+	int armCapacity = 0;
+	Topology topology = Topology::Radial;
+	int nTerminals = 0;
 	int nRoots = 1;
-	int groupLoadMax;
-	int groupLoadMin;
+	int groupLoadMax = 0;
+	int groupLoadMin = 0;
 	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; } // A radial subtree has one feeder link, a ring two
 	// Load of a group above groupLoadMax or below groupLoadMin (none for an empty group)
 	double groupLoadViolation(double load) const
 	{
 		return std::max<double>(0., load - groupLoadMax) + (load > 0. ? std::max<double>(0., groupLoadMin - load) : 0.);
 	}
-	int groupsMin;										// Minimum number of groups: the groups of feedersMin, rounded up
-	int maxGroups;										// Number of group slots: the groups of feedersMax, rounded down, or a default when unlimited
+	int groupsMin = 0;										// Minimum number of groups: the groups of feedersMin, rounded up
+	int maxGroups = 0;										// Number of group slots: the groups of feedersMax, rounded down, or a default when unlimited
 	bool hasRootBounds = false;							// True when R > 1 and any per-root feeder link or capacity bound is active
 	std::vector < int > rootFeedersMin;					// [r] Minimum feeder links at root r (0 if unconstrained)
 	std::vector < int > rootFeedersMax;					// [r] Maximum feeder links at root r (INT_MAX if unconstrained)
 	std::vector < double > rootCapacity;				// [r] Maximum total inflow at root r (+inf if unconstrained)
 	bool ringsBetweenRoots = false;						// Whether a ring may connect two roots: unless root capacities are bounded and
 														// the inflows unequal, when the load a ring puts on each root depends on where it opens
-	double totalInflow;
-	double maxInflow;
-	double maxLength;									// Longest available inter-terminal or feeder link
+	double totalInflow = 0.;
+	double maxInflow = 0.;
+	double maxLength = 0.;									// Longest available inter-terminal or feeder link
 	double lengthEps = 0.;								// Scale-relative length tolerance (1e-9 * maxLength)
-	bool hasCrossings;									// Whether any two inter-terminal links cross
+	bool hasCrossings = false;									// Whether any two inter-terminal links cross
 
 	std::vector < double > inflow;						// [i] for i in 1..T (inflow[0] = 0)
 	std::vector < double > feederLength;				// [i * R + r] Feeder link length
@@ -256,8 +256,8 @@ public:
 	Topology topology;
 
 	// Length of the connection between internal indices i and j, the root weighing nothing
-	inline double pairLength(int i, int j) const { return data->pairLength[i * stride + j]; }
-	inline int pairLink(int i, int j) const { return data->pairLink[i * stride + j]; }
+	double pairLength(int i, int j) const { return data->pairLength[i * stride + j]; }
+	int pairLink(int i, int j) const { return data->pairLink[i * stride + j]; }
 
 	// Validates the problem and prepares its data.
 	// Throws std::invalid_argument if the problem is malformed or cannot be feasible (e.g. the group

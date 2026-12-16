@@ -4,6 +4,7 @@
 // Derived from HGS-CVRP: https://github.com/vidalt/HGS-CVRP
 
 #include "LocalSearch.h"
+#include <algorithm>
 #include <climits>
 #include <iterator>
 #include <format>
@@ -18,9 +19,9 @@ void LocalSearch::runRISweep(const std::vector < int > & nodeList, bool tryEmpty
 		const int lastTestRINodeU = nodeU->whenLastTestedRI;
 		nodeU->whenLastTestedRI = nMoves;
 		bool uLoaded = false;
-		for (int posV = 0; posV < (int)params.correlatedVertices[uIdx].size(); posV++)
+		for (int vIdx : params.correlatedVertices[uIdx])
 		{
-			nodeV = &terminals[params.correlatedVertices[uIdx][posV]];
+			nodeV = &terminals[vIdx];
 			if (ignoreWhenLastModified || std::max<int>(nodeU->route->whenLastModified, nodeV->route->whenLastModified) > lastTestRINodeU
 				|| (riAcrossOrigins && nodeU->route->origin != nodeV->route->origin))
 			{
@@ -212,7 +213,7 @@ int LocalSearch::nextStamp(std::vector < int > & stamps, int & mark)
 {
 	if (++mark == INT_MAX)
 	{
-		std::fill(stamps.begin(), stamps.end(), 0);
+		std::ranges::fill(stamps, 0);
 		mark = 1;
 	}
 	return mark;
@@ -396,7 +397,7 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 		}
 		if (includeNeighbors) addNeighborRoutes((int)repairRoutes.size(), mark);
 		collectRepairNodes();
-		std::stable_partition(repairNodes.begin(), repairNodes.end(), [&](int i) {
+		std::ranges::stable_partition(repairNodes, [&](int i) {
 			const Node & node = terminals[i];
 			return edgeCrossCount(node.prev->cour, i) > 0 || edgeCrossCount(i, node.next->cour) > 0;
 		});
@@ -570,7 +571,7 @@ void resolveLinks(const LinkChange & change, LinkOf linkOf, int (&removed)[8], i
 int LocalSearch::crossingDelta(const LinkChange & change) const
 {
 	const ProblemData & data = params.d();
-	int removed[8], added[8], nRemoved, nAdded;
+	int removed[8], added[8], nRemoved = 0, nAdded = 0;
 	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nRemoved, added, nAdded);
 	auto isCrossing = [&](int e, int f) { return data.isCrossing(e, f); };
 	int delta = 0;
@@ -618,7 +619,7 @@ void LocalSearch::activateLink(int e, int sign, bool markAffected)
 void LocalSearch::applyLinkChange(const LinkChange & change)
 {
 	if (!hasCrossings) return;
-	int removed[8], added[8], nRemoved, nAdded;
+	int removed[8], added[8], nRemoved = 0, nAdded = 0;
 	resolveLinks(change, [this](int a, int b) { return linkOf(a, b); }, removed, nRemoved, added, nAdded);
 	for (int r = 0; r < nRemoved; r++) { activateLink(removed[r], -1); currentCrossings -= crossCount[removed[r]]; }
 	for (int a = 0; a < nAdded; a++) { currentCrossings += crossCount[added[a]]; activateLink(added[a], 1); }
@@ -686,7 +687,7 @@ void LocalSearch::armSnapshot(Route * rU, Route * rV)
 		seq.clear();
 		for (const Node * u : terminalsOf(r)) seq.push_back(u->cour);
 	};
-	if (rV == rU) rV = NULL;
+	if (rV != nullptr && rV == rU) rV = nullptr; // rV, unlike rU, may be null
 	armRouteU = rU;
 	armRouteV = rV;
 	copySeq(rU, armSequenceU);
@@ -729,7 +730,7 @@ bool LocalSearch::tryMove(const std::array < SignedLink, N > & links, int crossi
 		((sum += signedCost(links[I + 1])), ...);
 		return sum;
 	}(std::make_index_sequence<N - 1>{});
-	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? nullptr : routeV) : 0.;
 	const double gain = (HasCrossings ? penalties.crossing * crossingsRemoved : 0.) + armGain;
 
 	// The ends of the routes change only if a node next to a sentinel of the root moves (see the class comment)
@@ -753,7 +754,7 @@ bool LocalSearch::tryMove(const std::array < SignedLink, N > & links, int crossi
 			if (sign > 0) c.add(a, b);
 			else c.remove(a, b);
 	})) return false;
-	if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
+	if (armGuard) armSnapshot(routeU, intraRouteMove ? nullptr : routeV);
 	apply();
 	return commitMove<HasCrossings>(change, delta);
 }
@@ -769,7 +770,7 @@ bool LocalSearch::move1()
 		nodeU->prev->isRoot || nodeX->isRoot || nodeV->isRoot || nodeY->isRoot,
 		[&] {
 			RouteEnds endsU = afterRemoval(endsOf(routeU), nodeU, nodeU, 1);
-			RouteEnds endsV;
+			RouteEnds endsV{};
 			if (intraRouteMove) endsU = afterInsertion(endsU, nodeV, nodeUIndex, nodeUIndex, 1);
 			else endsV = afterInsertion(endsOf(routeV), nodeV, nodeUIndex, nodeUIndex, 1);
 			return std::pair(endsU, endsV);
@@ -787,7 +788,7 @@ bool LocalSearch::relocatePair(bool tryReversed)
 	// The two orientations differ only in their two inserted links and the ends these give the routes
 	const double removed = cost(nodeUPrevIndex, nodeXNextIndex) - cost(nodeUPrevIndex, nodeUIndex) - cost(nodeXIndex, nodeXNextIndex);
 	const double removedVY = cost(nodeVIndex, nodeYIndex);
-	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? NULL : routeV) : 0.;
+	const double armGain = ArmPriced ? armSlack(routeU, intraRouteMove ? nullptr : routeV) : 0.;
 	const double gain = (HasCrossings ? penalties.crossing * (crossPrevU + crossNextXU + crossNextV) : 0.) + armGain;
 	const bool touchesRoot = nodeU->prev->isRoot || nodeX->next->isRoot || nodeV->isRoot || nodeY->isRoot;
 	const RouteEnds endsRemoved = touchesRoot ? afterRemoval(endsOf(routeU), nodeU, nodeX, 2) : RouteEnds();
@@ -805,7 +806,7 @@ bool LocalSearch::relocatePair(bool tryReversed)
 		{
 			if (!intraRouteMove && canPruneInterRouteFeeder(delta, gain)) continue;
 			RouteEnds endsU = endsRemoved;
-			RouteEnds endsV;
+			RouteEnds endsV{};
 			if (intraRouteMove) endsU = afterInsertion(endsU, nodeV, firstIdx, secondIdx, 2);
 			else endsV = afterInsertion(endsOf(routeV), nodeV, firstIdx, secondIdx, 2);
 			delta += deltaFeedersAndGroups(endsU, endsV);
@@ -826,7 +827,7 @@ bool LocalSearch::relocatePair(bool tryReversed)
 			c.remove(nodeUPrevIndex, nodeUIndex); c.remove(nodeXIndex, nodeXNextIndex); c.remove(nodeVIndex, nodeYIndex);
 			c.add(nodeUPrevIndex, nodeXNextIndex); c.add(nodeVIndex, firstIdx); c.add(secondIdx, nodeYIndex);
 		})) continue;
-		if (armGuard) armSnapshot(routeU, intraRouteMove ? NULL : routeV);
+		if (armGuard) armSnapshot(routeU, intraRouteMove ? nullptr : routeV);
 
 		Node * first = reversed ? nodeX : nodeU;
 		Node * second = reversed ? nodeU : nodeX;
@@ -951,7 +952,7 @@ bool LocalSearch::move8()
 	Node * rootVEnd = routeV->root->prev;
 	Node * rootVNext = rootV->next;
 
-	Node * temp;
+	Node * temp = nullptr;
 	Node * xx = nodeX;
 	Node * vv = nodeV;
 
@@ -1079,14 +1080,14 @@ bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 	}
 
 	LinkChange change;
-	const double armGain = ArmPriced ? armSlack(route, NULL) : 0.;
+	const double armGain = ArmPriced ? armSlack(route, nullptr) : 0.;
 	const double gain = ((HasCrossings && currentCrossings > 0)
 		? penalties.crossing * (edgeCrossCount(A->cour, X->cour) + edgeCrossCount(B->cour, Y->cour)) : 0.) + armGain;
 	if (!finishEvaluation<HasCrossings>(delta, change, gain, armGain, [&](LinkChange & c) {
 		c.remove(A->cour, X->cour); c.remove(B->cour, Y->cour);
 		c.add(A->cour, B->cour); c.add(X->cour, Y->cour);
 	})) return false;
-	if (armGuard) armSnapshot(route, NULL);
+	if (armGuard) armSnapshot(route, nullptr);
 
 	reverseSegment(X, B);
 	routeU = route;
@@ -1224,12 +1225,12 @@ bool LocalSearch::swapStar()
 					Node * pos = ins->bestLocation[0];
 					double best = ins->bestCost[0];
 					bool found = (pos != rem.node && pos != rem.prev);
-					if (!found && ins->bestLocation[1] != NULL)
+					if (!found && ins->bestLocation[1] != nullptr)
 					{
 						pos = ins->bestLocation[1];
 						best = ins->bestCost[1];
 						found = (pos != rem.node && pos != rem.prev);
-						if (!found && ins->bestLocation[2] != NULL)
+						if (!found && ins->bestLocation[2] != nullptr)
 						{
 							pos = ins->bestLocation[2];
 							best = ins->bestCost[2];
@@ -1243,9 +1244,9 @@ bool LocalSearch::swapStar()
 					outPos = pos;
 					return best;
 				};
-				Node * bestPosU;
+				Node * bestPosU = nullptr;
 				const double extraV = bestReinsert(insUinV, v, rowU[v.prevCour] + rowU[v.nextCour], u.cour, rVRoot, bestPosU);
-				Node * bestPosV;
+				Node * bestPosV = nullptr;
 				const double extraU = bestReinsert(v.bestInsertOther, u, rowUprev[v.cour] + rowUnext[v.cour], v.cour, rURoot, bestPosV);
 
 				const double moveCost = base + extraU + extraV;
@@ -1266,22 +1267,22 @@ bool LocalSearch::swapStar()
 		for (int i = 0; i < n; i++)
 		{
 			const SwapNode & s = arr[i];
-			const double moveCost = (fromU ? (s.deltaRemoval + s.bestInsertOther->bestCost[0]) : (s.bestInsertOther->bestCost[0] + s.deltaRemoval))
+			const double moveCost = s.deltaRemoval + s.bestInsertOther->bestCost[0]
 				+ deltaInterRouteLoads(routeU->load + (fromU ? -s.inflow : s.inflow), routeV->load + (fromU ? s.inflow : -s.inflow));
 			if (moveCost < myBestSwapStar.moveCost)
 			{
 				myBestSwapStar.moveCost = moveCost;
-				myBestSwapStar.U = fromU ? s.node : NULL;
-				myBestSwapStar.bestPositionU = fromU ? s.bestInsertOther->bestLocation[0] : NULL;
-				myBestSwapStar.V = fromU ? NULL : s.node;
-				myBestSwapStar.bestPositionV = fromU ? NULL : s.bestInsertOther->bestLocation[0];
+				myBestSwapStar.U = fromU ? s.node : nullptr;
+				myBestSwapStar.bestPositionU = fromU ? s.bestInsertOther->bestLocation[0] : nullptr;
+				myBestSwapStar.V = fromU ? nullptr : s.node;
+				myBestSwapStar.bestPositionV = fromU ? nullptr : s.bestInsertOther->bestLocation[0];
 			}
 		}
 	};
 	tryRelocate(arrU, nU, true);
 	tryRelocate(arrV, nV, false);
 
-	if (myBestSwapStar.U == NULL && myBestSwapStar.V == NULL) return false;
+	if (myBestSwapStar.U == nullptr && myBestSwapStar.V == nullptr) return false;
 
 	// The evaluation above approximates the feeder links when a move changes both an end of a route and its
 	// neighbor, and ignores the crossings: the selected move is priced exactly before it is applied
@@ -1291,8 +1292,8 @@ bool LocalSearch::swapStar()
 
 	// Applying the best move in case of improvement
 	if (armGuard) armSnapshot(routeU, routeV);
-	if (myBestSwapStar.bestPositionU != NULL) insertNode(myBestSwapStar.U, myBestSwapStar.bestPositionU);
-	if (myBestSwapStar.bestPositionV != NULL) insertNode(myBestSwapStar.V, myBestSwapStar.bestPositionV);
+	if (myBestSwapStar.bestPositionU != nullptr) insertNode(myBestSwapStar.U, myBestSwapStar.bestPositionU);
+	if (myBestSwapStar.bestPositionV != nullptr) insertNode(myBestSwapStar.V, myBestSwapStar.bestPositionV);
 	intraRouteMove = false;
 	if (hasCrossings) return commitMove<true>(change, delta);
 	return commitMove<false>(change, delta);
@@ -1362,7 +1363,7 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 			myBestInsert.whenLastCalculated = nMoves;
 			const double * rowU = pricing.row(uIdx);
 			double b0 = inf, b1 = inf, b2 = inf;
-			Node * l0 = NULL, * l1 = NULL, * l2 = NULL;
+			Node * l0 = nullptr, * l1 = nullptr, * l2 = nullptr;
 
 			auto add3 = [&](double c, Node * loc) {
 				if (c >= b2) return;
@@ -1378,8 +1379,8 @@ void LocalSearch::preprocessInsertions(Route * R1, Route * R2)
 			for (int p = 1; p < m; p++)
 				add3(rowU[slots[p].cur] + rowU[slots[p].next] - slots[p].edge, slots[p].ptr);
 
-			// k = m: insert after last terminal (new last terminal)
-			add3(rowU[slots[m].cur] + feederCost({.first = ends2.first, .last = uIdx, .count = ends2.count + 1}, r2Root) - r2Feeder, slots[m].ptr);
+			// k = m: insert after last terminal (new last terminal); m, a number of terminals, is never negative
+			add3(rowU[slots[m].cur] + feederCost({.first = ends2.first, .last = uIdx, .count = ends2.count + 1}, r2Root) - r2Feeder, slots[m].ptr); // NOLINT(clang-analyzer-security.ArrayBound)
 
 			myBestInsert.bestCost[0] = b0; myBestInsert.bestLocation[0] = l0;
 			myBestInsert.bestCost[1] = b1; myBestInsert.bestLocation[1] = l1;
@@ -1408,11 +1409,11 @@ double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange &
 	// after bestPositionV in route U
 	auto rebuild = [](const Route * route, const Node * removed, const Node * inserted, const Node * position) {
 		std::vector < int > sequence;
-		if (inserted != NULL && position == route->root) sequence.push_back(inserted->cour);
+		if (inserted != nullptr && position == route->root) sequence.push_back(inserted->cour);
 		for (const Node * node : terminalsOf(route))
 		{
 			if (node != removed) sequence.push_back(node->cour);
-			if (inserted != NULL && node == position) sequence.push_back(inserted->cour);
+			if (inserted != nullptr && node == position) sequence.push_back(inserted->cour);
 		}
 		return sequence;
 	};
@@ -1556,7 +1557,7 @@ void LocalSearch::updateRouteData(Route * myRoute)
 		if (!isNonEmpty)
 		{
 			lastEmptyCreatedMove = nMoves;
-			if (myRoute->cour < firstEmptyRoute) firstEmptyRoute = myRoute->cour;
+			firstEmptyRoute = std::min(myRoute->cour, firstEmptyRoute);
 		}
 	}
 }
@@ -1654,7 +1655,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 			myRootEnd->prev = myRoot;
 			myRoute->nTerminals = 0;
 			updateRouteData(myRoute);
-			if (r < firstEmptyRoute) firstEmptyRoute = r;
+			firstEmptyRoute = std::min(r, firstEmptyRoute);
 		}
 	}
 
@@ -1664,7 +1665,7 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 	currentCrossings = 0;
 	if (hasCrossings)
 	{
-		std::fill(crossCount.begin(), crossCount.end(), 0);
+		std::ranges::fill(crossCount, 0);
 		for (const std::vector < int > & group : indiv.chromR)
 			for (auto [a, b] : group | std::views::pairwise)
 			{
@@ -1697,7 +1698,6 @@ void LocalSearch::exportIndividual(Individual & indiv)
 
 LocalSearch::LocalSearch(Params & params)
 	: params(params),
-	  nMoves(0),
 	  terminals(size_t(params.nTerminals + 1)),
 	  roots(size_t(params.maxGroups)),
 	  rootsEnd(size_t(params.maxGroups)),

@@ -159,6 +159,31 @@ auto prepared = prepareProblem(problem);
 SolveResult result = solveProblem(prepared, params);
 ```
 
+## Linting
+
+### C++
+
+[clang-tidy](https://clang.llvm.org/extra/clang-tidy/) checks the C++ library, its tests and the Python extension, with the checks of `.clang-tidy` (which also gives the reasons for those left out), and the compilers check them with extra warnings. `cpp/CMakeLists.txt` has three options for them:
+
+- `HGSZEROX_WARNINGS`: extra compiler warnings, on by default when `cpp/` is built on its own, off in builds of the Python package;
+- `HGSZEROX_WERROR`: compiler warnings as errors;
+- `HGSZEROX_CLANG_TIDY`: clang-tidy on every file compiled, its findings as errors.
+
+```bash
+cmake -S cpp -B build-lint -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=.venv/bin/python \
+    -DHGSZEROX_WERROR=ON -DHGSZEROX_CLANG_TIDY=ON
+cmake --build build-lint --parallel
+```
+
+Every build also writes `compile_commands.json`, so clang-tidy can run without rebuilding, and apply the fixes it has (with `clang-apply-replacements`):
+
+```bash
+run-clang-tidy -p build-lint 'cpp/(src|tests)/[^/]*\.cpp$'
+run-clang-tidy -p build-lint -fix -checks='-*,<check>' 'cpp/(src|tests)/[^/]*\.cpp$'
+```
+
+The Test workflow runs the same build on Linux with GCC, clang-tidy 21 from PyPI, and the Python extension configured as scikit-build-core does.
+
 ## References
 
 - Vidal, T., Crainic, T. G., Gendreau, M., Lahrichi, N., & Rei, W. (2012). *A hybrid genetic algorithm for multidepot and periodic vehicle routing problems*. Operations Research, 60(3), 611–624.

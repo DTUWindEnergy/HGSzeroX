@@ -5,6 +5,7 @@
 
 #include "Individual.h"
 #include <format>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -12,12 +13,12 @@ namespace
 {
 struct SmallIntBuffer
 {
-	int stack[512];
+	int stack[512];		// Scratch space, written before it is read
 	std::vector<int> heap;
 	int * ptr = stack;
 	int size = 0;
 
-	explicit SmallIntBuffer(int maxCount)
+	explicit SmallIntBuffer(int maxCount) // NOLINT(cppcoreguidelines-pro-type-member-init): leaves stack uninitialized
 	{
 		if (maxCount > 512)
 		{
@@ -310,7 +311,7 @@ std::vector < std::vector < int > > Individual::groups(const Params & params) co
 			? isFedAtLastForRoot(params.d(), group.front(), group.back(), chromRoot[r].first)
 			: isFedAtLast(params.d(), group.front(), group.back()));
 		if (isReversed)
-			for (auto it = group.rbegin(); it != group.rend(); ++it) result.back().push_back(*it - 1);
+			for (int i : std::views::reverse(group)) result.back().push_back(i - 1);
 		else
 			for (int i : group) result.back().push_back(i - 1);
 	}

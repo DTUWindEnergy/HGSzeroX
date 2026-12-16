@@ -54,7 +54,7 @@ public:
 
 	bool empty() const { return nBits == 0; }
 
-	inline void set(int bit)
+	void set(int bit)
 	{
 		words[size_t(bit) >> 6] |= (1ULL << (bit & 63));
 	}
@@ -66,7 +66,7 @@ public:
 		unavailable.push_back((uint64_t(uint32_t(a)) << 32) | uint32_t(b));
 	}
 
-	inline bool test(int bit) const
+	bool test(int bit) const
 	{
 		return ((words[size_t(bit) >> 6] >> (bit & 63)) & 1ULL) != 0;
 	}
@@ -162,7 +162,7 @@ public:
 			throw std::invalid_argument(std::format("Input linkbits has {} bytes, expected {} for {} bits.", nBytes, expectedBytes, totalBits));
 		if (nBytes > 0 && (totalBits & 7) != 0)
 		{
-			const uint8_t trailingMask = uint8_t((1u << (8 - (totalBits & 7))) - 1u);
+			const auto trailingMask = uint8_t((1u << (8 - (totalBits & 7))) - 1u);
 			if ((data[nBytes - 1] & trailingMask) != 0)
 				throw std::invalid_argument("Input linkbits has non-zero padding bits.");
 		}
@@ -170,14 +170,14 @@ public:
 		result.reset(totalBits);
 		for (size_t b = 0; b < nBytes; ++b)
 		{
-			const uint64_t v = uint64_t(bitReverse(data[b]));
+			const auto v = uint64_t(bitReverse(data[b]));
 			result.words[b >> 3] |= v << ((b & 7) * 8);
 		}
 		result.finalize();
 		return result;
 	}
 
-	static inline uint8_t bitReverse(uint8_t v)
+	static uint8_t bitReverse(uint8_t v)
 	{
 		static constexpr std::array<uint8_t, 256> TABLE = [] {
 			std::array<uint8_t, 256> t{};

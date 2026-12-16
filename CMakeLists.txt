@@ -50,6 +50,12 @@ find_package(nanobind CONFIG REQUIRED)
 # (ignored on regular builds): the solver keeps no shared state, so concurrent
 # solves are independent, and results are read-only once returned.
 nanobind_add_module(_core FREE_THREADED src/hgszerox/_core.cpp)
+hgszerox_lint(_core)
+if(HGSZEROX_WARNINGS AND NOT MSVC)
+    # nanobind's ndarray.h casts byte pointers to the element type, which Clang reports as raising the alignment
+    # (a property of the source, so that it comes after the -Wcast-align of hgszerox_lint)
+    set_source_files_properties(src/hgszerox/_core.cpp PROPERTIES COMPILE_OPTIONS -Wno-cast-align)
+endif()
 target_link_libraries(_core PRIVATE objlib)
 
 install(TARGETS _core LIBRARY DESTINATION hgszerox)

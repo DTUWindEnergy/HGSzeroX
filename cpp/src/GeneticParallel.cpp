@@ -23,6 +23,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -79,6 +80,8 @@ class WorkerPool
 public:
 	// Runs the jobs on nWorkers threads, or, when runsInline, on a single worker in the calling thread as
 	// they are submitted
+	WorkerPool(const WorkerPool &) = delete;
+	WorkerPool & operator=(const WorkerPool &) = delete;
 	WorkerPool(const Params & params, int nWorkers, bool runsInline) : runsInline(runsInline)
 	{
 		for (int w = 0; w < nWorkers; w++)
@@ -122,7 +125,7 @@ public:
 			return;
 		}
 		{
-			std::lock_guard < std::mutex > lk(mu);
+			std::scoped_lock lk(mu);
 			if (highPriority) workQueue.push_front(job);
 			else workQueue.push_back(job);
 		}
@@ -133,7 +136,7 @@ public:
 	void setEpoch(int newEpoch, std::vector < Job * > & recycled)
 	{
 		currentEpoch.store(newEpoch, std::memory_order_release);
-		std::lock_guard < std::mutex > lk(mu);
+		std::scoped_lock lk(mu);
 		std::deque < Job * > kept;
 		for (Job * job : workQueue)
 		{
@@ -165,7 +168,7 @@ public:
 	void stop()
 	{
 		{
-			std::lock_guard < std::mutex > lk(mu);
+			std::scoped_lock lk(mu);
 			stopping = true;
 			workQueue.clear();
 		}
@@ -183,8 +186,8 @@ private:
 		SREXScratch srexScratch;
 		std::thread thread;
 		std::atomic < double > activeSeconds{0.};
-		Worker(const Params & params, std::minstd_rand::result_type rngSeed)
-			: params(params), localSearch(this->params), split(this->params, localSearch.pricing)
+		Worker(Params params, std::minstd_rand::result_type rngSeed)
+			: params(std::move(params)), localSearch(this->params), split(this->params, localSearch.pricing)
 		{
 			this->params.ran.seed(rngSeed);
 		}
@@ -244,7 +247,7 @@ private:
 
 	void markDone(Job * job)
 	{
-		std::lock_guard < std::mutex > lk(mu);
+		std::scoped_lock lk(mu);
 		const bool wasEmpty = doneQueue.empty();
 		doneQueue.push_back(job);
 		if (wasEmpty) doneCv.notify_one();
@@ -317,6 +320,7 @@ void Genetic::search()
 	double waitingSeconds = 0.;
 	if (!runsInline)
 		params.parallelClock = [&] { return (threadCpuSeconds() - params.cpuStart + waitingSeconds + pool.activeSeconds()) / (nWorkers + 1); };
+	// NOLINTNEXTLINE(cppcoreguidelines-special-member-functions): a scope guard, never copied or moved
 	struct ClockReset { Params & params; ~ClockReset() { params.parallelClock = nullptr; } } clockReset{params};
 
 	// Autotune decides after the first probeSize() individuals, unless the budget is a number of iterations only

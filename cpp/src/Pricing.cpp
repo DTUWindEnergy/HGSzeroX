@@ -13,11 +13,11 @@ void Pricing::select(const Penalties & penalties)
 {
 	weights = penalties;
 	nSelections++;
-	auto found = std::ranges::find(tables, penalties.link, &Tables::linkPenalty);
+	auto * found = std::ranges::find(tables, penalties.link, &Tables::linkPenalty);
 	Tables & selected = (found != tables.end()) ? *found : *std::ranges::min_element(tables, {}, &Tables::lastUse);
 	if (found == tables.end())
 	{
-		const size_t N = size_t(stride), R = size_t(data.nRoots);
+		const auto N = size_t(stride), R = size_t(data.nRoots);
 		selected.link.resize(N * N);
 		selected.feeder.resize(N * R);
 		selected.bestFeeder.resize(N);

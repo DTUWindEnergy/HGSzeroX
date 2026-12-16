@@ -43,6 +43,51 @@ endif (MSVC)
 
 find_package(Threads REQUIRED)
 
+# Linting (see README.md, "Linting"): extra compiler warnings, on by default only when this project is built on
+# its own (not for the Python package); warnings as errors; and clang-tidy, configured by the .clang-tidy file at
+# the root of the repository, run on every file compiled. hgszerox_lint(target) applies them to a target.
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(HGSZEROX_IS_TOP_LEVEL ON)
+else()
+    set(HGSZEROX_IS_TOP_LEVEL OFF)
+endif()
+option(HGSZEROX_WARNINGS "Compile with extra warnings" ${HGSZEROX_IS_TOP_LEVEL})
+option(HGSZEROX_WERROR "Treat compiler warnings as errors" OFF)
+option(HGSZEROX_CLANG_TIDY "Run clang-tidy on every file compiled" OFF)
+# compile_commands.json, for running clang-tidy (run-clang-tidy -p <build dir>) and for editors
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+add_library(hgszerox_lint INTERFACE)
+if(HGSZEROX_WARNINGS)
+    if(MSVC)
+        target_compile_options(hgszerox_lint INTERFACE /W4)
+    else()
+        # Designated initializers leave out the fields that keep their defaults, hence no missing-field-initializers
+        target_compile_options(hgszerox_lint INTERFACE
+            -Wall -Wextra -Wpedantic -Wno-missing-field-initializers -Wnon-virtual-dtor -Woverloaded-virtual
+            -Wcast-align -Wnull-dereference -Wformat=2 -Wimplicit-fallthrough -Wmisleading-indentation
+            -Wdouble-promotion)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(hgszerox_lint INTERFACE -Wduplicated-cond -Wduplicated-branches -Wlogical-op)
+        endif()
+    endif()
+endif()
+if(HGSZEROX_WERROR)
+    target_compile_options(hgszerox_lint INTERFACE $<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>)
+endif()
+if(HGSZEROX_CLANG_TIDY)
+    find_program(HGSZEROX_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+endif()
+
+function(hgszerox_lint target)
+    target_link_libraries(${target} PRIVATE hgszerox_lint)
+    if(HGSZEROX_CLANG_TIDY)
+        # The compile commands may hold warning options of GCC that clang-tidy does not know
+        set_target_properties(${target} PROPERTIES
+            CXX_CLANG_TIDY "${HGSZEROX_CLANG_TIDY_EXE};--extra-arg=-Wno-unknown-warning-option")
+    endif()
+endfunction()
+
 # Verifies the pricing of every move of the local search against a recomputation of the cost (slow)
 option(HGS_CHECK_MOVES "Check every move of the local search" OFF)
 if (HGS_CHECK_MOVES)
@@ -53,6 +98,7 @@ endif ()
 add_library(objlib OBJECT ${src_files})
 set_property(TARGET objlib PROPERTY POSITION_INDEPENDENT_CODE 1)
 target_link_libraries(objlib PUBLIC Threads::Threads)
+hgszerox_lint(objlib)
 target_include_directories(objlib
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/xxhash

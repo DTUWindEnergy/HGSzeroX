@@ -83,7 +83,7 @@ public:
   																			// local search improved it with the parent's other groups, or 0 (empty if not from a crossover)
   LinkBits linkBits;														// Canonical (E + T * R)-bit topology encoding, with the unavailable terminal pairs used
   std::vector < std::pair < double, Individual* > > indivsPerProximity ;	// The other individuals in the population, ordered by increasing proximity (sorted by the natural ordering of the pairs, first by distance)
-  double biasedFitness;														// Biased fitness of the solution
+  double biasedFitness = 0.;														// Biased fitness of the solution
 
   // Measuring cost and feasibility of an Individual from the information of chromR (needs chromR filled and access to Params).
   // When knownCrossings >= 0 (e.g. tracked incrementally by LocalSearch), skips recomputing crossings.
@@ -190,7 +190,7 @@ inline bool isFedAtLast(const ProblemData & data, int first, int last)
 // single root (see bestRingRoot)
 inline RootPair defaultRoots(const ProblemData & data, int first, int last)
 {
-	int root;
+	int root = 0;
 	if (data.topology == Topology::Radial) root = data.bestRoot[isFedAtLast(data, first, last) ? last : first];
 	else if (data.ringsBetweenRoots) return {data.bestRoot[first], data.bestRoot[last]};
 	else root = bestRingRoot(data, first, last);

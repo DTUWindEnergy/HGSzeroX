@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 Technical University of Denmark
+# SPDX-License-Identifier: MIT
+
+# clang-tidy checks of the C++ library, its tests and the Python extension (see README.md, "Linting").
+# The selection favours checks that find bugs and slow code over style checks: the style of the code
+# comes from HGS-CVRP (public structs, short index names, static helper functions, dense algorithms),
+# and checks that would only restate it are left out, each with its reason.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-misplaced-widening-cast,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  concurrency-*,
+  performance-*,
+  -performance-avoid-endl,
+  -performance-enum-size,
+  portability-*,
+  -portability-avoid-pragma-once,
+  misc-*,
+  -misc-const-correctness,
+  -misc-include-cleaner,
+  -misc-non-private-member-variables-in-classes,
+  -misc-use-anonymous-namespace,
+  -misc-use-internal-linkage,
+  -misc-no-recursion,
+  modernize-*,
+  -modernize-avoid-c-arrays,
+  -modernize-use-designated-initializers,
+  -modernize-use-integer-sign-comparison,
+  -modernize-use-nodiscard,
+  -modernize-use-trailing-return-type,
+  readability-*,
+  -readability-avoid-nested-conditional-operator,
+  -readability-braces-around-statements,
+  -readability-convert-member-functions-to-static,
+  -readability-else-after-return,
+  -readability-function-cognitive-complexity,
+  -readability-function-size,
+  -readability-identifier-length,
+  -readability-implicit-bool-conversion,
+  -readability-isolate-declaration,
+  -readability-magic-numbers,
+  -readability-math-missing-parentheses,
+  -readability-simplify-boolean-expr,
+  -readability-uppercase-literal-suffix,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-prefer-member-initializer,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-virtual-class-destructor
+
+CheckOptions:
+  # Integer narrowing is pervasive and deliberate (counts in int, flags in char); floating-point narrowing
+  # is still reported
+  bugprone-narrowing-conversions.WarnOnIntegerNarrowingConversion: false
+  # Classes that forbid copying need not spell out that they cannot be moved either
+  cppcoreguidelines-special-member-functions.AllowMissingMoveFunctionsWhenCopyIsDeleted: true
+
+# Reasons for the checks left out:
+# - bugprone-easily-swappable-parameters: most functions take several ints (indices, counts) by design.
+# - bugprone-misplaced-widening-cast: flags size_t(n + 1) on counts far from overflowing.
+# - clang-analyzer-optin.performance.Padding: the layout of the large classes follows their meaning.
+# - performance-avoid-endl: std::endl flushes the log stream, which hands each line to log_callback.
+# - performance-enum-size: the enums are few and not stored in bulk.
+# - portability-avoid-pragma-once: every supported compiler has it.
+# - misc-const-correctness: would ask for const on nearly every local.
+# - misc-include-cleaner: needs mapping files for the standard library to be reliable.
+# - misc-non-private-member-variables-in-classes: the data structures are plain public structs.
+# - misc-use-anonymous-namespace, misc-use-internal-linkage: static functions are the convention.
+# - misc-no-recursion: the recursive helpers are bounded.
+# - modernize-avoid-c-arrays: small fixed stack buffers in hot paths.
+# - modernize-use-designated-initializers: small aggregates (pairs of roots, route ends) read best positionally.
+# - modernize-use-integer-sign-comparison: comparisons of int counts with container sizes are safe here.
+# - modernize-use-nodiscard: would ask for the attribute on every getter.
+# - modernize-use-trailing-return-type: a style choice the code does not make.
+# - readability-avoid-nested-conditional-operator: chained ?: selects among the ends of routes compactly.
+# - readability-braces-around-statements, -else-after-return, -isolate-declaration,
+#   -math-missing-parentheses, -uppercase-literal-suffix: style choices the code does not make.
+# - readability-convert-member-functions-to-static: members that do not use this yet belong to the class.
+# - readability-function-cognitive-complexity, -function-size: the search algorithms are long by nature.
+# - readability-identifier-length: i, j, e, r, t are the notation of the problem.
+# - readability-implicit-bool-conversion: availability flags are chars tested as booleans.
+# - readability-magic-numbers: the constants are documented where they are used.
+# - readability-simplify-boolean-expr: its De Morgan rewrites of !(x >= a && x <= b) change the result for NaN,
+#   which those validations rely on rejecting.
+
+WarningsAsErrors: '*'
+# Headers of the library and the tests, not those of third parties (xxHash) or of the system
+HeaderFilterRegex: '.*/(cpp/include/hgszerox|cpp/src|cpp/tests|src/hgszerox)/[^/]*$'
+FormatStyle: none

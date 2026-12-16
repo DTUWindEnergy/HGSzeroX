@@ -16,34 +16,34 @@ struct Node ;
 // Structure containing a route (the sequence of a group, between two sentinels of the root)
 struct Route
 {
-	int cour;							// Route index
+	int cour = 0;							// Route index
 	RootPair rootIds;					// Explicit roots (used when hasRootBounds)
-	int nTerminals;					// Number of terminals in the route
-	int first;							// First terminal (0 if empty)
-	int last;							// Last terminal (0 if empty)
-	int whenLastModified;				// "When" this route has been last modified
-	int whenLastTestedSWAPStar;			// "When" the SWAP* moves for this route have been last tested
-	int whenLastDeltaRemoval;			// "When" deltaRemoval of nodes in this route was last computed
-	Node * root;						// Sentinel of the root at the start of the route (root->prev is the sentinel at its end)
-	double load;						// Total load of the route
-	double linkCost;					// Sum of the penalized costs of the inter-terminal links
-	double feederCost;					// Penalized cost of the feeder links (see Pricing::feederCost)
-	double penalty;						// Current load penalty
+	int nTerminals = 0;					// Number of terminals in the route
+	int first = 0;							// First terminal (0 if empty)
+	int last = 0;							// Last terminal (0 if empty)
+	int whenLastModified = 0;				// "When" this route has been last modified
+	int whenLastTestedSWAPStar = 0;			// "When" the SWAP* moves for this route have been last tested
+	int whenLastDeltaRemoval = 0;			// "When" deltaRemoval of nodes in this route was last computed
+	Node * root = nullptr;						// Sentinel of the root at the start of the route (root->prev is the sentinel at its end)
+	double load = 0.;						// Total load of the route
+	double linkCost = 0.;					// Sum of the penalized costs of the inter-terminal links
+	double feederCost = 0.;					// Penalized cost of the feeder links (see Pricing::feederCost)
+	double penalty = 0.;						// Current load penalty
 	double armOver = 0.;				// Load of the larger arm of the optimal split of the ring above armCapacity (see LocalSearch::armOverflow)
 	char origin = 0;					// Parent that the loaded solution copied the route from unchanged, or 0 (see LocalSearch::markOrigins)
 };
 
 struct Node
 {
-	bool isRoot;						// Tells whether this node is a sentinel of the root
-	int cour;							// Node index (0 for the root)
-	int position;						// Position in the route (0 for the sentinel at its start)
-	int whenLastTestedRI;				// "When" the RI moves for this node have been last tested
-	Node * next;						// Next node in the route order
-	Node * prev;						// Previous node in the route order
-	Route * route;						// Pointer towards the associated route
-	double cumulatedLoad;				// Cumulated load on this route until the terminal (including itself)
-	double deltaRemoval;				// Difference of cost in the current route if the node is removed (used in SWAP*)
+	bool isRoot = false;						// Tells whether this node is a sentinel of the root
+	int cour = 0;							// Node index (0 for the root)
+	int position = 0;						// Position in the route (0 for the sentinel at its start)
+	int whenLastTestedRI = 0;				// "When" the RI moves for this node have been last tested
+	Node * next = nullptr;						// Next node in the route order
+	Node * prev = nullptr;						// Previous node in the route order
+	Route * route = nullptr;						// Pointer towards the associated route
+	double cumulatedLoad = 0.;				// Cumulated load on this route until the terminal (including itself)
+	double deltaRemoval = 0.;				// Difference of cost in the current route if the node is removed (used in SWAP*)
 };
 
 // Iterates over the nodes of a route up to the sentinel at its end, which it excludes
@@ -55,7 +55,7 @@ struct RouteNodeIterator
 	Node * operator*() const { return node; }
 	RouteNodeIterator & operator++() { node = node->next; return *this; }
 	RouteNodeIterator operator++(int) { RouteNodeIterator previous = *this; node = node->next; return previous; }
-	bool operator==(std::default_sentinel_t) const { return node->isRoot; }
+	bool operator==(std::default_sentinel_t /*unused*/) const { return node->isRoot; }
 };
 
 // The nodes from first to the end of its route, as a range of Node *. A loop over it must not relink the
@@ -69,6 +69,8 @@ inline std::ranges::subrange < RouteNodeIterator, std::default_sentinel_t > node
 inline auto terminalsOf(const Route * route) { return nodesFrom(route->root->next); }
 
 // Inter-terminal links that a move removes and adds, as pairs of node indices (pairs involving the root are ignored)
+// Built for every move evaluated and read only up to nRemoved and nAdded, so its arrays are left uninitialized.
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
 struct LinkChange
 {
 	int removed[8][2];
@@ -83,18 +85,18 @@ struct LinkChange
 struct ThreeBestInsert
 {
 	int whenLastCalculated = -1;
-	double bestCost[3];
-	Node * bestLocation[3];
+	double bestCost[3] = {};
+	Node * bestLocation[3] = {};
 };
 
 // Structured used to keep track of the best SWAP* move
 struct SwapStarElement
 {
 	double moveCost = std::numeric_limits<double>::infinity();
-	Node * U = NULL ;
-	Node * bestPositionU = NULL;
-	Node * V = NULL;
-	Node * bestPositionV = NULL;
+	Node * U = nullptr ;
+	Node * bestPositionU = nullptr;
+	Node * V = nullptr;
+	Node * bestPositionV = nullptr;
 };
 
 // Main local search structure.
@@ -129,8 +131,8 @@ private:
 
 	Params & params ;							// Problem parameters
 	Penalties penalties;						// Penalty weights of the current run
-	bool searchCompleted;						// Tells whether all moves have been evaluated without success
-	int nMoves;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
+	bool searchCompleted = false;						// Tells whether all moves have been evaluated without success
+	int nMoves = 0;								// Total number of moves (RI and SWAP*) applied during the local search. Attention: this is not only a simple counter, it is also used to avoid repeating move evaluations
 	int nImprovements = 0;						// Moves that took effect: unlike nMoves, not those that the arm guard undid (see commitMove)
 	std::vector < int > orderNodes;				// Randomized order for checking the nodes in the RI local search
 	std::vector < int > activeRoutes;			// Non-empty route indices (reused in SWAP* and shuffled per loop)
@@ -144,7 +146,7 @@ private:
 	int nNonEmpty = 0;							// Number of non-empty routes
 	int firstEmptyRoute = 0;					// Lower bound on the smallest index of an empty route
 	int lastEmptyCreatedMove = 0;				// nMoves when a route last became empty
-	int loopID;									// Current loop index
+	int loopID = 0;									// Current loop index
 
 	/* THE SOLUTION IS REPRESENTED AS A LINKED LIST OF ELEMENTS */
 	std::vector < Node > terminals;				// Elements representing terminals (terminals[0] is a sentinel and should not be accessed)
@@ -161,18 +163,18 @@ private:
 	/* TEMPORARY VARIABLES USED IN THE LOCAL SEARCH LOOPS */
 	// nodeUPrev -> nodeU -> nodeX -> nodeXNext
 	// nodeVPrev -> nodeV -> nodeY -> nodeYNext
-	Node * nodeU ;
-	Node * nodeX ;
-	Node * nodeV ;
-	Node * nodeY ;
-	Route * routeU ;
-	Route * routeV ;
-	int nodeUPrevIndex, nodeUIndex, nodeXIndex, nodeXNextIndex ;
-	int nodeVPrevIndex, nodeVIndex, nodeYIndex, nodeYNextIndex ;
-	double loadU, loadX, loadV, loadY;
+	Node * nodeU = nullptr;
+	Node * nodeX = nullptr;
+	Node * nodeV = nullptr;
+	Node * nodeY = nullptr;
+	Route * routeU = nullptr;
+	Route * routeV = nullptr;
+	int nodeUPrevIndex = 0, nodeUIndex = 0, nodeXIndex = 0, nodeXNextIndex = 0;
+	int nodeVPrevIndex = 0, nodeVIndex = 0, nodeYIndex = 0, nodeYNextIndex = 0;
+	double loadU = 0., loadX = 0., loadV = 0., loadY = 0.;
 	int crossPrevU = 0, crossNextU = 0, crossNextXU = 0;
 	int crossPrevV = 0, crossNextV = 0, crossNextYV = 0;
-	bool intraRouteMove ;
+	bool intraRouteMove = false;
 
 	template < bool HasCrossings >
 	void setLocalVariablesRouteU(); // Initializes some local variables and distances associated to routeU to avoid always querying the same values in the distance matrix
@@ -180,7 +182,7 @@ private:
 	void setLocalVariablesRouteV(); // Initializes some local variables and distances associated to routeV to avoid always querying the same values in the distance matrix
 
 	/* COST COMPONENTS */
-	inline double cost(int i, int j) const { return pricing.cost(i, j); }
+	double cost(int i, int j) const { return pricing.cost(i, j); }
 	const ProblemData * data;					// Problem data (shorthand for params.d())
 	bool isRinged;
 	int nRoots = 1;
@@ -188,21 +190,21 @@ private:
 	RootLoads rootLoads;						// Feeder links and loads of the roots of the routes (when hasRootBounds)
 	double rootPenaltyNow = 0.;					// Root penalties of rootLoads (when hasRootBounds)
 	double moveEps = 0.;						// Scale-relative improvement tolerance for the active penalties
-	inline void updateMoveEps()
+	void updateMoveEps()
 	{
 		const double maxPen = std::max({penalties.load * data->maxInflow, penalties.groups, penalties.link, penalties.crossing});
 		moveEps = std::max(data->lengthEps, 1.e-9 * maxPen);
 	}
 	// Change of the root penalties if apply(1) changes rootLoads (apply(-1) undoing it)
-	inline double rootPenaltyChange(std::invocable < int > auto && apply) { return pricing.rootPenaltyChange(rootLoads, rootPenaltyNow, apply); }
+	double rootPenaltyChange(std::invocable < int > auto && apply) { return pricing.rootPenaltyChange(rootLoads, rootPenaltyNow, apply); }
 	// Adds sign times the feeder links and load of a route at its roots, with the given load (none if empty)
-	inline void addRoute(const Route * route, double load, int sign) { if (load > 0.) rootLoads.add(*data, route->rootIds, load, sign); }
-	inline double maxInterRoutePenaltyGain() const
+	void addRoute(const Route * route, double load, int sign) { if (load > 0.) rootLoads.add(*data, route->rootIds, load, sign); }
+	double maxInterRoutePenaltyGain() const
 	{
 		return routeU->penalty + routeV->penalty + (hasRootBounds ? rootPenaltyNow : 0.);
 	}
 	// Change of the root penalties when routeU and routeV take the given loads (0 when empty)
-	inline double deltaRootLoads(double newLoadU, double newLoadV)
+	double deltaRootLoads(double newLoadU, double newLoadV)
 	{
 		return rootPenaltyChange([&](int sign) {
 			addRoute(routeU, routeU->load, -sign);
@@ -211,28 +213,28 @@ private:
 			addRoute(routeV, newLoadV, sign);
 		});
 	}
-	inline double deltaInterRouteLoads(double newLoadU, double newLoadV)
+	double deltaInterRouteLoads(double newLoadU, double newLoadV)
 	{
 		double delta = pricing.loadPenalty(newLoadU) - routeU->penalty + pricing.loadPenalty(newLoadV) - routeV->penalty;
 		if (hasRootBounds) delta += deltaRootLoads(newLoadU, newLoadV);
 		return delta;
 	}
-	inline bool canPruneInterRouteFeeder(double delta, double gain) const
+	bool canPruneInterRouteFeeder(double delta, double gain) const
 	{
 		return !hasRootBounds && routeV->nTerminals > 0
 			&& delta - gain >= routeU->feederCost + routeV->feederCost + routeU->penalty + routeV->penalty;
 	}
-	inline double feederCost(const RouteEnds & ends, RootPair roots) const { return pricing.feederCost(ends, roots); }
+	double feederCost(const RouteEnds & ends, RootPair roots) const { return pricing.feederCost(ends, roots); }
 	int findFirstEmptyRoute()
 	{
 		if (nNonEmpty >= params.maxGroups) return -1;
 		while (routes[firstEmptyRoute].nTerminals > 0) firstEmptyRoute++;
 		return firstEmptyRoute;
 	}
-	static inline RouteEnds endsOf(const Route * route) { return {.first = route->first, .last = route->last, .count = route->nTerminals}; }
+	static RouteEnds endsOf(const Route * route) { return {.first = route->first, .last = route->last, .count = route->nTerminals}; }
 
 	// Ends of a route after the removal of its consecutive nodes a to b (k terminals)
-	static inline RouteEnds afterRemoval(RouteEnds ends, const Node * a, const Node * b, int k)
+	static RouteEnds afterRemoval(RouteEnds ends, const Node * a, const Node * b, int k)
 	{
 		ends.count -= k;
 		if (ends.count == 0) return {0, 0, 0};
@@ -242,7 +244,7 @@ private:
 	}
 
 	// Ends of a route (given after any removal) after the insertion of k terminals, the sequence p to q, after node V
-	static inline RouteEnds afterInsertion(RouteEnds ends, const Node * V, int p, int q, int k)
+	static RouteEnds afterInsertion(RouteEnds ends, const Node * V, int p, int q, int k)
 	{
 		if (ends.count == 0) return {p, q, k};
 		if (V->isRoot) ends.first = p;
@@ -253,7 +255,7 @@ private:
 
 	// Change of the feeder link costs and of the penalty of the missing groups when routeU and routeV take the
 	// given ends (a single route when intraRouteMove); the root penalties are those of deltaInterRouteLoads
-	inline double deltaFeedersAndGroups(const RouteEnds & endsU, const RouteEnds & endsV) const
+	double deltaFeedersAndGroups(const RouteEnds & endsU, const RouteEnds & endsV) const
 	{
 		double delta = (endsU != endsOf(routeU)) ? (feederCost(endsU, routeU->rootIds) - routeU->feederCost) : 0.;
 		if (!intraRouteMove)
@@ -269,8 +271,8 @@ private:
 	}
 
 	/* CROSSINGS */
-	inline int linkOf(int a, int b) const { return params.pairLink(a, b); }
-	inline int edgeCrossCount(int a, int b) const
+	int linkOf(int a, int b) const { return params.pairLink(a, b); }
+	int edgeCrossCount(int a, int b) const
 	{
 		const int e = linkOf(a, b);
 		return e >= 0 ? crossCount[e] : 0;
@@ -283,7 +285,7 @@ private:
 	// can still improve. A move that can only improve through the arm penalty it may remove, at most armGain,
 	// passes, and commitMove prices its arm overflow exactly.
 	template < bool HasCrossings >
-	inline bool finishEvaluation(double & delta, LinkChange & change, double crossingGain, double armGain, std::invocable < LinkChange & > auto && buildChange) const
+	bool finishEvaluation(double & delta, LinkChange & change, double crossingGain, double armGain, std::invocable < LinkChange & > auto && buildChange) const
 	{
 		if constexpr (!HasCrossings)
 			return delta - armGain < -moveEps;
@@ -357,7 +359,7 @@ private:
 	bool armGuard = false;
 	bool armPriced = false;						// Price arm overflow at penalties.load instead of forbidding its increase (with armGuard)
 	// Arm penalty of routes a and b (b NULL for a move within a), the most a move changing them can remove
-	inline double armSlack(const Route * a, const Route * b) const { return armPriced ? penalties.load * (a->armOver + (b ? b->armOver : 0.)) : 0.; }
+	double armSlack(const Route * a, const Route * b) const { return armPriced ? penalties.load * (a->armOver + (b ? b->armOver : 0.)) : 0.; }
 	// Sets armGuard and armPriced for the lifetime of a search, and restores them after it
 	struct ArmScope
 	{
@@ -367,8 +369,8 @@ private:
 		ArmScope(const ArmScope &) = delete;	// A copy would restore the flags a second time
 		ArmScope & operator=(const ArmScope &) = delete;
 	};
-	Route * armRouteU = NULL;					// Routes recorded by armSnapshot (armRouteV is NULL for a move within one route)
-	Route * armRouteV = NULL;
+	Route * armRouteU = nullptr;					// Routes recorded by armSnapshot (armRouteV is nullptr for a move within one route)
+	Route * armRouteV = nullptr;
 	std::vector < int > armSequenceU;			// Terminals of armRouteU and armRouteV before the move
 	std::vector < int > armSequenceV;
 	int armModifiedU = 0, armModifiedV = 0;		// Their whenLastModified before the move
@@ -446,6 +448,7 @@ private:
 
 	// Not copyable: the nodes and routes link to each other by pointers into this object's vectors
 	LocalSearch(const LocalSearch &) = delete;
+	~LocalSearch() = default;
 	LocalSearch & operator=(const LocalSearch &) = delete;
 };
 

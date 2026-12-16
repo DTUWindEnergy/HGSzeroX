@@ -12,7 +12,7 @@
 // Inserts after the equal elements, as std::multiset::insert does
 static void insertByProximity(std::vector < std::pair < double, Individual * > > & proximity, const std::pair < double, Individual * > & entry)
 {
-	proximity.insert(std::upper_bound(proximity.begin(), proximity.end(), entry), entry);
+	proximity.insert(std::ranges::upper_bound(proximity, entry), entry);
 }
 
 void Population::decideTuning(double perIndividual, int built, double remainingThreadSeconds)
@@ -191,12 +191,12 @@ bool Population::needsCrossingRepair(const Individual & indiv) const
 {
 	if (!indiv.eval.isSearchFeasible || indiv.eval.nCrossings <= 0 || indiv.eval.length >= outputThreshold())
 		return false;
-	return !std::binary_search(repairedCrossingHashes.begin(), repairedCrossingHashes.end(), indiv.linkBits.hash);
+	return !std::ranges::binary_search(repairedCrossingHashes, indiv.linkBits.hash);
 }
 
 void Population::recordCrossingRepair(uint64_t linkHash)
 {
-	auto pos = std::lower_bound(repairedCrossingHashes.begin(), repairedCrossingHashes.end(), linkHash);
+	auto pos = std::ranges::lower_bound(repairedCrossingHashes, linkHash);
 	if (pos == repairedCrossingHashes.end() || *pos != linkHash)
 		repairedCrossingHashes.insert(pos, linkHash);
 }
@@ -241,7 +241,7 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	updateBiasedFitnesses(pop);
 	if (pop.size() <= 1) throw std::logic_error("Eliminating the best individual: this should not occur in HGS");
 
-	Individual * worstIndividual = NULL;
+	Individual * worstIndividual = nullptr;
 	int worstIndividualPosition = -1;
 	bool isWorstIndividualClone = false;
 	double worstIndividualBiasedFitness = -std::numeric_limits<double>::infinity();
@@ -257,15 +257,18 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 		}
 	}
 
+	// Only biased fitnesses that are NaN could leave it unset
+	if (worstIndividual == nullptr) throw std::logic_error("No individual to eliminate: this should not occur in HGS");
+
 	// Removing the individual from the population and freeing memory
-	pop.erase(pop.begin() + worstIndividualPosition); 
+	pop.erase(pop.begin() + worstIndividualPosition);
 
 	// Cleaning its distances from the other individuals in the population. Distances are recorded
 	// on both sides, so each entry of the removed individual locates the matching entry exactly.
 	for (const std::pair < double, Individual * > & entry : worstIndividual->indivsPerProximity)
 	{
 		std::vector < std::pair < double, Individual * > > & proximity = entry.second->indivsPerProximity;
-		auto it = std::lower_bound(proximity.begin(), proximity.end(), std::pair < double, Individual * >(entry.first, worstIndividual));
+		auto it = std::ranges::lower_bound(proximity, std::pair < double, Individual * >(entry.first, worstIndividual));
 		if (it == proximity.end() || it->second != worstIndividual) throw std::logic_error("Asymmetric proximity structure: this should not occur in HGS");
 		proximity.erase(it);
 	}
@@ -306,7 +309,7 @@ void Population::managePenalties()
 	// Update the evaluations and reorder the infeasible subpopulation
 	for (Individual * indiv : infeasibleSubpop)
 		indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
-	std::stable_sort(infeasibleSubpop.begin(), infeasibleSubpop.end(),
+	std::ranges::stable_sort(infeasibleSubpop,
 		[](const Individual * a, const Individual * b) { return a->eval.penalizedCost < b->eval.penalizedCost; });
 	infeasibleFitnessStale = true;
 }
@@ -343,13 +346,13 @@ void Population::updateBiasedFitnesses()
 const Individual * Population::getBestFeasible ()
 {
 	if (!feasibleSubpop.empty()) return feasibleSubpop[0] ;
-	else return NULL ;
+	else return nullptr ;
 }
 
 const Individual * Population::getBestInfeasible ()
 {
 	if (!infeasibleSubpop.empty()) return infeasibleSubpop[0] ;
-	else return NULL ;
+	else return nullptr ;
 }
 
 Individual * Population::resultCandidate()
@@ -357,13 +360,13 @@ Individual * Population::resultCandidate()
 	if (bestSolutionOverall.eval.isFeasible) return &bestSolutionOverall;
 	if (crossingFallback) return crossingFallback.get();
 	if (!infeasibleSubpop.empty()) return infeasibleSubpop[0];
-	return NULL;
+	return nullptr;
 }
 
 const Individual * Population::getBestFound()
 {
 	if (bestSolutionOverall.eval.isFeasible) return &bestSolutionOverall;
-	else return NULL;
+	else return nullptr;
 }
 
 const std::vector < PoolRecord > & Population::getFeasiblePool() const
@@ -403,8 +406,7 @@ void Population::offerToPool(const Individual & indiv)
 	record.blockage = blockage;
 
 	// Inserted after the members of equal length, so that the earlier one comes first
-	auto place = std::upper_bound(feasiblePool.begin(), feasiblePool.end(), length,
-		[](double value, const PoolRecord & member) { return value < member.length; });
+	auto place = std::ranges::upper_bound(feasiblePool, length, {}, &PoolRecord::length);
 	feasiblePool.insert(place, std::move(record));
 
 	// Evict members over the limit. The earlier of two equal members counts as dominating the later one.
@@ -447,7 +449,7 @@ void Population::printState(int nIter, int nIterNoImprovement)
 		trace += std::format(" | Div {:.2f} {:.2f}", getDiversity(feasibleSubpop), getDiversity(infeasibleSubpop));
 		trace += std::format(" | Feas {:.2f} {:.2f} {:.2f}", listFeasibilityLoad.fraction(), listFeasibilityGroups.fraction(), listFeasibilityLinks.fraction());
 		trace += std::format(" | Pen {:.2f} {:.2f} {:.2f}", params.penalties.load, params.penalties.groups, params.penalties.link);
-		trace += std::format(" | Best {:.2f} | Pool {}", getBestFound() != NULL ? getBestFound()->eval.length : -1., feasiblePool.size());
+		trace += std::format(" | Best {:.2f} | Pool {}", getBestFound() != nullptr ? getBestFound()->eval.length : -1., feasiblePool.size());
 		params.log() << trace << std::endl;
 	}
 }
@@ -479,7 +481,7 @@ double Population::getDiversity(const SubPopulation & pop)
 	else return -1.0;
 }
 
-double Population::getAverageCost(const SubPopulation & pop)
+double Population::getAverageCost(const SubPopulation & pop) const
 {
 	double average = 0.;
 	int size = std::min<int>(params.ap.mu, pop.size()); // Only monitoring the "mu" better solutions to avoid too much noise in the measurements
@@ -493,15 +495,14 @@ Population::Population(Params & params, LocalSearch & localSearch)
 	  listFeasibilityLoad(params.ap.nIterPenaltyManagement),
 	  listFeasibilityGroups(params.ap.nIterPenaltyManagement),
 	  listFeasibilityLinks(params.ap.nIterPenaltyManagement),
-	  bestSolutionRestart(params), bestSolutionOverall(params)
+	  bestSolutionRestart(params), bestSolutionOverall(params), muGiven(params.ap.mu),
+	  tuning(params.ap.autotune ? "pending" : "off")
 {
-	muGiven = params.ap.mu;
-	tuning = params.ap.autotune ? "pending" : "off";
 }
 
 Population::~Population()
 {
-	for (int i = 0; i < (int)feasibleSubpop.size(); i++) delete feasibleSubpop[i];
-	for (int i = 0; i < (int)infeasibleSubpop.size(); i++) delete infeasibleSubpop[i];
+	for (Individual * indiv : feasibleSubpop) delete indiv;
+	for (Individual * indiv : infeasibleSubpop) delete indiv;
 	for (Individual * indiv : freeIndividuals) delete indiv;
 }

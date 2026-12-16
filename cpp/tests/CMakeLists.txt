@@ -17,10 +17,14 @@ add_custom_command(
     COMMENT "Writing the test instances as C++"
     VERBATIM)
 
+# Generated data, not linted (SKIP_LINTING needs CMake 3.27, older versions lint it too)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/instances.cpp PROPERTIES SKIP_LINTING ON)
+
 add_executable(lib_test_cpp test.cpp ${CMAKE_CURRENT_BINARY_DIR}/instances.cpp)
+hgszerox_lint(lib_test_cpp)
 target_include_directories(lib_test_cpp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 IF (NOT WIN32)
-  target_link_libraries(lib_test_cpp m)
+  target_link_libraries(lib_test_cpp PRIVATE m)
 ENDIF()
-target_link_libraries(lib_test_cpp lib_static)
+target_link_libraries(lib_test_cpp PRIVATE lib_static)
