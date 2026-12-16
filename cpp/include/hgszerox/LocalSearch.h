@@ -26,8 +26,8 @@ struct Route
 	int whenLastDeltaRemoval;			// "When" deltaRemoval of nodes in this route was last computed
 	Node * root;						// Sentinel of the root at the start of the route (root->prev is the sentinel at its end)
 	double load;						// Total load of the route
-	double linkCost;					// Sum of the penalized costs of the links
-	double feederCost;					// Penalized cost of the feeders (see Pricing::feederCost)
+	double linkCost;					// Sum of the penalized costs of the inter-terminal links
+	double feederCost;					// Penalized cost of the feeder links (see Pricing::feederCost)
 	double penalty;						// Current load penalty
 	double armOver = 0.;				// Load of the larger arm of the optimal split of the ring above armCapacity (see LocalSearch::armOverflow)
 	char origin = 0;					// Parent that the loaded solution copied the route from unchanged, or 0 (see LocalSearch::markOrigins)
@@ -68,7 +68,7 @@ inline std::ranges::subrange < RouteNodeIterator, std::default_sentinel_t > node
 // The terminals of a route, in route order
 inline auto terminalsOf(const Route * route) { return nodesFrom(route->root->next); }
 
-// Links that a move removes and adds, as pairs of node indices (pairs involving the root are ignored)
+// Inter-terminal links that a move removes and adds, as pairs of node indices (pairs involving the root are ignored)
 struct LinkChange
 {
 	int removed[8][2];
@@ -99,17 +99,17 @@ struct SwapStarElement
 
 // Main local search structure.
 //
-// The penalized cost of a solution is the sum over its routes of the costs of their links, feeders and
-// load penalties, plus the penalties of the groups missing below groupsMin and of the crossings. The
+// The penalized cost of a solution is the sum over its routes of the costs of their inter-terminal links,
+// feeder links and load penalties, plus the penalties of the groups missing below groupsMin and of the crossings. The
 // root carries no cost in the link sums (see Pricing::cost), so the classical move evaluations of
-// HGS price the links of a move, and the feeders are priced separately from the ends of the routes
+// HGS price the inter-terminal links of a move, and the feeder links are priced separately from the ends of the routes
 // that the move produces.
 //
 // Each move is evaluated in the same order:
-// - the change of the link costs, with the classical HGS formulas;
-// - the change of the feeder costs and of the penalty of the missing groups, from the ends and sizes
+// - the change of the inter-terminal link costs, with the classical HGS formulas;
+// - the change of the feeder link costs and of the penalty of the missing groups, from the ends and sizes
 //   of the routes after the move (afterRemoval, afterInsertion, or the explicit ends of the 2-opt*
-//   moves). Feeder costs depend only on the first and last terminals of a route and on whether it is
+//   moves). Feeder link costs depend only on the first and last terminals of a route and on whether it is
 //   empty (or, for a ring, its count), so moves 1 to 6 skip this step unless a node they move or
 //   relink is next to a sentinel of the root;
 // - early pruning against the load penalties of the routes, allowing for the largest gain the
@@ -185,7 +185,7 @@ private:
 	bool isRinged;
 	int nRoots = 1;
 	bool hasRootBounds = false;
-	RootLoads rootLoads;						// Feeders and loads of the roots of the routes (when hasRootBounds)
+	RootLoads rootLoads;						// Feeder links and loads of the roots of the routes (when hasRootBounds)
 	double rootPenaltyNow = 0.;					// Root penalties of rootLoads (when hasRootBounds)
 	double moveEps = 0.;						// Scale-relative improvement tolerance for the active penalties
 	inline void updateMoveEps()
@@ -195,7 +195,7 @@ private:
 	}
 	// Change of the root penalties if apply(1) changes rootLoads (apply(-1) undoing it)
 	inline double rootPenaltyChange(std::invocable < int > auto && apply) { return pricing.rootPenaltyChange(rootLoads, rootPenaltyNow, apply); }
-	// Adds sign times the feeders and load of a route at its roots, with the given load (none if empty)
+	// Adds sign times the feeder links and load of a route at its roots, with the given load (none if empty)
 	inline void addRoute(const Route * route, double load, int sign) { if (load > 0.) rootLoads.add(*data, route->rootIds, load, sign); }
 	inline double maxInterRoutePenaltyGain() const
 	{
@@ -251,7 +251,7 @@ private:
 		return ends;
 	}
 
-	// Change of the feeder costs and of the penalty of the missing groups when routeU and routeV take the
+	// Change of the feeder link costs and of the penalty of the missing groups when routeU and routeV take the
 	// given ends (a single route when intraRouteMove); the root penalties are those of deltaInterRouteLoads
 	inline double deltaFeedersAndGroups(const RouteEnds & endsU, const RouteEnds & endsV) const
 	{
@@ -421,7 +421,7 @@ private:
 	void run(Individual & indiv, const Penalties & penalties);
 
 	// Scoped infeasibility repair under elevated penalties: focuses search on routes with load,
-	// link, feeder, or root-bound violations and their 1-hop granular neighbors, falling back to
+	// inter-terminal link, feeder link, or root-bound violations and their 1-hop granular neighbors, falling back to
 	// a full sweep only if violations remain. Returns whether the result is search-feasible.
 	bool repairInfeasible(Individual & indiv, const Penalties & repairPenalties);
 

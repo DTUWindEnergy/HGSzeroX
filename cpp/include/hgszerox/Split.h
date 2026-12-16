@@ -11,9 +11,9 @@
 
 // Cuts the giant tour of an individual into groups of consecutive terminals, at least cost.
 //
-// A group costs the lengths of its links and feeders plus the penalties of its load and of its
-// connections that are not available, under the penalty weights of the parameters. The feeder of a
-// radial subtree goes to the cheaper of its ends, which makes the cost of a group depend on both of
+// A group costs the lengths of its inter-terminal and feeder links plus the penalties of its load and
+// of its connections that are not available, under the penalty weights of the parameters. The feeder
+// link of a radial subtree goes to the cheaper of its ends, which makes the cost of a group depend on both of
 // its ends: the Bellman algorithm used here handles that, at a cost bounded by the number of terminals
 // times the largest group considered (load up to 1.5 groupLoadMax). Crossings are ignored, since
 // they depend on pairs of groups.

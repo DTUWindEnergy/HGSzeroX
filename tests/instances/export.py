@@ -9,12 +9,12 @@ named, or all of them.
 
 An instance holds the problem arguments that OptiWindNet's ``HGSzeroX`` passes
 to :func:`hgszerox.solve` for a site (its ``hgszerox_problem``): coordinates,
-feeder and link lengths, unavailable links and feeders, crossings, optional
-blockage target overrides for obstructed feeders, plus the inflow of sites with
-unequal turbine power. The bounds of the search (capacity, topology, feeder and
-root bounds) are left to the tests, except for the capacity that the inflow of
-unequal turbine power is quantized for, which ``manifest.json`` records along
-with the origin of each instance.
+feeder and inter-terminal link lengths, unavailable inter-terminal and feeder
+links, crossings, optional blockage target overrides for obstructed feeder
+links, plus the inflow of sites with unequal turbine power. The bounds of the
+search (capacity, topology, feeder link and root bounds) are left to the tests,
+except for the capacity that the inflow of unequal turbine power is quantized
+for, which ``manifest.json`` records along with the origin of each instance.
 """
 
 import json

@@ -18,46 +18,46 @@
 #include <vector>
 
 // Electrical topology of the groups: a radial subtree is a path from a root through its terminals,
-// connected by one feeder at either end; a ring is a path from a root to a root, connected by a feeder at
-// each end (a ring of a single terminal by two feeders, as OptiWindNet keeps both arcs of such a ring).
+// connected by one feeder link at either end; a ring is a path from a root to a root, connected by a feeder
+// link at each end (a ring of a single terminal by two feeder links, as OptiWindNet keeps both arcs of such a ring).
 // The two roots of a ring may differ (see ProblemData::ringsBetweenRoots): the link between them is implicit,
 // neither a link of the problem nor of any length.
 enum class Topology { Radial, Ringed };
 
 // A cable routing problem with R roots, in the terms of OptiWindNet. The terminals are numbered from 0 to
 // T - 1, and a solution partitions them into groups (subtrees or rings), each an ordered sequence of
-// terminals joined by links and connected to the roots by feeders.
+// terminals joined by inter-terminal links and connected to the roots by feeder links.
 //
-// A pair of terminals is an available link only if it is listed in links and not in unavailable, and a
-// terminal has a feeder to a root only if that feeder is not in unavailable. A solution using any other
-// connection, crossing two of its links, or breaking the bounds of the feeder counts, the group loads or the
-// root loads is infeasible: the search penalizes it and never reports it as a feasible solution. A listed link
-// or a feeder that is unavailable is priced at its length, and a pair of terminals that is not listed at the
+// A pair of terminals is an available inter-terminal link only if it is listed in links and not in unavailable,
+// and a terminal has a feeder link to a root only if that feeder link is not in unavailable. A solution using any
+// other connection, crossing two of its inter-terminal links, or breaking the bounds of the feeder link counts, the group loads or the
+// root loads is infeasible: the search penalizes it and never reports it as a feasible solution. A listed
+// inter-terminal link or a feeder link that is unavailable is priced at its length, and a pair of terminals that is not listed at the
 // straight-line length between them.
 struct Problem
 {
 	Topology topology = Topology::Radial;
 	int nRoots = 1;									// Number of roots (R >= 1): the last R rows of VertexC; d2root has T * R entries
 	std::vector < std::array < double, 2 > > VertexC;	// Coordinates of the T terminals, then of any extra points (blockage targets), then of the R roots
-	std::vector < double > d2root;						// Feeder length of each (terminal, root) pair, terminal-major [t * R + r]
-	std::vector < std::array < int, 2 > > links;		// Terminal links, as pairs of terminals (in the order of linkbits)
-	std::vector < double > linkLength;					// Length of each link
-	std::vector < int > unavailable;					// Unavailable links and feeders, by linkbits position: e for link e, E + t * R + r for
-														// the feeder of terminal t to root r
+	std::vector < double > d2root;						// Feeder link length of each (terminal, root) pair, terminal-major [t * R + r]
+	std::vector < std::array < int, 2 > > links;		// Inter-terminal links, as pairs of terminals (in the order of linkbits)
+	std::vector < double > linkLength;					// Length of each inter-terminal link
+	std::vector < int > unavailable;					// Unavailable inter-terminal and feeder links, by linkbits position: e for inter-terminal
+														// link e, E + t * R + r for the feeder link of terminal t to root r
 	std::vector < int > blockageTargets;				// Optional (T * R) terminal-major blockage target per (t, r): -1 excludes, otherwise a row
-														// of VertexC before the roots: a terminal, or an extra point (e.g. the first bend of an obstructed feeder)
-	// Crossings, as OptiWindNet models them: a link of the Delaunay triangulation crosses only the diagonal of the
+														// of VertexC before the roots: a terminal, or an extra point (e.g. the first bend of an obstructed feeder link)
+	// Crossings of inter-terminal links, as OptiWindNet models them: a link of the Delaunay triangulation crosses only the diagonal of the
 	// quadrilateral around it, and the diagonals across the sides of a triangle cross each other inside it
-	std::vector < std::array < int, 2 > > crossingPairs;	// Links that cross, each link in at most one pair (a Delaunay link and its diagonal)
-	std::vector < std::array < int, 3 > > crossingTriples;	// Links that cross pairwise, -1 for a missing member, each link in at most
+	std::vector < std::array < int, 2 > > crossingPairs;	// Inter-terminal links that cross, each link in at most one pair (a Delaunay link and its diagonal)
+	std::vector < std::array < int, 3 > > crossingTriples;	// Inter-terminal links that cross pairwise, -1 for a missing member, each link in at most
 															// two triples (the diagonals across the sides of a triangle)
 	std::vector < int > inflow;							// Inflow (load) of each terminal (empty if one each)
 	int capacity = 0;									// Maximum load of a radial subtree or of each arm of a ring
 	bool balanced = false;								// Keep group loads within [floor(T / g), ceil(T / g)] (unit inflows only)
-	int feedersMin = 0;									// Minimum number of feeders: one per radial subtree, two per ring (rounded up to even)
-	int feedersMax = -1;								// Maximum number of feeders (-1 if unlimited; rounded down to even if ringed)
-	std::vector < int > rootFeedersMin;					// Optional per-root minimum number of feeders (empty or length R): one per radial subtree, two per ring
-	std::vector < int > rootFeedersMax;					// Optional per-root maximum number of feeders (empty or length R; -1 if unlimited)
+	int feedersMin = 0;									// Minimum number of feeder links: one per radial subtree, two per ring (rounded up to even)
+	int feedersMax = -1;								// Maximum number of feeder links (-1 if unlimited; rounded down to even if ringed)
+	std::vector < int > rootFeedersMin;					// Optional per-root minimum number of feeder links (empty or length R): one per radial subtree, two per ring
+	std::vector < int > rootFeedersMax;					// Optional per-root maximum number of feeder links (empty or length R; -1 if unlimited)
 	std::vector < int > rootCapacity;					// Optional per-root maximum total inflow (empty or length R; <= 0 if unlimited): a ring
 														// between two roots may open anywhere its arms stay within capacity (see RootLoads)
 };
@@ -66,7 +66,7 @@ struct Problem
 // straight to prepareProblem() without copying them into intermediate std::vectors.
 struct ProblemView
 {
-	BlockmapInput geometry;			// Roots, coordinates, links and blockage targets (prepareProblem sets nTerminals from d2root and
+	BlockmapInput geometry;			// Roots, coordinates, inter-terminal links and blockage targets (prepareProblem sets nTerminals from d2root and
 									// linkAvailable from unavailable)
 	Topology topology = Topology::Radial;
 	std::span < const double > d2root;
@@ -88,7 +88,7 @@ struct ProblemView
 struct Penalties
 {
 	double load = 1.;		// Per unit of group load outside [groupLoadMin, groupLoadMax]
-	double groups = 1.;		// Per group missing below groupsMin, or per feeder of a root outside [rootFeedersMin, rootFeedersMax]
+	double groups = 1.;		// Per group missing below groupsMin, or per feeder link of a root outside [rootFeedersMin, rootFeedersMax]
 	double link = 1.;		// Per connection that is not available
 	double crossing = 0.;	// Per pair of crossing links (zero in the genetic search, which leaves crossings to the repair of its outputs)
 
@@ -106,7 +106,7 @@ struct ProblemData
 	int nRoots = 1;
 	int groupLoadMax;
 	int groupLoadMin;
-	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; } // A radial subtree has one feeder, a ring two
+	int feedersPerGroup() const { return topology == Topology::Ringed ? 2 : 1; } // A radial subtree has one feeder link, a ring two
 	// Load of a group above groupLoadMax or below groupLoadMin (none for an empty group)
 	double groupLoadViolation(double load) const
 	{
@@ -114,36 +114,36 @@ struct ProblemData
 	}
 	int groupsMin;										// Minimum number of groups: the groups of feedersMin, rounded up
 	int maxGroups;										// Number of group slots: the groups of feedersMax, rounded down, or a default when unlimited
-	bool hasRootBounds = false;							// True when R > 1 and any per-root feeder or capacity bound is active
-	std::vector < int > rootFeedersMin;					// [r] Minimum feeders at root r (0 if unconstrained)
-	std::vector < int > rootFeedersMax;					// [r] Maximum feeders at root r (INT_MAX if unconstrained)
+	bool hasRootBounds = false;							// True when R > 1 and any per-root feeder link or capacity bound is active
+	std::vector < int > rootFeedersMin;					// [r] Minimum feeder links at root r (0 if unconstrained)
+	std::vector < int > rootFeedersMax;					// [r] Maximum feeder links at root r (INT_MAX if unconstrained)
 	std::vector < double > rootCapacity;				// [r] Maximum total inflow at root r (+inf if unconstrained)
 	bool ringsBetweenRoots = false;						// Whether a ring may connect two roots: unless root capacities are bounded and
 														// the inflows unequal, when the load a ring puts on each root depends on where it opens
 	double totalInflow;
 	double maxInflow;
-	double maxLength;									// Longest available link or feeder
+	double maxLength;									// Longest available inter-terminal or feeder link
 	double lengthEps = 0.;								// Scale-relative length tolerance (1e-9 * maxLength)
-	bool hasCrossings;									// Whether any two links cross
+	bool hasCrossings;									// Whether any two inter-terminal links cross
 
 	std::vector < double > inflow;						// [i] for i in 1..T (inflow[0] = 0)
-	std::vector < double > feederLength;				// [i * R + r] Feeder length
+	std::vector < double > feederLength;				// [i * R + r] Feeder link length
 	std::vector < char > isFeederAvailable;				// [i * R + r]
-	std::vector < int > bestRoot;						// [i] Best root for terminal i (available feeder first, then shortest length)
+	std::vector < int > bestRoot;						// [i] Best root for terminal i (available feeder link first, then shortest length)
 	std::vector < double > bestFeederLength;			// [i] feederLength[i * R + bestRoot[i]]
 	std::vector < char > hasAvailableFeeder;			// [i] isFeederAvailable[i * R + bestRoot[i]]
 
 	// Dense (T + 1) x (T + 1) matrices over the internal indices; the row and the column of the root are
 	// zero, so that the connections to the root weigh nothing in a sum of link lengths
-	std::vector < double > pairLength;					// Link length, or straight-line length if not a listed link
-	std::vector < int > pairLink;						// Index of the available link (>= 0), -1 if unavailable terminal pair, -2 if root or self
+	std::vector < double > pairLength;					// Inter-terminal link length, or straight-line length if not a listed one
+	std::vector < int > pairLink;						// Index of the available inter-terminal link (>= 0), -1 if unavailable terminal pair, -2 if root or self
 
 	int nLinks = 0;
 	int nAvailableLinks = 0;
 	int nLinkBits = 0;									// nLinks + nTerminals * nRoots
 
-	std::vector < int > linkU, linkV;					// Internal indices of the ends of each link
-	int blockmapWords = 0;								// Words per (link, root) terminal blockage bitset (0 if none)
+	std::vector < int > linkU, linkV;					// Internal indices of the ends of each inter-terminal link
+	int blockmapWords = 0;								// Words per (inter-terminal link, root) terminal blockage bitset (0 if none)
 	std::vector < uint64_t > linkBlockmap;				// [(e * R + r) * blockmapWords + w] LSB-first terminal blockage bitsets
 	// Crossings: a link crosses at most its mate and the other members of two triples, so at most five links
 	std::vector < int > crossMate;						// [e] Link crossing e in a crossing pair (-1 if none)

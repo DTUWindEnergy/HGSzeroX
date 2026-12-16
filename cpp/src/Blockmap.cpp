@@ -49,7 +49,7 @@ void validateBlockmapInput(const BlockmapInput & input, bool validateGeometry)
 	const int R = input.nRoots;
 	if (validateGeometry) validateBlockmapGeometry(input);
 	if (!input.linkAvailable.empty() && input.linkAvailable.size() != input.links.size())
-		throw std::invalid_argument("linkAvailable must be empty or have one entry per link.");
+		throw std::invalid_argument("linkAvailable must be empty or have one entry per inter-terminal link.");
 	if (!input.blockageTargets.empty())
 	{
 		if (input.blockageTargets.size() != size_t(T) * size_t(R))

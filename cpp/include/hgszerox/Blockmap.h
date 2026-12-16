@@ -13,7 +13,7 @@
 // Geometric line-of-sight blockage computation.
 //
 // The rows of vertexC are the T terminals (0..T-1), then any extra points, then the R roots (the last R rows).
-// For each available link e = (u, v) and root r, terminal t is marked blocked if segment (u, v)
+// For each available inter-terminal link e = (u, v) and root r, terminal t is marked blocked if segment (u, v)
 // crosses the segment from root r to target(t, r), where target(t, r) is:
 //   - t (terminal t itself) when blockageTargets is empty (default),
 //   - excluded (never blocked) when target == -1,
@@ -26,7 +26,7 @@ struct BlockmapInput
 	int nRoots = 1;
 	std::span < const std::array < double, 2 > > vertexC;			// T terminals, any extra points, then R roots
 	std::span < const std::array < int, 2 > > links;
-	std::span < const char > linkAvailable;							// Empty, or one entry per link
+	std::span < const char > linkAvailable;							// Empty, or one entry per inter-terminal link
 	std::span < const int > blockageTargets;						// Empty, or T * R entries, terminal-major
 };
 

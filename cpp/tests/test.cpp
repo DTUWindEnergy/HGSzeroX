@@ -148,7 +148,7 @@ static double checkSolution(const Problem & problem, const std::vector < std::ve
 			if (k > 0)
 			{
 				auto it = linkOf.find({group[k - 1], group[k]});
-				CHECK(it != linkOf.end()); // only available links
+				CHECK(it != linkOf.end()); // only available inter-terminal links
 				used.insert(it->second);
 				length += problem.linkLength[it->second];
 			}
@@ -213,7 +213,7 @@ static void setRoots(Problem & problem, const std::vector < std::array < double,
 				problem.VertexC[t][0] - roots[r][0], problem.VertexC[t][1] - roots[r][1]);
 }
 
-// Checks the per-root bounds of a solution with unit inflows at two roots from scratch: the feeders of each
+// Checks the per-root bounds of a solution with unit inflows at two roots from scratch: the feeder links of each
 // root, and whether its rings between the roots can open so that each root takes no more than its capacity.
 // Each arm of a ring of n terminals holds at most capacity of them, so each root takes at least
 // max(0, n - capacity), and the rest goes to either.
@@ -254,7 +254,7 @@ int main()
 	ap.maxRestarts = 0;
 	ap.seed = 1;
 
-	run("radial subtrees use only available links and do not cross", [&] {
+	run("radial subtrees use only available inter-terminal links and do not cross", [&] {
 		Problem problem = site("cazzaro_2022", Topology::Radial, 6);
 		Result result = solve(problem, ap);
 		const double length = checkSolution(problem, result.groups);
@@ -273,7 +273,7 @@ int main()
 		for (const auto & groups : result.poolGroups) checkSolution(problem, groups);
 	});
 
-	run("rings use only available links and do not cross", [&] {
+	run("rings use only available inter-terminal links and do not cross", [&] {
 		Problem problem = site("cazzaro_2022", Topology::Ringed, 4);
 		Result result = solve(problem, ap);
 		const double length = checkSolution(problem, result.groups);
@@ -281,7 +281,7 @@ int main()
 		checkPool(result, ap.poolSize, ap.poolMaxDominators);
 	});
 
-	run("a ring of a single terminal pays two feeders", [&] {
+	run("a ring of a single terminal pays two feeder links", [&] {
 		Problem problem = grid(1, 3, 1., -10., Topology::Ringed, 1);
 		problem.feedersMin = 6;
 		Result result = solve(problem, ap);
@@ -289,7 +289,7 @@ int main()
 		CHECK(std::fabs(result.eval.length - 2. * (problem.d2root[0] + problem.d2root[1] + problem.d2root[2])) < 1.e-6);
 	});
 
-	run("balanced loads with an exact feeder count", [&] {
+	run("balanced loads with an exact feeder link count", [&] {
 		Problem problem = site("toy", Topology::Radial, 5);
 		problem.feedersMin = problem.feedersMax = 3;
 		problem.balanced = true;
@@ -299,7 +299,7 @@ int main()
 		for (const auto & g : result.groups) CHECK(g.size() == 4);
 	});
 
-	run("feeder count above the minimum", [&] {
+	run("feeder link count above the minimum", [&] {
 		Problem problem = site("cazzaro_2022", Topology::Radial, 8);
 		problem.feedersMin = 9; // two above the 7 that the capacity needs
 		Result result = solve(problem, ap);
@@ -319,7 +319,7 @@ int main()
 		}
 	});
 
-	run("terminals without a feeder are inside their subtrees", [&] {
+	run("terminals without a feeder link are inside their subtrees", [&] {
 		Problem problem = site("cazzaro_2022", Topology::Radial, 6);
 		for (int t = 0; t < (int)problem.d2root.size(); t += 4) problem.unavailable.push_back((int)problem.links.size() + t);
 		Result result = solve(problem, ap);
@@ -361,7 +361,7 @@ int main()
 		try { Individual(params, {{0, 1, 2, 3}, {4, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // exceeds capacity 3
 		Individual unavail(params, {{0, 2, 1}, {3, 4, 5}});
-		CHECK(unavail.eval.nUnavailable == 1 && !unavail.eval.isFeasible && !unavail.eval.isSearchFeasible); // 0-2 is not a link, accepted for repair
+		CHECK(unavail.eval.nUnavailable == 1 && !unavail.eval.isFeasible && !unavail.eval.isSearchFeasible); // 0-2 is not an inter-terminal link, accepted for repair
 		thrown = false;
 		try { Individual(params, {{0, 4}, {1, 3}, {2, 5}}); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown); // the diagonals 0-4 and 1-3 cross
@@ -374,7 +374,7 @@ int main()
 	run("unavailable terminal pairs count in the link bits of a topology", [&] {
 		Problem problem = grid(2, 3, 1., -1., Topology::Radial, 3);
 		Params params(problem, ap, false);
-		// 0-2 and 3-5 are not links
+		// 0-2 and 3-5 are not inter-terminal links
 		Individual a(params, {{0, 2, 1}, {3, 4, 5}});
 		Individual swapped(params, {{3, 4, 5}, {0, 2, 1}});
 		Individual otherLinks(params, {{2, 0, 1}, {3, 4, 5}});
@@ -425,7 +425,7 @@ int main()
 		p = base; p.linkLength[0] = INFINITY; CHECK(rejects(p));
 		p = base; p.d2root[0] = INFINITY; CHECK(rejects(p));
 		p = base; p.unavailable = {-1}; CHECK(rejects(p));
-		p = base; p.unavailable = {(int)base.links.size() + 4}; CHECK(rejects(p)); // past the last feeder
+		p = base; p.unavailable = {(int)base.links.size() + 4}; CHECK(rejects(p)); // past the last feeder link
 		p = base; p.linkLength[0] = NAN; CHECK(rejects(p));
 		p = base; p.crossingPairs.push_back({0, 99}); CHECK(rejects(p));
 		p = base; p.feedersMax = 1; CHECK(rejects(p)); // 4 terminals in one group of 2
@@ -660,12 +660,12 @@ int main()
 		}
 	});
 
-	run("multi-root per-root feeder count and substation capacity bounds", [&] {
+	run("multi-root per-root feeder link count and substation capacity bounds", [&] {
 		for (Topology topo : {Topology::Radial, Topology::Ringed})
 		{
 			Problem problem = site("neart", topo, 6);
-			// Force an asymmetric split of the 54 terminals: root 0 gets at most 4 feeders and 20 terminals, root 1 at
-			// least 4 feeders
+			// Force an asymmetric split of the 54 terminals: root 0 gets at most 4 feeder links and 20 terminals, root 1 at
+			// least 4 feeder links
 			problem.rootFeedersMax = {4, -1};
 			problem.rootFeedersMin = {0, 4};
 			problem.rootCapacity = {20, 54};
@@ -681,14 +681,14 @@ int main()
 			checkTwoRoots(problem, result.best);
 		}
 
-		// A single root's feeder bounds bound the number of groups: a ring has two feeders
+		// A single root's feeder link bounds bound the number of groups: a ring has two feeder links
 		Problem single = grid(4, 6, -1.5, 1.5, Topology::Ringed, 6, 0.2);
 		single.rootFeedersMin = {3};
 		single.rootFeedersMax = {5};
 		auto prepared = prepareProblem(single);
 		CHECK(prepared->groupsMin == 2 && prepared->maxGroups == 2 && !prepared->hasRootBounds);
 
-		// So do the feeder bounds over all roots, an odd minimum rounding up and an odd maximum down
+		// So do the feeder link bounds over all roots, an odd minimum rounding up and an odd maximum down
 		Problem ringed = grid(4, 6, -1.5, 1.5, Topology::Ringed, 6, 0.2);
 		ringed.feedersMin = 5;
 		ringed.feedersMax = 7;
@@ -699,7 +699,7 @@ int main()
 		try { prepareProblem(ringed); } catch (const std::invalid_argument &) { thrown = true; }
 		CHECK(thrown);
 
-		// With two roots, the sums of the per-root bounds bound the feeders over all roots
+		// With two roots, the sums of the per-root bounds bound the feeder links over all roots
 		Problem two = grid(4, 6, -1.5, 1.5, Topology::Ringed, 6, 0.2);
 		{
 			const int T = 4 * 6;
@@ -720,7 +720,7 @@ int main()
 		two.rootFeedersMin = {1, 2};
 		two.rootFeedersMax = {3, 4};
 		prepared = prepareProblem(two);
-		// A ring between the roots gives each one feeder, so odd per-root bounds stand; their sums [3, 7] round to [4, 6]
+		// A ring between the roots gives each one feeder link, so odd per-root bounds stand; their sums [3, 7] round to [4, 6]
 		CHECK(prepared->ringsBetweenRoots && prepared->rootFeedersMin == std::vector<int>({1, 2}));
 		CHECK(prepared->rootFeedersMax == std::vector<int>({3, 4}));
 		CHECK(prepared->groupsMin == 2 && prepared->maxGroups == 3);
@@ -728,7 +728,7 @@ int main()
 		CHECK(rejects(two));
 		two.feedersMin = 0;
 
-		// With unequal inflows and root capacities, rings stay at one root, which takes both their feeders
+		// With unequal inflows and root capacities, rings stay at one root, which takes both their feeder links
 		two.inflow.assign(4 * 6, 1);
 		two.inflow[0] = 2;
 		two.rootCapacity = {20, 20};
@@ -752,7 +752,7 @@ int main()
 		CHECK(result.best.groups() == std::vector < std::vector < int > >({{0, 1, 2, 3, 4, 5}}));
 		CHECK(result.best.groupRoots() == std::vector < RootPair >({{0, 1}}));
 
-		// The ring meets per-root bounds of a feeder and 3 terminals at each root
+		// The ring meets per-root bounds of a feeder link and 3 terminals at each root
 		problem.rootFeedersMax = {1, 1};
 		problem.rootCapacity = {3, 3};
 		auto bounded = solveProblem(prepareProblem(problem), ap);
@@ -760,7 +760,7 @@ int main()
 		CHECK(std::fabs(bounded.best.length - 7.) < 1.e-9);
 		CHECK(bounded.best.groupRoots() == std::vector < RootPair >({{0, 1}}));
 
-		// Without feeders at root 0, the ring goes back to root 1
+		// Without feeder links at root 0, the ring goes back to root 1
 		problem.rootFeedersMax = {0, -1};
 		problem.rootCapacity.clear();
 		auto single = solveProblem(prepareProblem(problem), ap);
@@ -878,7 +878,7 @@ int main()
 		CHECK(std::fabs(decoded.eval.length - 4.) < 1.e-9);
 		CHECK(decoded.linkBits.packBigEndian() == packed);
 
-		// An end of a longer ring cannot have two feeders
+		// An end of a longer ring cannot have two feeder links
 		for (int end : {0, 2})
 		{
 			bool thrown = false;
@@ -1061,7 +1061,7 @@ int main()
 		}
 	});
 
-	run("unavailable links match dropping links and repair warm starts using them", [&] {
+	run("unavailable inter-terminal links match dropping them and repair warm starts using them", [&] {
 		Problem base = site("cazzaro_2022", Topology::Radial, 6);
 		// Pick a threshold that drops a substantial subset of links while keeping the instance feasible
 		std::vector < double > sortedLens = base.linkLength;
@@ -1076,7 +1076,7 @@ int main()
 			if (base.linkLength[e] > ub && !baseUnavailable.contains(e)) withUnav.unavailable.push_back(e);
 		CHECK(withUnav.unavailable.size() > base.unavailable.size());
 
-		// Variant B: drop the unavailable links and those above ub, renumbering crossings and unavailable feeders
+		// Variant B: drop the unavailable links and those above ub, renumbering crossings and unavailable feeder links
 		Problem dropped = base;
 		dropped.links.clear();
 		dropped.linkLength.clear();
@@ -1150,7 +1150,7 @@ int main()
 		CHECK(!resTinyUnfeas.feasible && resTinyUnfeas.unavailable > 0);
 	});
 
-	run("geometric link blockmap and target overrides", [&] {
+	run("geometric inter-terminal link blockmap and target overrides", [&] {
 		// Root 0 at (0, 0); link (0, 1) from (-1, 1) to (1, 1) blocks terminal 2 at (0, 2)
 		// and link (3, 4) across the +-pi wrap at (-1, -1) to (-1, 0.5) blocks terminal 5 at (-2, 0).
 		std::vector < std::array < double, 2 > > vc = {

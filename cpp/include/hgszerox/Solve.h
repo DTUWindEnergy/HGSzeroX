@@ -17,7 +17,7 @@ struct DecodedSolution
 
 struct SolutionEntry
 {
-	std::vector<uint8_t> linkBits;        // Packed big-endian (E terminal-link bits + T * R feeder bits); empty if !isSearchFeasible
+	std::vector<uint8_t> linkBits;        // Packed big-endian (E inter-terminal link bits + T * R feeder link bits); empty if !isSearchFeasible
 	int nLinkBits = 0;                   // Number of valid bits in linkBits (0 when linkBits is empty)
 	double length = 0.;
 	std::vector<int> blockage;
@@ -29,7 +29,7 @@ struct SolutionEntry
 	// or return the directly stored groups when linkBits is empty.
 	std::vector<std::vector<int>> groups() const;
 
-	// Roots of each group in groups(): those of the feeders of its first and of its last terminal.
+	// Roots of each group in groups(): those of the feeder links of its first and of its last terminal.
 	std::vector<RootPair> groupRoots() const;
 
 	// Prefix sizes for rings with a specified arm capacity, matching the orientation of groups().
@@ -46,7 +46,7 @@ struct SolveResult
 	std::vector<SolutionEntry> pool;
 	bool feasible = false;
 	double loadViolation = 0.;
-	int feedersShortfall = 0;                // Feeders missing below feedersMin
+	int feedersShortfall = 0;                // Feeder links missing below feedersMin
 	int unavailable = 0, crossings = 0;
 	int rootFeedersViolation = 0;
 	double rootLoadViolation = 0.;

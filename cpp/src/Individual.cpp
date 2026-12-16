@@ -156,7 +156,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 			load += data.inflow[b];
 		}
 
-		// Feeders: those of a ring's ends (twice the same one for a single terminal at a single root), or the one
+		// Feeder links: those of a ring's ends (twice the same one for a single terminal at a single root), or the one
 		// of a radial subtree's ends chosen by groups()
 		const RootPair roots = data.hasRootBounds ? chromRoot[r] : defaultRoots(data, first, last);
 		auto addFeeder = [&](int end, int root) {
@@ -346,8 +346,8 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 		adj[v][deg[v]++] = u;
 	});
 
-	// The roots of the feeders of each terminal: one at most for a radial subtree; for a ring, two only for a
-	// ring of a single terminal between two roots (one feeder bit stands for both feeders to the same root)
+	// The roots of the feeder links of each terminal: one at most for a radial subtree; for a ring, two only for a
+	// ring of a single terminal between two roots (one feeder link bit stands for both feeder links to the same root)
 	std::vector<int> nFeeders(T, 0);
 	std::vector<std::array<int, 2>> feederRoot(T, {-1, -1});
 	bits.forEachBit(E, E + T * R, [&](int bit) {
@@ -366,7 +366,7 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 	{
 		if (nFeeders[start] == 0 || visited[start]) continue;
 		if (deg[start] == 2)
-			throw std::invalid_argument("Input linkbits attaches a feeder to an interior terminal.");
+			throw std::invalid_argument("Input linkbits attaches a feeder link to an interior terminal.");
 		if (nFeeders[start] == 2 && deg[start] > 0)
 			throw std::invalid_argument("Input linkbits attaches an end of a ring to two roots.");
 		std::vector<int> group;
@@ -388,9 +388,9 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 		{
 			const int back = group.back();
 			if (!isRinged && nFeeders[back] > 0)
-				throw std::invalid_argument("Input radial linkbits has feeders at both ends of a group.");
+				throw std::invalid_argument("Input radial linkbits has feeder links at both ends of a group.");
 			if (isRinged && nFeeders[back] == 0)
-				throw std::invalid_argument("Input ringed linkbits is missing a feeder at one end of a ring.");
+				throw std::invalid_argument("Input ringed linkbits is missing a feeder link at one end of a ring.");
 			if (nFeeders[back] == 2)
 				throw std::invalid_argument("Input linkbits attaches an end of a ring to two roots.");
 			if (isRinged) roots.last = feederRoot[back][0];
@@ -479,7 +479,7 @@ std::vector < int > computeRingSplits(const ProblemData & data, const std::vecto
 		double larger = 0.;
 		int split = optimalRingSplit(data, group, false, largerArmFirst(rp), load, larger);
 		// Of two equally balanced splits, which differ by a middle terminal (the last of the first arm), a ring at a
-		// single root opens at the longer of that terminal's links, as OptiWindNet does (loads._ring_split_position)
+		// single root opens at the longer of that terminal's inter-terminal links, as OptiWindNet does (loads._ring_split_position)
 		if (rp.first == rp.last && split > 1)
 		{
 			double left = 0.;
@@ -550,8 +550,8 @@ void Individual::initFromGroups(const Params & params, const std::vector < std::
 	evaluateCompleteCost(params);
 	ensureCrossings(params);
 
-	// Unavailable (+inf) links or feeders are allowed in initial solutions so they can seed the
-	// infeasible subpopulation and be repaired; load, feeder, root, and crossing violations still fail.
+	// Unavailable (+inf) inter-terminal or feeder links are allowed in initial solutions so they can seed the
+	// infeasible subpopulation and be repaired; load, feeder link, root, and crossing violations still fail.
 	const bool hasHardViolation = eval.loadViolation > 0. || eval.groupsShortfall > 0
 		|| eval.rootFeedersViolation > 0 || eval.rootLoadViolation > 0. || eval.nCrossings > 0;
 	if (!allowInfeasible && hasHardViolation)
@@ -559,8 +559,8 @@ void Individual::initFromGroups(const Params & params, const std::vector < std::
 		std::string message = "Input solution is infeasible:";
 		if (eval.loadViolation > 0.) message += std::format(" group loads outside the bounds by {:g};", eval.loadViolation);
 		if (eval.groupsShortfall > 0)
-			message += std::format(" {} feeder(s) short of the minimum;", data.feedersPerGroup() * eval.groupsShortfall);
-		if (eval.rootFeedersViolation > 0) message += std::format(" {} per-root feeder bound violation(s);", eval.rootFeedersViolation);
+			message += std::format(" {} feeder link(s) short of the minimum;", data.feedersPerGroup() * eval.groupsShortfall);
+		if (eval.rootFeedersViolation > 0) message += std::format(" {} per-root feeder link bound violation(s);", eval.rootFeedersViolation);
 		if (eval.rootLoadViolation > 0.) message += std::format(" per-root capacity exceeded by {:g};", eval.rootLoadViolation);
 		if (eval.nCrossings > 0) message += std::format(" {} crossing(s);", eval.nCrossings);
 		message.back() = '.';

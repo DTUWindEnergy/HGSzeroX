@@ -15,13 +15,13 @@
 #include <stdexcept>
 #include <vector>
 
-// Compact bitset encoding a topology over ProblemData's E terminal links
-// (bits 0 .. E - 1) followed by its T * R feeders (bits E .. E + T * R - 1, terminal-major).
+// Compact bitset encoding a topology over ProblemData's E inter-terminal links
+// (bits 0 .. E - 1) followed by its T * R feeder links (bits E .. E + T * R - 1, terminal-major).
 //
 // Words are stored LSB-first for native 64-bit bit-testing, popcount and trailing-zero iteration,
 // and converted to/from OptiWindNet's big-endian bitarray layout at the API boundary.
 //
-// Terminal pairs that are not available links have no bit: an infeasible topology using some keeps them in a
+// Terminal pairs that are not available inter-terminal links have no bit: an infeasible topology using some keeps them in a
 // sorted side list, which the hash, popcount and distances include. Such a topology never reaches the API.
 class LinkBits
 {
@@ -59,7 +59,7 @@ public:
 		words[size_t(bit) >> 6] |= (1ULL << (bit & 63));
 	}
 
-	// Record a terminal pair that is not an available link
+	// Record a terminal pair that is not an available inter-terminal link
 	void addUnavailable(int a, int b)
 	{
 		if (a > b) std::swap(a, b);

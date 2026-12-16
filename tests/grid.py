@@ -43,7 +43,7 @@ def grid(rows, cols, root, drop_rate=0.0, seed=0):
 
 def linkbits(links, T, groups, roots=None, *, R=1, ringed=False):
     """Pack groups into big-endian linkbits: the links between consecutive
-    terminals, then a feeder from each group's first terminal (and, if
+    terminals, then a feeder link from each group's first terminal (and, if
     ``ringed``, its last) to its root: ``roots[k]``, a root or a pair of the
     roots of the two ends, root 0 if ``None``."""
     links = np.asarray(links).reshape(-1, 2)

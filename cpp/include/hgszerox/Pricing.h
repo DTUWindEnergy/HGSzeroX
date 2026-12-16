@@ -18,9 +18,9 @@ struct RouteEnds
 	bool operator==(const RouteEnds &) const = default;
 };
 
-// Penalized costs of the links, the feeders and the violations of the groups under a set of penalty weights:
-// the prices that the local search, Split and the crossover of a thread share. The costs of the links and of
-// the feeders are tabulated for the last few link penalties used, since the search alternates between the
+// Penalized costs of the inter-terminal and feeder links and of the violations of the groups under a set of penalty weights:
+// the prices that the local search, Split and the crossover of a thread share. The costs of the inter-terminal
+// and feeder links are tabulated for the last few link penalties used, since the search alternates between the
 // current penalties and those of the repairs.
 class Pricing
 {
@@ -35,9 +35,9 @@ public:
 	double cost(int i, int j) const { return linkCosts[i * stride + j]; }
 	const double * row(int i) const { return linkCosts + size_t(i) * size_t(stride); }
 
-	// Feeder cost of a group with these ends: for a ring, the feeder of each end; for a radial subtree, that of
-	// the end whose feeder is available, or of the cheaper end if both or neither are (as isFedAtLast chooses).
-	// The feeders go to the given roots (the first's for a radial subtree) when the problem has root bounds,
+	// Feeder link cost of a group with these ends: for a ring, the feeder link of each end; for a radial subtree,
+	// that of the end whose feeder link is available, or of the cheaper end if both or neither are (as isFedAtLast chooses).
+	// The feeder links go to the given roots (the first's for a radial subtree) when the problem has root bounds,
 	// otherwise to the best root of each end.
 	double feederCost(const RouteEnds & ends, RootPair roots) const
 	{
@@ -45,7 +45,7 @@ public:
 		if (hasRootBounds) return feederCostForRoots(ends, roots);
 		return bestFeederCost(ends);
 	}
-	// Feeder cost of a group with these ends at the best roots of its ends, whatever the root bounds
+	// Feeder link cost of a group with these ends at the best roots of its ends, whatever the root bounds
 	double bestFeederCost(const RouteEnds & ends) const
 	{
 		return chooseFeeder(ends.count, bestFeederCosts[ends.first], bestFeederCosts[ends.last],
@@ -81,15 +81,15 @@ private:
 	const ProblemData & data;
 	const int stride;							// T + 1
 	const int nRoots;
-	const bool isRinged, hasRootBounds;			// Copies of data's, read on every feeder price
+	const bool isRinged, hasRootBounds;			// Copies of data's, read on every feeder link price
 	Penalties weights;
 	std::array < Tables, 3 > tables;
 	int nSelections = 0;
 	const double * linkCosts = nullptr;			// [i * (T + 1) + j] of the selected tables
-	const double * feederCosts = nullptr;		// [i * R + r] Feeder length of terminal i to root r, plus the link penalty if unavailable
-	const double * bestFeederCosts = nullptr;	// [i] Cost of the best feeder of terminal i, to any root
+	const double * feederCosts = nullptr;		// [i * R + r] Feeder link length of terminal i to root r, plus the link penalty if unavailable
+	const double * bestFeederCosts = nullptr;	// [i] Cost of the best feeder link of terminal i, to any root
 
-	// The feeders of a ring's two ends, or the feeder of one end of a radial subtree: the available one, or
+	// The feeder links of a ring's two ends, or the feeder link of one end of a radial subtree: the available one, or
 	// the cheaper if both or neither are
 	double chooseFeeder(int count, double costFirst, double costLast, char availFirst, char availLast) const
 	{

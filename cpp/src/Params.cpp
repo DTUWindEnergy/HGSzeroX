@@ -67,9 +67,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	if (!problem.inflow.empty() && std::cmp_not_equal(problem.inflow.size(), T))
 		throw std::invalid_argument("inflow must have one entry per terminal.");
 	if (linkLength.size() != links.size())
-		throw std::invalid_argument("linkLength must have one entry per link.");
+		throw std::invalid_argument("linkLength must have one entry per inter-terminal link.");
 
-	// Availability of the links and feeders, from their linkbits positions in unavailable
+	// Availability of the inter-terminal and feeder links, from their linkbits positions in unavailable
 	const int E = (int)links.size();
 	std::vector < char > linkAvailable(size_t(E), 1);
 	std::vector < char > feederAvailable(size_t(T) * size_t(R), 1);
@@ -89,7 +89,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	const int N = T + 1;
 
 	// Terminals, then extra points, then roots, in the rows of VertexC: used to price the pairs of terminals that are
-	// not links and to compute geometric blockage
+	// not inter-terminal links and to compute geometric blockage
 	D.inflow.assign(N, 0.);
 	D.totalInflow = 0.;
 	D.maxInflow = 0.;
@@ -106,7 +106,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		D.maxInflow = std::max<double>(D.maxInflow, inflow);
 	}
 
-	// Feeders (terminal-major [i * R + r] for internal terminal i in 1..T and root r in 0..R-1)
+	// Feeder links (terminal-major [i * R + r] for internal terminal i in 1..T and root r in 0..R-1)
 	D.maxLength = 0.;
 	D.feederLength.assign(size_t(N) * size_t(R), 0.);
 	D.isFeederAvailable.assign(size_t(N) * size_t(R), 0);
@@ -140,9 +140,9 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		D.hasAvailableFeeder[i] = bestAvail;
 	}
 
-	// Pairs of terminals: straight-line lengths, then the links.
-	// pairLink encodes >= 0 for an available link, -1 for an unavailable terminal pair, -2 for root or self.
-	// The straight-line lengths, the price of a pair of terminals that is not a link, fill whole rows from the
+	// Pairs of terminals: straight-line lengths, then the inter-terminal links.
+	// pairLink encodes >= 0 for an available inter-terminal link, -1 for an unavailable terminal pair, -2 for root or self.
+	// The straight-line lengths, the price of a pair of terminals that is not an inter-terminal link, fill whole rows from the
 	// coordinates laid out by axis, which the compiler vectorizes; the root's row and column and the diagonal
 	// are then reset.
 	std::vector < double > x(N, 0.), y(N, 0.);
@@ -179,7 +179,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		const auto [u, v] = links[e];
 		const double length = linkLength[e];
 		if (!std::isfinite(length) || length < 0.)
-			throw std::invalid_argument(std::format("The length of link {} must be finite and non-negative.", e));
+			throw std::invalid_argument(std::format("The length of inter-terminal link {} must be finite and non-negative.", e));
 		const int i = u + 1, j = v + 1;
 		D.linkU[e] = i;
 		D.linkV[e] = j;
@@ -198,7 +198,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	const int W = computeLinkBlockmapWords(geometry, D.linkBlockmap, false);
 	D.blockmapWords = E > 0 ? W : 0;
 
-	// Crossings: each link in at most one pair and two triples, and no two links crossing twice.
+	// Crossings of inter-terminal links: each link in at most one pair and two triples, and no two links crossing twice.
 	// Validate over all links, then retain only crossings between available links
 	// so unavailable links never affect crossing tracking or local search.
 	std::vector < int > seenMate(E, -1);
@@ -271,7 +271,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	}
 	D.hasCrossings = hasCrossingPair || !D.triples.empty();
 
-	// Neighborhood restriction of the local search: the terminals linked to each terminal by available links
+	// Neighborhood restriction of the local search: the terminals linked to each terminal by available inter-terminal links
 	D.neighbors.assign(N, {});
 	for (int e = 0; e < E; e++)
 	{
@@ -282,7 +282,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	for (int i = 1; i < N; i++)
 		std::ranges::sort(D.neighbors[i]);
 
-	// Group bounds, from the feeder count bounds: a radial subtree has one feeder, a ring two
+	// Group bounds, from the feeder link count bounds: a radial subtree has one feeder link, a ring two
 	const int feedersPerGroup = D.feedersPerGroup();
 	const int groupCap = feedersPerGroup * problem.capacity;
 	D.capacity = problem.capacity;
@@ -290,14 +290,14 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	if (problem.feedersMin < 0) throw std::invalid_argument("feedersMin must be non-negative.");
 	if (problem.feedersMax < -1) throw std::invalid_argument("feedersMax must be non-negative or -1.");
 	if (problem.feedersMax >= 0 && problem.feedersMax < problem.feedersMin) throw std::invalid_argument("feedersMax is below feedersMin.");
-	// The feeders of rings are even in number, so an odd minimum rounds up and an odd maximum down
+	// The feeder links of rings are even in number, so an odd minimum rounds up and an odd maximum down
 	D.groupsMin = (problem.feedersMin + feedersPerGroup - 1) / feedersPerGroup;
 	D.maxGroups = problem.feedersMax == -1 ? T : std::min(problem.feedersMax / feedersPerGroup, T);
 	if (problem.feedersMax >= 0 && D.groupsMin > problem.feedersMax / feedersPerGroup)
-		throw std::invalid_argument("No even number of feeders lies within feedersMin and feedersMax for the rings.");
-	if (D.groupsMin > T) throw std::invalid_argument("feedersMin exceeds the feeders of a group per terminal.");
+		throw std::invalid_argument("No even number of feeder links lies within feedersMin and feedersMax for the rings.");
+	if (D.groupsMin > T) throw std::invalid_argument("feedersMin exceeds the feeder links of a group per terminal.");
 
-	// Per-root feeder count and substation capacity bounds
+	// Per-root feeder link count and substation capacity bounds
 	D.rootFeedersMin.assign(R, 0);
 	D.rootFeedersMax.assign(R, INT_MAX);
 	D.rootCapacity.assign(R, std::numeric_limits<double>::infinity());
@@ -333,19 +333,19 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	if (R == 1) D.hasRootBounds = hasRootCapacity = false;
 	D.ringsBetweenRoots = D.topology == Topology::Ringed && !(hasRootCapacity && hasNonUnitInflow);
 
-	// A ring kept at a single root gives it both its feeders, so each root's feeders are then even in number:
-	// an odd minimum rounds up and an odd maximum down, as for the feeders over all roots
+	// A ring kept at a single root gives it both its feeder links, so each root's feeder links are then even in number:
+	// an odd minimum rounds up and an odd maximum down, as for the feeder links over all roots
 	if (D.topology == Topology::Ringed && (R == 1 || !D.ringsBetweenRoots))
 		for (int r = 0; r < R; r++)
 		{
 			D.rootFeedersMin[r] += D.rootFeedersMin[r] % 2;
 			if (D.rootFeedersMax[r] != INT_MAX) D.rootFeedersMax[r] -= D.rootFeedersMax[r] % 2;
 			if (D.rootFeedersMin[r] > D.rootFeedersMax[r])
-				throw std::invalid_argument(std::format("No even number of feeders lies within rootFeedersMin and rootFeedersMax"
+				throw std::invalid_argument(std::format("No even number of feeder links lies within rootFeedersMin and rootFeedersMax"
 					" of root {}, whose rings cannot connect it to another root.", r));
 		}
 
-	// Every feeder is at one root, so the sums of the per-root bounds bound the feeders over all roots too
+	// Every feeder link is at one root, so the sums of the per-root bounds bound the feeder links over all roots too
 	long long sumMin = 0, sumMax = 0;
 	bool allMaxFinite = true;
 	double sumCap = 0.;
@@ -361,7 +361,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 	D.groupsMin = std::max<long long>(D.groupsMin, (sumMin + feedersPerGroup - 1) / feedersPerGroup);
 	if (allMaxFinite) D.maxGroups = std::min<long long>(D.maxGroups, sumMax / feedersPerGroup);
 	if (D.groupsMin > D.maxGroups)
-		throw std::invalid_argument("No number of feeders lies within feedersMin, feedersMax and the sums of rootFeedersMin and rootFeedersMax.");
+		throw std::invalid_argument("No number of feeder links lies within feedersMin, feedersMax and the sums of rootFeedersMin and rootFeedersMax.");
 	if (allCapFinite && sumCap < D.totalInflow)
 		throw std::invalid_argument("rootCapacity cannot accommodate the total inflow.");
 
@@ -370,7 +370,7 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		if (hasNonUnitInflow) throw std::invalid_argument("balanced requires unit inflows.");
 		const int minGroups = (T + groupCap - 1) / groupCap;
 		const int g = std::max(minGroups, D.groupsMin);
-		if (g > D.maxGroups) throw std::invalid_argument("The groups cannot accommodate the total inflow within the feeder bounds and capacity.");
+		if (g > D.maxGroups) throw std::invalid_argument("The groups cannot accommodate the total inflow within the feeder link bounds and capacity.");
 		D.groupsMin = g;
 		D.maxGroups = g;
 		D.groupLoadMin = T / g;
@@ -381,8 +381,8 @@ std::shared_ptr < const ProblemData > prepareProblem(const ProblemView & problem
 		D.groupLoadMin = 0;
 		D.groupLoadMax = groupCap;
 	}
-	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within the feeder bounds and capacity.");
-	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill the groups of the minimum feeders to their minimum load.");
+	if ((double)D.maxGroups * D.groupLoadMax < D.totalInflow) throw std::invalid_argument("The groups cannot accommodate the total inflow within the feeder link bounds and capacity.");
+	if (D.groupsMin > 0 && D.totalInflow < (double)D.groupsMin * D.groupLoadMin) throw std::invalid_argument("The total inflow cannot fill the groups of the minimum feeder links to their minimum load.");
 
 	// Safeguard against zero/subnormal or overflow length scales
 	if (D.maxLength < 1.e-100 || D.maxLength > 1.e100)
@@ -436,7 +436,7 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	penaltiesMax = penalties.scaled(1.e4);
 
 	if (verbose)
-		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nTerminals << " TERMINALS, " << data->nAvailableLinks << " LINKS, "
+		log() << "----- PROBLEM SUCCESSFULLY LOADED WITH " << nTerminals << " TERMINALS, " << data->nAvailableLinks << " INTER-TERMINAL LINKS, "
 			<< std::ranges::count_if(data->crossMate, [](int f) { return f >= 0; }) / 2 << " CROSSING PAIRS, "
 			<< data->triples.size() << " CROSSING TRIPLES AND UP TO " << maxGroups << " GROUPS" << std::endl;
 }

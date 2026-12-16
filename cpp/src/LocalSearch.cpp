@@ -270,7 +270,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 		const Route & rt = routes[r];
 		if (rt.nTerminals == 0) return false;
 		if (rt.penalty > 0.) return true;
-		// A root whose feeders are out of bounds, or that may take more load than its capacity
+		// A root whose feeder links are out of bounds, or that may take more load than its capacity
 		auto isRootViolated = [&](int r) {
 			double load = rootLoads.fixedLoad[r];
 			for (int s = 0; s < nRoots; s++) load += rootLoads.freeLoad[size_t(std::min(r, s)) * nRoots + std::max(r, s)];
@@ -278,7 +278,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 		};
 		if (hasRootBounds && rootPenaltyNow > 0. && (isRootViolated(rt.rootIds.first) || isRootViolated(rt.rootIds.last)))
 			return true;
-		// Check feeder availability
+		// Check feeder link availability
 		auto isAvailable = [&](int end, int root) { return data->isFeederAvailable[size_t(end) * size_t(nRoots) + size_t(root)] != 0; };
 		if (isRinged)
 		{
@@ -294,7 +294,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 		else if (!data->hasAvailableFeeder[rt.first] && !data->hasAvailableFeeder[rt.last])
 			return true;
 
-		// Check internal link availability
+		// Check inter-terminal link availability
 		for (const Node * u = rt.root->next; !u->next->isRoot; u = u->next)
 			if (linkOf(u->cour, u->next->cour) == -1) return true;
 		return false;
@@ -530,7 +530,7 @@ void LocalSearch::setLocalVariablesRouteV()
 namespace
 {
 
-// Links of a change, as link indices, without the pairs that are not links and without the links that
+// Links of a change, as link indices, without the pairs that are not inter-terminal links and without the links that
 // are both removed and added
 template < std::invocable < int, int > LinkOf >
 void resolveLinks(const LinkChange & change, LinkOf linkOf, int (&removed)[8], int & nRemoved, int (&added)[8], int & nAdded)
@@ -1095,7 +1095,7 @@ bool LocalSearch::moveReverseSegment(Node * A, Node * B)
 }
 
 // Multi-depot route reassignment (Vidal et al., 2012, Operations Research 60(3):611-624): tests reassigning
-// an entire route to other roots, under the per-root feeder and capacity penalties: a radial subtree or a ring
+// an entire route to other roots, under the per-root feeder link and capacity penalties: a radial subtree or a ring
 // to each root, and, where rings may connect two roots, each end of a ring to each root.
 bool LocalSearch::moveChangeRoot(Route * route)
 {
@@ -1283,7 +1283,7 @@ bool LocalSearch::swapStar()
 
 	if (myBestSwapStar.U == NULL && myBestSwapStar.V == NULL) return false;
 
-	// The evaluation above approximates the feeders when a move changes both an end of a route and its
+	// The evaluation above approximates the feeder links when a move changes both an end of a route and its
 	// neighbor, and ignores the crossings: the selected move is priced exactly before it is applied
 	LinkChange change;
 	const double delta = exactSwapStarCost(myBestSwapStar, change);

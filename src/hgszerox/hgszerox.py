@@ -10,14 +10,16 @@ inter-terminal links of its solutions cross.
 A problem has ``R`` roots and ``T`` terminals, numbered from 0. A solution
 partitions the terminals into groups: radial subtrees (paths from a root) or
 rings (paths from a root to a root). Each group is an ordered sequence of
-terminals joined by links and connected to roots by feeders: a subtree by one
-feeder, at the end listed first; a ring by one feeder at each end (twice the
-same one for a ring of a single terminal at a single root). The two ends of a
-ring may be fed by different roots, the link between those roots being
-implicit (it is not in ``links`` and adds no length), unless ``root_capacity``
+terminals joined by inter-terminal links and connected to roots by feeder
+links: a subtree by one feeder link, at the end listed first; a ring by one
+feeder link at each end (twice the same one for a ring of a single terminal at
+a single root). The two ends of a ring may be fed by different roots, the link
+between those roots being implicit (it is not in ``links`` and adds no
+length), unless ``root_capacity``
 is given with unequal ``inflow``.
 
-Crossings between links are given as OptiWindNet models them: a link of the
+Crossings between inter-terminal links are given as OptiWindNet models them:
+a link of the
 Delaunay triangulation crosses only the diagonal of the quadrilateral around it
 (``crossing_pairs``), and the diagonals across the sides of a triangle cross
 each other inside it (``crossing_triples``). A solution may use at most one
@@ -68,21 +70,24 @@ class PoolEntry:
     """A solution of the pool (or the best solution), detached from the solver.
 
     Attributes:
-        length: total length of the links and feeders of ``groups``.
+        length: total length of the inter-terminal and feeder links of
+            ``groups``.
         blockage: per-root tuple of length ``R`` counting, for each root ``r``,
-            the obstructions of the active links of ``groups``: each pair of an
-            active link and a terminal connected to ``r`` whose straight line
-            to ``r`` the link crosses (a terminal crossed by two links counts
-            twice).
-        linkbits: packed big-endian bits of the links and feeders used: ``E``
-            terminal-link bits, in the order of ``links``, then ``T * R`` feeder
-            bits, terminal-major (bit ``E + t * R + r`` for the feeder of
-            terminal ``t`` to root ``r``), padded with zeros to whole bytes;
+            the obstructions by the active inter-terminal links of ``groups``:
+            each pair of such a link and a terminal connected to ``r`` whose
+            straight line to ``r`` the link crosses (a terminal crossed by two
+            links counts twice).
+        linkbits: packed big-endian bits of the inter-terminal and feeder links
+            used: ``E`` inter-terminal link bits, in the order of ``links``,
+            then ``T * R`` feeder link bits, terminal-major (bit
+            ``E + t * R + r`` for the feeder link of terminal ``t`` to root
+            ``r``), padded with zeros to whole bytes;
             ``None`` when the solution is not search-feasible.
         groups: groups as lists of terminals, each starting from a fed terminal.
         group_roots: roots of each group in ``groups``: a 0-based root index
             per radial subtree; for rings, a pair ``(first, last)`` of the
-            roots of the feeders of the group's first and last terminals, like
+            roots of the feeder links of the group's first and last terminals,
+            like
             OptiWindNet's ``(open_root, walk, close_root)`` ring routes.
         ring_splits: number of terminals on the first arm of each ring,
             matching the orientation of ``groups`` (empty for radial
@@ -90,7 +95,8 @@ class PoolEntry:
             under ``root_capacity`` rings between two roots open where needed
             to meet it. Of two equally balanced open points, a ring between
             two roots leaves the larger arm on the lower-index root, and a
-            ring at a single root opens at the longer link, as OptiWindNet
+            ring at a single root opens at the longer inter-terminal link, as
+            OptiWindNet
             does.
 
     ``linkbits``, ``groups``, ``group_roots`` and ``ring_splits`` are
@@ -119,7 +125,7 @@ class PoolEntry:
 
     @property
     def linkbits(self) -> bytes | None:
-        """Packed big-endian linkbits (E link bits + T * R feeder bits), or None."""
+        """Packed big-endian inter-terminal and feeder link bits, or None."""
         if self._linkbits is _UNSET:
             self._linkbits = self._entry.linkbits
         return self._linkbits
@@ -203,28 +209,33 @@ class Solution(PoolEntry):
             :class:`PoolEntry`).
         ring_splits: number of terminals on the first arm of each ring (see
             :class:`PoolEntry`).
-        length: total length of the links and feeders of ``groups``.
+        length: total length of the inter-terminal and feeder links of
+            ``groups``.
         blockage: per-root tuple of length ``R`` counting, for each root ``r``,
-            the obstructions of the active links of ``groups``: each pair of an
-            active link and a terminal connected to ``r`` whose straight line
-            to ``r`` the link crosses (a terminal crossed by two links counts
-            twice).
-        linkbits: packed big-endian links and feeders of the best candidate (see
+            the obstructions by the active inter-terminal links of ``groups``:
+            each pair of such a link and a terminal connected to ``r`` whose
+            straight line to ``r`` the link crosses (a terminal crossed by two
+            links counts twice).
+        linkbits: packed big-endian inter-terminal and feeder links of the best
+            candidate (see
             :class:`PoolEntry`), or ``None`` when it is not search-feasible.
         feasible: whether ``groups`` is feasible; if not, the following count
             its violations.
-        n_crossings: number of crossings between the links used: the
+        n_crossings: number of crossings between the inter-terminal links
+            used: the
             ``crossing_pairs`` with both links used, plus ``u * (u - 1) / 2``
             for each of the ``crossing_triples`` with ``u`` links used.
         n_unavailable: number of consecutive terminals of a group that are not
-            an available link (a pair of ``links`` not in ``unavailable``),
-            plus the feeders used that are in ``unavailable``.
+            an available inter-terminal link (a pair of ``links`` not in
+            ``unavailable``), plus the feeder links used that are in
+            ``unavailable``.
         load_violation: load outside the group bounds (``capacity``, or the
             ``balanced`` range), plus a ring's arm load in excess of
             ``capacity``, summed over the groups.
-        feeders_shortfall: number of feeders missing to reach ``feeders_lb``.
-        root_feeders_violation: number of feeders by which the per-root
-            feeder counts miss ``root_feeders_lb`` or exceed
+        feeders_shortfall: number of feeder links missing to reach
+            ``feeders_lb``.
+        root_feeders_violation: number of feeder links by which the per-root
+            feeder link counts miss ``root_feeders_lb`` or exceed
             ``root_feeders_ub``, summed over the roots.
         root_load_violation: total load in excess of ``root_capacity``, summed
             over the roots.
@@ -339,20 +350,20 @@ def link_blockmap(
     blockage_targets=None,
     packed: bool = True,
 ) -> np.ndarray:
-    """Compute geometric line-of-sight blockage bitmaps for terminal links.
+    """Compute geometric line-of-sight blockage bitmaps for inter-terminal links.
 
-    For each link ``(u, v)`` in ``links`` and each root ``r`` in ``0..R-1``,
-    terminal ``t`` is marked blocked if segment ``(u, v)`` crosses the line of
-    sight from root ``r`` to ``target(t, r)``. By default ``target(t, r)`` is
+    For each inter-terminal link ``(u, v)`` in ``links`` and each root ``r`` in
+    ``0..R-1``, terminal ``t`` is marked blocked if segment ``(u, v)`` crosses
+    the line of sight from root ``r`` to ``target(t, r)``. By default ``target(t, r)`` is
     terminal ``t`` itself; ``blockage_targets`` may override individual
     ``(t, r)`` pairs (e.g. ``-1`` to exclude, or a bend vertex stand-in for
-    obstructed feeders).
+    obstructed feeder links).
 
     Args:
         coords: coordinates of the ``T`` terminals, then of any extra points
             that ``blockage_targets`` refers to, then of the ``R`` roots (the
             last ``R`` rows). Without ``blockage_targets``, ``T + R`` rows.
-        links: (E, 2) terminal links, as pairs of terminal indices.
+        links: (E, 2) inter-terminal links, as pairs of terminal indices.
         n_roots: number of roots ``R`` at the end of ``coords``.
         blockage_targets: optional integer array of shape ``(T, R)`` (or
             ``(T,)`` when ``R == 1``) giving the blockage target of each
@@ -410,26 +421,29 @@ def solve(
 ) -> Solution:
     """Find a short network of groups connecting the terminals to the roots.
 
-    Only the links and the feeders not in ``unavailable`` may be used, no two
-    links of a crossing pair or triple may both be used, and the feeder counts
-    and the loads must be within the bounds: the search penalizes solutions that
-    break these rules and never returns one as feasible.
+    Only the inter-terminal links and the feeder links not in ``unavailable``
+    may be used, no two inter-terminal links of a crossing pair or triple may
+    both be used, and the feeder link counts and the loads must be within the
+    bounds: the search penalizes solutions that break these rules and never
+    returns one as feasible.
 
     Args:
         coords: coordinates of the ``T`` terminals, then of any extra points
             that ``blockage_targets`` refers to, then of the ``R`` roots (the
             last ``R`` rows).
-        d2root: (T,) feeder length of each terminal to the single root, or
+        d2root: (T,) feeder link length of each terminal to the single root, or
             (T, R) to each of the ``R`` roots.
-        links: (E, 2) terminal links, as pairs of terminals (in linkbits order).
-        link_length: (E,) length of each link.
+        links: (E, 2) inter-terminal links, as pairs of terminals (in linkbits
+            order).
+        link_length: (E,) length of each inter-terminal link.
         capacity: maximum load of a radial subtree, or of each arm of a ring
             (a ring holds up to ``2 * capacity`` total load).
         topology: ``'radial'`` (subtrees) or ``'ringed'`` (rings).
         inflow: (T,) integer inflow of each terminal (one each if ``None``).
-        unavailable: links and feeders that may not be used, as linkbits
-            positions (see :class:`PoolEntry`): ``e`` for link ``e`` and
-            ``E + t * R + r`` for the feeder of terminal ``t`` to root ``r``.
+        unavailable: inter-terminal and feeder links that may not be used, as
+            linkbits positions (see :class:`PoolEntry`): ``e`` for
+            inter-terminal link ``e`` and ``E + t * R + r`` for the feeder link
+            of terminal ``t`` to root ``r``.
             A solution using one is infeasible, and it is priced at its length
             in ``link_length`` or ``d2root``. All lengths must be finite and
             non-negative.
@@ -437,27 +451,30 @@ def solve(
             ``(T,)`` when ``R == 1``) overriding the geometric blockage target
             of each ``(t, r)``: ``-1`` excludes ``(t, r)``, otherwise a row of
             ``coords`` before the roots (a terminal or an extra point).
-        crossing_pairs: (P, 2) links that cross, each link in at most one
+        crossing_pairs: (P, 2) inter-terminal links that cross, each link in
+            at most one
             pair: a Delaunay link and the diagonal of the quadrilateral around
             it.
-        crossing_triples: (Q, 3) links that cross pairwise, ``-1`` for a
+        crossing_triples: (Q, 3) inter-terminal links that cross pairwise,
+            ``-1`` for a
             missing member, each link in at most two triples: the diagonals
             across the sides of a triangle. No two links may cross in more
             than one pair or triple.
         balanced: keep the loads of the ``g`` groups within
             ``[floor(T / g), ceil(T / g)]`` (unit inflows only).
-        feeders_lb: minimum number of feeders, over all roots. A subtree has
-            one feeder and a ring two, so with rings an odd ``feeders_lb`` is
+        feeders_lb: minimum number of feeder links, over all roots. A subtree
+            has one feeder link and a ring two, so with rings an odd ``feeders_lb`` is
             rounded up.
-        feeders_ub: maximum number of feeders, over all roots (unlimited if
+        feeders_ub: maximum number of feeder links, over all roots (unlimited if
             ``None``); with rings, an odd one is rounded down. The sums of
-            ``root_feeders_lb`` and ``root_feeders_ub`` bound these feeders
-            too.
-        root_feeders_lb: (R,) minimum number of feeders of each root.
-        root_feeders_ub: (R,) maximum number of feeders of each root; ``None``
-            entries are unlimited. A subtree has one feeder, and a ring two at
+            ``root_feeders_lb`` and ``root_feeders_ub`` bound these feeder
+            links too.
+        root_feeders_lb: (R,) minimum number of feeder links of each root.
+        root_feeders_ub: (R,) maximum number of feeder links of each root;
+            ``None`` entries are unlimited. A subtree has one feeder link, and
+            a ring two at
             its root or, between two roots, one at each. Where rings stay at
-            a single root (see ``root_capacity``), each root's feeders are
+            a single root (see ``root_capacity``), each root's feeder links are
             even in number, so its odd bounds round as ``feeders_lb`` and
             ``feeders_ub`` do.
         root_capacity: (R,) maximum total load of each root; ``None`` entries
@@ -467,8 +484,9 @@ def solve(
             capacities keep each ring at a single root.
         initial_linkbits: initial solutions of the search, each packed
             big-endian ``linkbits`` (see :class:`PoolEntry`) of length
-            ``ceil((E + T * R) / 8)``. Solutions must satisfy all load, feeder,
-            root, and crossing constraints; unavailable links or feeders are
+            ``ceil((E + T * R) / 8)``. Solutions must satisfy all load, feeder
+            link, root, and crossing constraints; unavailable inter-terminal or
+            feeder links are
             accepted into the infeasible subpopulation and
             immediately repaired before the search starts.
         verbose: write the search progress to the log.

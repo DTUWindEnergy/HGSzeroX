@@ -185,12 +185,12 @@ class Population
    // the length of getBestFound, up to lengthEps). A solution may be dominated by at most
    // ap.poolMaxDominators other pool entries (0 keeps only undominated solutions). A
    // solution dominates another if it is no longer (up to lengthEps) and has no more blockage for every
-   // root (for each root r, the sum over active links of blocked terminals connected to r); of two
+   // root (for each root r, the sum over active inter-terminal links of blocked terminals connected to r); of two
    // solutions equal in length and all roots' blockages, the earlier one dominates the later one. When
    // more than ap.poolSize solutions qualify, the longest ones are left out.
-   // Blockage measures how much the links obstruct the straight lines from the terminals to the root,
-   // along which the feeders would run: a longer solution is only worth keeping if it obstructs less,
-   // since obstructed feeders need detours. Unlike getFeasibleSubpop, the pool keeps the solutions of
+   // Blockage measures how much the inter-terminal links obstruct the straight lines from the terminals
+   // to the root, along which the feeder links would run: a longer solution is only worth keeping if it obstructs less,
+   // since obstructed feeder links need detours. Unlike getFeasibleSubpop, the pool keeps the solutions of
    // earlier restarts and those removed by survivor selection. It is only recorded and never read by
    // the search. The pointers are owned by the population and are invalidated by addIndividual (which
    // may evict a member) and by its destruction, but not by reset or restart.

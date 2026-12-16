@@ -166,7 +166,7 @@ def test_ring_feeder_bounds_round_to_even_counts():
         'crossing_pairs': crossings, 'capacity': 4, 'topology': 'ringed',
         'seed': 1, 'n_iter_no_improvement': 100, 'max_restarts': 0,
     }
-    # 3 feeders round up to the 4 of two rings, 5 down to the same 4
+    # 3 feeder links round up to the 4 of two rings, 5 down to the same 4
     solution = hgszerox.solve(coords, d2root, links, link_length,
                                feeders_lb=3, feeders_ub=5, **kwargs)
     assert solution.feasible and solution.feeders_shortfall == 0
@@ -187,12 +187,12 @@ def test_per_root_feeder_bounds_bound_the_feeders_over_all_roots():
     args = (coords, d2root, links, np.ones(T - 1))
     kwargs = {'capacity': 2, 'topology': 'ringed', 'max_iter': 100,
               'max_restarts': 0, 'seed': 1}
-    # The per-root maximums allow 6 feeders, fewer than the 8 required
+    # The per-root maximums allow 6 feeder links, fewer than the 8 required
     with pytest.raises(ValueError, match='rootFeedersMax'):
         hgszerox.solve(*args, feeders_lb=8, root_feeders_ub=[3, 3], **kwargs)
     with pytest.raises(ValueError, match='rootFeedersMin'):
         hgszerox.solve(*args, feeders_ub=4, root_feeders_lb=[3, 3], **kwargs)
-    # Rings between the two roots give each one feeder: odd per-root bounds stand
+    # Rings between the two roots give each one feeder link: odd per-root bounds stand
     solution = hgszerox.solve(*args, root_feeders_ub=[3, 3], **kwargs)
     assert solution.feasible
     # With unequal inflow and root capacities, rings stay at a single root
@@ -230,7 +230,7 @@ def test_crossing_pairs_and_triples_allow_one_link_each():
 
 def test_malformed_problems_are_rejected():
     coords, d2root, links, link_length, _crossings = grid(2, 2, (0.5, -1.0))
-    with pytest.raises(ValueError, match='feeder bounds'):
+    with pytest.raises(ValueError, match='feeder link bounds'):
         hgszerox.solve(
             coords, d2root, links, link_length, capacity=2, feeders_ub=1
         )
@@ -245,7 +245,7 @@ def test_malformed_problems_are_rejected():
 
 
 def test_infeasible_outcome_is_reported():
-    # Two terminals with links only to each other, neither with a feeder
+    # Two terminals with links only to each other, neither with a feeder link
     coords = np.array([(0.0, 0.0), (1.0, 0.0), (0.5, -1.0)])
     solution = hgszerox.solve(coords, [1.2, 1.2], [(0, 1)], [1.0],
                                unavailable=[1, 2], capacity=2, seed=1,
@@ -380,7 +380,7 @@ def test_multi_root_solve_and_linkbits_roundtrip(name, topology):
     assert len(sol.group_roots) == len(sol.groups)
     end_roots = _end_roots(sol.group_roots, topology)
     assert set(itertools.chain.from_iterable(end_roots)) == set(range(R))
-    # Verify terminal-major feeder bit layout: E + t * R + r
+    # Verify terminal-major feeder link bit layout: E + t * R + r
     raw = sol.linkbits
     def bit_set(pos):
         return bool(raw[pos >> 3] & (0x80 >> (pos & 7)))
@@ -401,8 +401,8 @@ def test_multi_root_per_root_bounds(topology):
     problem = instances.load('neart')
     T = len(problem['d2root'])
     capacity = 6
-    # An asymmetric split of the 54 terminals: root 0 gets at most 4 feeders
-    # and 20 terminals, root 1 at least 4 feeders
+    # An asymmetric split of the 54 terminals: root 0 gets at most 4 feeder links
+    # and 20 terminals, root 1 at least 4 feeder links
     sol = hgszerox.solve(
         **problem, capacity=capacity, topology=topology,
         root_feeders_lb=[0, 4], root_feeders_ub=[4, None], root_capacity=[20, None],
@@ -462,7 +462,7 @@ def test_ring_between_two_roots():
     )
     assert warm.feasible and warm.length == pytest.approx(7.0)
 
-    # The ring meets per-root bounds of a feeder and 3 terminals at each root
+    # The ring meets per-root bounds of a feeder link and 3 terminals at each root
     bounded = hgszerox.solve(
         coords, d2root, links, link_length, root_feeders_ub=[1, 1],
         root_capacity=[3, 3], initial_linkbits=[raw], **kwargs,
@@ -479,7 +479,7 @@ def test_ring_between_two_roots():
     assert capped.groups == [[0, 1, 2, 3, 4], [5]]
     assert capped.ring_splits == [2, 1]
 
-    # No feeder at root 0 sends the ring back to root 1
+    # No feeder link at root 0 sends the ring back to root 1
     single = hgszerox.solve(
         coords, d2root, links, link_length, root_feeders_ub=[0, None],
         **kwargs,
@@ -654,7 +654,7 @@ def test_unavailable_links_behave_as_dropped_links():
     unavailable = np.union1d(base_unavailable, np.flatnonzero(lengths > ub))
     prob_unav = {**problem, 'unavailable': unavailable}
 
-    # Variant B: drop the unavailable links, renumbering crossings and unavailable feeders
+    # Variant B: drop the unavailable links, renumbering crossings and unavailable feeder links
     keep = np.ones(E, dtype=bool)
     keep[unavailable[unavailable < E]] = False
     local_id = np.full(E + 1, -1, dtype=np.int64)

@@ -11,8 +11,8 @@
 
 #include <ranges>
 
-// The roots of the feeders of a group: those of its first and of its last terminal (for a radial subtree,
-// both the root of its single feeder)
+// The roots of the feeder links of a group: those of its first and of its last terminal (for a radial subtree,
+// both the root of its single feeder link)
 struct RootPair
 {
 	int first = 0;
@@ -20,22 +20,22 @@ struct RootPair
 	bool operator==(const RootPair &) const = default;
 };
 
-// Feeders and loads of the roots of a solution, for the per-root bounds. A radial subtree puts its feeder and
-// its load on its root, a ring at one root its two feeders and its load. A ring between two roots puts a
-// feeder on each, and may open anywhere that keeps the n terminals of each arm within the capacity c: each
+// Feeder links and loads of the roots of a solution, for the per-root bounds. A radial subtree puts its feeder
+// link and its load on its root, a ring at one root its two feeder links and its load. A ring between two roots
+// puts a feeder link on each, and may open anywhere that keeps the n terminals of each arm within the capacity c: each
 // root takes at least max(0, n - c) of them, and the other min(n, 2c - n) are free to go to either (with
 // unit inflows, the only ones for which rings between two roots meet root capacities, see
 // ProblemData::ringsBetweenRoots).
 struct RootLoads
 {
-	std::vector < int > feeders;			// [r] Feeders of root r
+	std::vector < int > feeders;			// [r] Feeder links of root r
 	std::vector < double > fixedLoad;		// [r] Load that root r takes wherever the rings open
 	std::vector < double > freeLoad;		// [a * R + b], a < b: load of the rings between roots a and b that either may take
 
 	void reset(int nRoots);
-	// Adds sign times the feeders and the load of a non-empty group at the given roots
+	// Adds sign times the feeder links and the load of a non-empty group at the given roots
 	void add(const ProblemData & data, RootPair roots, double load, int sign);
-	// Feeder counts outside [rootFeedersMin, rootFeedersMax], summed over the roots
+	// Feeder link counts outside [rootFeedersMin, rootFeedersMax], summed over the roots
 	int feederViolation(const ProblemData & data) const;
 	// Least load above rootCapacity, summed over the roots, over where the rings between two roots open
 	double overflow(const ProblemData & data) const;
@@ -50,12 +50,12 @@ struct EvalIndiv
 
 	double penalizedCost = 0.;		// Length plus the penalties of the violations
 	int nGroups = 0;				// Number of groups (non-empty routes)
-	double length = 0.;				// Total length of the links and feeders
+	double length = 0.;				// Total length of the inter-terminal and feeder links
 	double loadViolation = 0.;		// Sum over the groups of their load above groupLoadMax or below groupLoadMin
 	int groupsShortfall = 0;		// Number of groups missing below groupsMin
-	int rootFeedersViolation = 0;	// Sum over roots of feeder counts outside [rootFeedersMin, rootFeedersMax]
+	int rootFeedersViolation = 0;	// Sum over roots of feeder link counts outside [rootFeedersMin, rootFeedersMax]
 	double rootLoadViolation = 0.;	// Sum over roots of total inflow above rootCapacity
-	int nUnavailable = 0;			// Number of connections that are not available links or feeders
+	int nUnavailable = 0;			// Number of connections that are not available inter-terminal or feeder links
 	int nCrossings = 0;			// Number of pairs of crossing links (UNKNOWN_CROSSINGS when deferred on an infeasible individual)
 	bool isFeasible = false;		// Whether there is no violation
 	bool isSearchFeasible = false;	// Whether there is no violation but crossings: the feasibility that the genetic search works with
@@ -93,15 +93,15 @@ public:
   // Computes eval.nCrossings if it was deferred (UNKNOWN_CROSSINGS), updating penalizedCost.
   int ensureCrossings(const Params & params);
 
-  // Computes the per-root blockage vector (length R): for each active link e and root r,
+  // Computes the per-root blockage vector (length R): for each active inter-terminal link e and root r,
   // counts terminals connected to root r whose straight line to r is blocked by e (summed over the links,
   // so a terminal blocked by two links counts twice).
   void computeBlockage(const Params & params, std::vector<int> & out, std::vector<uint64_t> & rootMask) const;
   std::vector<int> computeBlockage(const Params & params) const;
 
   // The groups as sequences of terminals numbered from 0 (as in Problem), each starting from a terminal
-  // connected by a feeder: for a radial subtree, the end whose feeder is available, or the shorter
-  // feeder if both or neither are
+  // connected by a feeder link: for a radial subtree, the end whose feeder link is available, or the shorter
+  // feeder link if both or neither are
   std::vector < std::vector < int > > groups(const Params & params) const;
 
   // The roots of each group in groups(params)
@@ -114,7 +114,7 @@ public:
   // Problem and as returned by groups()).
   Individual(const Params & params, const std::vector < std::vector <int> > & groups, bool allowInfeasible = false);
 
-  // Constructor of an individual from packed big-endian linkbits (E terminal-link bits + T feeder bits).
+  // Constructor of an individual from packed big-endian linkbits (E inter-terminal link bits + T feeder link bits).
   Individual(const Params & params, std::span<const uint8_t> packedLinkBits, bool allowInfeasible = false);
 
 private:
@@ -132,7 +132,7 @@ std::vector < std::vector < int > > decodeGroupsFromLinkBits(const ProblemData &
 // given roots of each group (all at one root if roots is empty), empty for radial subtrees: where the arm
 // loads balance best, except that under root capacities, rings between two roots open where the capacities need
 // them to (see RootLoads). Of two equally balanced splits, a ring between two roots takes the one whose arm at the
-// lower-index root is larger (see largerArmFirst), and a ring at a single root opens at the longer link, as
+// lower-index root is larger (see largerArmFirst), and a ring at a single root opens at the longer inter-terminal link, as
 // OptiWindNet does.
 std::vector < int > computeRingSplits(const ProblemData & data, const std::vector < std::vector < int > > & groups,
 	std::span < const RootPair > roots = {});
@@ -143,7 +143,7 @@ std::vector < int > computeRingSplits(const ProblemData & data, const std::vecto
 inline bool largerArmFirst(RootPair roots) { return roots.first <= roots.last; }
 
 // Best root (0..R-1) for a same-root ring (under per-root bounds) with endpoints first and last (internal indices):
-// prefers roots where both feeders are available, then one available, then shortest total length.
+// prefers roots where both feeder links are available, then one available, then shortest total length.
 inline int bestRingRoot(const ProblemData & data, int first, int last)
 {
 	const int R = data.nRoots;
