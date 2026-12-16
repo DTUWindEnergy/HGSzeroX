@@ -111,7 +111,8 @@ public:
   int ensureCrossings(const Params & params);
 
   // Computes the per-root blockage vector (length R): for each active link e and root r,
-  // counts terminals connected to root r whose straight line to r is blocked by e.
+  // counts terminals connected to root r whose straight line to r is blocked by e (summed over the links,
+  // so a terminal blocked by two links counts twice).
   void computeBlockage(const Params & params, std::vector<int> & out, std::vector<uint64_t> & rootMask) const;
   std::vector<int> computeBlockage(const Params & params) const;
 

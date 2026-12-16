@@ -6,7 +6,7 @@
 
 Only the given links and finite feeders may be used, no two links of a crossing pair or triple may both be used, and the feeder counts and the loads must stay within the given bounds. The search penalizes solutions that break these rules and never returns one as feasible.
 
-Besides the best solution, `solve()` returns a pool of the solutions that few others dominate in length and per-root blockage (for each root, how many terminals connected to that root have their straight line to the root obstructed by the active links; the terminals of a ring between two roots are connected to the root of their arm, split at its most balanced open point, the middle terminal of two equally balanced ones going on the arm of the lower-index root).
+Besides the best solution, `solve()` returns a pool of the solutions that few others dominate in length and per-root blockage (for each root, the obstructions of the active links: each pair of an active link and a terminal connected to that root whose straight line to the root the link crosses, so a terminal crossed by two links counts twice; the terminals of a ring between two roots are connected to the root of their arm, split at its most balanced open point, the middle terminal of two equally balanced ones going on the arm of the lower-index root).
 
 `HGSzeroX` was developed for [OptiWindNet](https://github.com/DTUWindEnergy/OptiWindNet) (wind farm cable routing), which remains its original target user and the recommended way to use the solver to its fullest—handling graph construction, crossing and blockage generation, and post-processing.
 

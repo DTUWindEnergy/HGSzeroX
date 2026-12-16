@@ -66,8 +66,10 @@ class PoolEntry:
     Attributes:
         length: total length of the links and feeders of ``groups``.
         blockage: per-root tuple of length ``R`` counting, for each root ``r``,
-            how many terminals connected to ``r`` are blocked by the active links
-            of ``groups``.
+            the obstructions of the active links of ``groups``: each pair of an
+            active link and a terminal connected to ``r`` whose straight line
+            to ``r`` the link crosses (a terminal crossed by two links counts
+            twice).
         linkbits: packed big-endian bits of the links and feeders used: ``E``
             terminal-link bits, in the order of ``links``, then ``T * R`` feeder
             bits, terminal-major (bit ``E + t * R + r`` for the feeder of
@@ -199,8 +201,10 @@ class Solution(PoolEntry):
             :class:`PoolEntry`).
         length: total length of the links and feeders of ``groups``.
         blockage: per-root tuple of length ``R`` counting, for each root ``r``,
-            how many terminals connected to ``r`` are blocked by the active links
-            of ``groups``.
+            the obstructions of the active links of ``groups``: each pair of an
+            active link and a terminal connected to ``r`` whose straight line
+            to ``r`` the link crosses (a terminal crossed by two links counts
+            twice).
         linkbits: packed big-endian links and feeders of the best candidate (see
             :class:`PoolEntry`), or ``None`` when it is not search-feasible.
         feasible: whether ``groups`` is feasible; if not, the following count
