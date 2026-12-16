@@ -8,7 +8,7 @@ Only the given links and feeders not listed as `unavailable` may be used, no two
 
 Besides the best solution, `solve()` returns a pool of the solutions that few others dominate in length and per-root blockage (for each root, the obstructions of the active links: each pair of an active link and a terminal connected to that root whose straight line to the root the link crosses, so a terminal crossed by two links counts twice; the terminals of a ring between two roots are connected to the root of their arm, split at its most balanced open point, the middle terminal of two equally balanced ones going on the arm of the lower-index root).
 
-`HGSzeroX` was developed for [OptiWindNet](https://github.com/DTUWindEnergy/OptiWindNet) (wind farm cable routing), which remains its original target user and the recommended way to use the solver to its fullest—handling graph construction, crossing and blockage generation, and post-processing.
+`HGSzeroX` was developed as the cable routing solver of [OptiWindNet](https://optiwindnet.readthedocs.io), which designs the collection networks of wind farms, but does not depend on it: `solve()` takes the problem as plain arrays, from Python or C++, so any problem that fits the model described below can be solved directly. For wind farms, OptiWindNet builds those arrays from a site (the available links, their crossings and the blockage targets), runs HGSzeroX, and turns its solutions into cable layouts.
 
 The name reads HGS with zero crossings (zeroX): unlike [Thibaut Vidal's HGS-CVRP](https://github.com/vidalt/HGS-CVRP), from which it derives, HGSzeroX returns crossing-free networks, no two of whose links cross, and enforces that within the search rather than by repairing its output afterwards.
 
