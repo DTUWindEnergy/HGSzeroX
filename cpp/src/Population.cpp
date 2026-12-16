@@ -103,9 +103,8 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 
 	// A copy of a member (same topology) adds nothing to the subpopulation: it would only take a slot, be drawn
 	// as a parent and be evicted first as a clone. It is still recorded as a solution of the run, as a newcomer
-	// would be. Individuals with unavailable links have no link bits and are inserted regardless.
-	if (!myIndividual->linkBits.empty() && std::ranges::any_of(subpop, [&](const Individual * member) {
-		return !member->linkBits.empty() && member->linkBits == myIndividual->linkBits; }))
+	// would be.
+	if (std::ranges::any_of(subpop, [&](const Individual * member) { return member->linkBits == myIndividual->linkBits; }))
 	{
 		if (myIndividual->eval.isFeasible) offerOutput(*myIndividual);
 		freeIndividuals.push_back(myIndividual);
@@ -450,15 +449,7 @@ void Population::printState(int nbIter, int nbIterNoImprovement)
 
 double Population::brokenPairsDistance(const Individual & indiv1, const Individual & indiv2) const
 {
-	if (!indiv1.linkBits.empty() && !indiv2.linkBits.empty())
-		return indiv1.linkBits.normalizedDistance(indiv2.linkBits);
-	int differences = 0;
-	for (int j = 1; j <= params.nbTerminals; j++)
-	{
-		if (indiv1.successors[j] != indiv2.successors[j] && indiv1.successors[j] != indiv2.predecessors[j]) differences++;
-		if (indiv1.predecessors[j] == 0 && indiv2.predecessors[j] != 0 && indiv2.successors[j] != 0) differences++;
-	}
-	return (double)differences / (double)params.nbTerminals;
+	return indiv1.linkBits.normalizedDistance(indiv2.linkBits);
 }
 
 double Population::averageBrokenPairsDistanceClosest(const Individual & indiv, int nbClosest)

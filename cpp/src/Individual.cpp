@@ -144,7 +144,10 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 				if (needScan && data.hasCrossing(e)) active.push_back(e);
 			}
 			else
+			{
+				linkBits.addUnavailable(a, b);
 				eval.nbUnavailable++;
+			}
 			load += data.inflow[b];
 		}
 
@@ -184,34 +187,7 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 	eval.isSearchFeasible = (eval.loadViolation == 0. && eval.groupsShortfall == 0
 		&& eval.rootFeedersViolation == 0 && eval.rootLoadViolation == 0. && eval.nbUnavailable == 0);
 
-	// Maintain LinkBits for search-feasible individuals and infeasible ones without unavailable links
-	// (enabling fast XOR+POPCNT brokenPairsDistance in infeasibleSubpop). Keep successors/predecessors
-	// for infeasible individuals as fallback for mixed comparisons and deferred ensureCrossings.
-	if (eval.isSearchFeasible)
-	{
-		linkBits.finalize();
-		successors.clear();
-		predecessors.clear();
-	}
-	else
-	{
-		if (eval.nbUnavailable == 0) linkBits.finalize();
-		else linkBits.clear();
-		successors.assign(params.nbTerminals + 1, 0);
-		predecessors.assign(params.nbTerminals + 1, 0);
-		for (int r = 0; r < params.maxGroups; r++)
-		{
-			const std::vector < int > & group = chromR[r];
-			if (group.empty()) continue;
-			predecessors[group.front()] = 0;
-			for (auto [a, b] : group | std::views::pairwise)
-			{
-				predecessors[b] = a;
-				successors[a] = b;
-			}
-			successors[group.back()] = 0;
-		}
-	}
+	linkBits.finalize();
 
 	if (!data.hasCrossings)
 		eval.nbCrossings = 0;
@@ -308,21 +284,10 @@ int Individual::ensureCrossings(const Params & params)
 		eval.nbCrossings = 0;
 		return 0;
 	}
-	// Deferred individuals always have successors populated
 	int count = 0;
-	for (int r = 0; r < params.maxGroups; r++)
-	{
-		const std::vector < int > & group = chromR[r];
-		for (auto [a, b] : group | std::views::pairwise)
-		{
-			const int e = params.pairLink(a, b);
-			if (e < 0) continue;
-			data.forEachCrossing(e, [&](int f) {
-				const int u = data.linkU[f], v = data.linkV[f];
-				if (f > e && (successors[u] == v || successors[v] == u)) count++;
-			});
-		}
-	}
+	linkBits.forEachBit(0, data.nbLinks, [&](int e) {
+		data.forEachCrossing(e, [&](int f) { if (f > e && linkBits.test(f)) count++; });
+	});
 	eval.nbCrossings = count;
 	eval.penalizedCost = eval.penalized(params.penalties);
 	return count;
@@ -527,8 +492,6 @@ std::vector < int > computeRingSplits(const ProblemData & data, const std::vecto
 
 void Individual::allocateChromosomes(const Params & params)
 {
-	successors.clear();
-	predecessors.clear();
 	linkBits.clear();
 	chromR = std::vector < std::vector <int> >(params.maxGroups);
 	chromRoot.assign(params.maxGroups, RootPair());

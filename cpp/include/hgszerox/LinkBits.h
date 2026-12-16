@@ -8,6 +8,7 @@
 #include <cstring>
 #include <format>
 #include <span>
+#include <utility>
 #include <stdexcept>
 #include <vector>
 
@@ -16,10 +17,14 @@
 //
 // Words are stored LSB-first for native 64-bit bit-testing, popcount and trailing-zero iteration,
 // and converted to/from OptiWindNet's big-endian bitarray layout at the API boundary.
+//
+// Terminal pairs that are not available links have no bit: an infeasible topology using some keeps them in a
+// sorted side list, which the hash, popcount and distances include. Such a topology never reaches the API.
 class LinkBits
 {
 public:
 	std::vector<uint64_t> words;
+	std::vector<uint64_t> unavailable;	// Sorted terminal pairs (a < b) as (a << 32) | b, after finalize()
 	uint64_t hash = 0;
 	int nBits = 0;
 	int popcount = 0;
@@ -30,6 +35,7 @@ public:
 		const size_t nWords = (size_t(totalBits) + 63) / 64;
 		if (words.size() != nWords) words.assign(nWords, 0ULL);
 		else if (nWords > 0) std::memset(words.data(), 0, nWords * sizeof(uint64_t));
+		unavailable.clear();
 		hash = 0;
 		popcount = 0;
 	}
@@ -37,6 +43,7 @@ public:
 	void clear()
 	{
 		words.clear();
+		unavailable.clear();
 		hash = 0;
 		nBits = 0;
 		popcount = 0;
@@ -47,6 +54,13 @@ public:
 	inline void set(int bit)
 	{
 		words[size_t(bit) >> 6] |= (1ULL << (bit & 63));
+	}
+
+	// Record a terminal pair that is not an available link
+	void addUnavailable(int a, int b)
+	{
+		if (a > b) std::swap(a, b);
+		unavailable.push_back((uint64_t(uint32_t(a)) << 32) | uint32_t(b));
 	}
 
 	inline bool test(int bit) const
@@ -69,10 +83,26 @@ public:
 		const size_t n = words.size();
 		for (size_t i = 0; i < n; ++i)
 			diff += std::popcount(words[i] ^ other.words[i]);
+		if (!unavailable.empty() || !other.unavailable.empty())
+			diff += unavailableSymmetricDifference(other);
 		return diff;
 	}
 
-	// Symmetric normalized cable distance in [0, 1]: |A ^ B| / (|A| + |B|).
+	// Size of the symmetric difference of the sorted unavailable pairs
+	int unavailableSymmetricDifference(const LinkBits & other) const
+	{
+		const std::vector<uint64_t> & a = unavailable, & b = other.unavailable;
+		int common = 0;
+		for (size_t i = 0, j = 0; i < a.size() && j < b.size();)
+		{
+			if (a[i] < b[j]) ++i;
+			else if (b[j] < a[i]) ++j;
+			else { ++common; ++i; ++j; }
+		}
+		return int(a.size() + b.size()) - 2 * common;
+	}
+
+	// Symmetric normalized cable distance in [0, 1]: |A ^ B| / (|A| + |B|), unavailable pairs included.
 	// For Radial topologies |A| == |B| == T, so this equals 1 - |A & B| / T.
 	double normalizedDistance(const LinkBits & other) const
 	{
@@ -111,6 +141,7 @@ public:
 	}
 
 	// Pack into big-endian bitarray bytes (bit 0 = 0x80 of byte 0), matching OptiWindNet's bitarray(endian='big').
+	// The unavailable pairs have no place there: only topologies without any are packed.
 	std::vector<uint8_t> packBigEndian() const
 	{
 		const size_t nBytes = (size_t(nBits) + 7) / 8;

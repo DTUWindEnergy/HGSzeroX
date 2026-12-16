@@ -1,7 +1,10 @@
 #include "LinkBits.h"
 
+#include <algorithm>
+
 #define XXH_INLINE_ALL
 #include <xxhash.h>
+
 
 void LinkBits::finalize()
 {
@@ -9,5 +12,11 @@ void LinkBits::finalize()
 	int count = 0;
 	for (const uint64_t word : words)
 		count += std::popcount(word);
+	if (!unavailable.empty())
+	{
+		std::ranges::sort(unavailable);
+		hash = XXH3_64bits_withSeed(unavailable.data(), unavailable.size() * sizeof(uint64_t), hash);
+		count += int(unavailable.size());
+	}
 	popcount = count;
 }

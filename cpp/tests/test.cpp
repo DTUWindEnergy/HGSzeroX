@@ -366,6 +366,24 @@ int main()
 		checkSolution(problem, result.groups);
 	});
 
+	run("unavailable terminal pairs count in the link bits of a topology", [&] {
+		Problem problem = grid(2, 3, 1., -1., Topology::Radial, 3);
+		Params params(problem, ap, false);
+		// 0-2 and 3-5 are not links
+		Individual a(params, {{0, 2, 1}, {3, 4, 5}});
+		Individual swapped(params, {{3, 4, 5}, {0, 2, 1}});
+		Individual otherLinks(params, {{2, 0, 1}, {3, 4, 5}});
+		Individual otherPairs(params, {{0, 2, 1}, {3, 5, 4}});
+		CHECK(a.eval.nbUnavailable == 1 && otherPairs.eval.nbUnavailable == 2);
+		CHECK(a.linkBits.popcount == 6 && otherPairs.linkBits.popcount == 6); // T links in a radial topology
+		CHECK(a.linkBits == swapped.linkBits && a.linkBits.hammingDistance(swapped.linkBits) == 0);
+		CHECK(!(a.linkBits == otherLinks.linkBits) && a.linkBits.hammingDistance(otherLinks.linkBits) > 0);
+		CHECK(!(a.linkBits == otherPairs.linkBits) && a.linkBits.unavailableSymmetricDifference(otherPairs.linkBits) == 1);
+		const double distance = a.linkBits.normalizedDistance(otherPairs.linkBits);
+		CHECK(distance > 0. && distance <= 1.);
+		CHECK(std::fabs(distance - otherPairs.linkBits.normalizedDistance(a.linkBits)) < 1.e-12);
+	});
+
 	run("an initial solution with only crossings survives as the fallback", [&] {
 		// Two groups of 2 can only pair the terminals by the links 0-2 and 1-3, which cross
 		Problem problem;
