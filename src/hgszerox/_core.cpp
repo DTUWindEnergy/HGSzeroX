@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 
-#include "AlgorithmParameters.h"
 #include "Blockmap.h"
 #include "Solve.h"
 
@@ -88,29 +87,23 @@ static void forEachAlgoParam(AlgorithmParameters& ap, auto&& fn) {
     fn("max_iter", ap.maxIter);
     fn("nb_iter_traces", ap.nbIterTraces);
     fn("time_limit", ap.timeLimit);
-    fn("use_swap_star", ap.useSwapStar, true);
+    fn("use_swap_star", ap.useSwapStar);
     fn("num_threads", ap.numThreads);
     fn("pool_size", ap.poolSize);
     fn("pool_max_dominators", ap.poolMaxDominators);
-    fn("autotune", ap.autotune, true);
+    fn("autotune", ap.autotune);
 }
 
 static nb::dict algoParamsToDict(AlgorithmParameters ap) {
     nb::dict d;
-    forEachAlgoParam(ap, [&](const char* name, auto& field, bool asBool = false) {
-        if (asBool) d[name] = static_cast<bool>(field);
-        else d[name] = field;
-    });
+    forEachAlgoParam(ap, [&](const char* name, auto& field) { d[name] = field; });
     return d;
 }
 
 static AlgorithmParameters algoParamsFromDict(const nb::dict& overrides) {
-    AlgorithmParameters ap = default_algorithm_parameters();
-    forEachAlgoParam(ap, [&]<class T>(const char* name, T& field, bool asBool = false) {
-        if (!overrides.contains(name)) return;
-        nb::object val = overrides[name];
-        if (asBool) field = static_cast<int>(nb::cast<bool>(val));
-        else field = nb::cast<T>(val);
+    AlgorithmParameters ap;
+    forEachAlgoParam(ap, [&]<class T>(const char* name, T& field) {
+        if (overrides.contains(name)) field = nb::cast<T>(overrides[name]);
     });
     return ap;
 }
@@ -162,7 +155,7 @@ NB_MODULE(_core, m) {
         .def("pool_member", &PyResult::pool_member, nb::arg("index"), nb::rv_policy::reference_internal);
 
     m.def("default_algorithm_parameters", []() {
-        return algoParamsToDict(default_algorithm_parameters());
+        return algoParamsToDict({});
     });
 
     m.def("link_blockmap", [](CoordArray coords, int nb_terminals, int nb_roots, LinkArray links,

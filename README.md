@@ -19,7 +19,7 @@ The repository hosts both a standalone C++23 library (`cpp/`) derived from HGS-C
 ```text
 HGSzeroX/
 ├── cpp/                        # Standalone C++23 library (no Python dependency)
-│   ├── include/hgszerox/       # Public C++ headers (Solve.h, AlgorithmParameters.h, ...)
+│   ├── include/hgszerox/       # Public C++ headers (Solve.h, Params.h, ...)
 │   ├── src/                    # C++ implementation
 │   └── tests/                  # C++ test suite (CTest target lib_test_cpp)
 ├── src/hgszerox/               # Python package and nanobind extension (_core.cpp)
@@ -150,12 +150,11 @@ Pass `-DHGS_CHECK_MOVES=ON` at configure time to verify local-search move pricin
 `cpp/CMakeLists.txt` provides the `hgszerox` shared library (`lib`), `hgszerox_static` static library (`lib_static`), and `objlib` object library, with public headers installed under `include/hgszerox/`:
 
 ```cpp
-#include <hgszerox/AlgorithmParameters.h>
 #include <hgszerox/Solve.h>
 
 Problem problem;
 // populate problem.VertexC, d2root, links, linkLength, crossingPairs, crossingTriples, capacity, ...
-AlgorithmParameters params = default_algorithm_parameters();
+AlgorithmParameters params;  // the defaults
 auto prepared = prepareProblem(problem);
 SolveResult result = solveProblem(prepared, params);
 ```

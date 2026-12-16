@@ -189,7 +189,7 @@ void LocalSearch::runFullSearch(bool firstLoopTestsAll)
 		// before, its evaluations would go to routes that these moves are still changing. The later sweeps test
 		// only the moves involving a route modified since they were last tested, so a sweep without improvement
 		// leaves a local optimum of these moves.
-		if (params.ap.useSwapStar == 1 && nbImprovements == improvementsBefore)
+		if (params.ap.useSwapStar && nbImprovements == improvementsBefore)
 		{
 			/* (SWAP*) MOVES (Vidal 2022) FILTERED BY GRANULAR-NEIGHBOR ROUTE ADJACENCY (as in PyVRP, Wouda et al. 2024) */
 			activeRoutes.clear();
@@ -333,7 +333,7 @@ bool LocalSearch::repairInfeasible(Individual & indiv, const Penalties & repairP
 				if (routes[r].nbTerminals > 0)
 					moveChangeRoot(&routes[r]);
 		}
-		if (params.ap.useSwapStar == 1)
+		if (params.ap.useSwapStar)
 			runSwapStarSweep(repairRoutes, loopID == 0);
 	}
 
@@ -460,7 +460,7 @@ bool LocalSearch::repairCrossings(Individual & indiv)
 					if (routes[r].nbTerminals > 0 && routes[r].whenLastModified > startMoves)
 						moveChangeRoot(&routes[r]);
 			}
-			if (params.ap.useSwapStar == 1 && currentCrossings == 0)
+			if (params.ap.useSwapStar && currentCrossings == 0)
 				runSwapStarSweep(repairRoutes, false);
 		}
 	}

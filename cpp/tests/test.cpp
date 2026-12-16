@@ -5,7 +5,6 @@
 // of every move it applies.
 //
 
-#include "AlgorithmParameters.h"
 #include "Blockmap.h"
 #include "Genetic.h"
 #include "Solve.h"
@@ -247,7 +246,7 @@ static void checkTwoRoots(const Problem & problem, const SolutionEntry & entry)
 
 int main()
 {
-	AlgorithmParameters ap = default_algorithm_parameters();
+	AlgorithmParameters ap;
 	ap.nbIterNoImprovement = 2000;
 	ap.maxRestarts = 0;
 	ap.seed = 1;
@@ -1012,7 +1011,7 @@ int main()
 			CHECK(r.feasible && r.tuning == level && r.nbIterations == iterations);
 		}
 		opts.maxIter = 300;
-		opts.autotune = 0;
+		opts.autotune = false;
 		CHECK(solveProblem(prepared, opts).tuning == "off");
 		// Without a budget, the population keeps its size
 		opts = ap;
