@@ -94,6 +94,14 @@ if (HGS_CHECK_MOVES)
     add_compile_definitions(HGS_CHECK_MOVES)
 endif ()
 
+# xxHash, used header-only, is vendored in third_party/xxhash; packagers may take it from the system instead
+option(HGSZEROX_SYSTEM_XXHASH "Use the xxhash.h of the system rather than the vendored one" OFF)
+if(HGSZEROX_SYSTEM_XXHASH)
+    find_path(HGSZEROX_XXHASH_INCLUDE_DIR xxhash.h REQUIRED)
+else()
+    set(HGSZEROX_XXHASH_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/xxhash)
+endif()
+
 # object to be used by both static and shared (compile only once)
 add_library(objlib OBJECT ${src_files})
 set_property(TARGET objlib PROPERTY POSITION_INDEPENDENT_CODE 1)
@@ -101,7 +109,7 @@ target_link_libraries(objlib PUBLIC Threads::Threads)
 hgszerox_lint(objlib)
 target_include_directories(objlib
     PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/xxhash
+        ${HGSZEROX_XXHASH_INCLUDE_DIR}
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/hgszerox>
