@@ -102,10 +102,21 @@ else()
     set(HGSZEROX_XXHASH_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/xxhash)
 endif()
 
+# The x86-64 baseline has no popcount instruction, so GCC and Clang make std::popcount a library call there, which
+# makes the population's diversity distances (LinkBits::hammingDistance) about five times slower. Every x86-64 CPU
+# since 2008 (Intel Nehalem, AMD K10) has it; MSVC's std::popcount checks for it at run time, and ARM64 has its own.
+option(HGSZEROX_POPCNT "On x86-64 with GCC or Clang, compile for CPUs with the popcount instruction" ON)
+if(HGSZEROX_POPCNT AND NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"
+        AND NOT CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+    set(HGSZEROX_POPCNT_OPTIONS -mpopcnt)
+endif()
+
 # object to be used by both static and shared (compile only once)
 add_library(objlib OBJECT ${src_files})
 set_property(TARGET objlib PROPERTY POSITION_INDEPENDENT_CODE 1)
 target_link_libraries(objlib PUBLIC Threads::Threads)
+# PUBLIC, so that the inline functions of the headers are compiled alike in every target that includes them
+target_compile_options(objlib PUBLIC ${HGSZEROX_POPCNT_OPTIONS})
 hgszerox_lint(objlib)
 target_include_directories(objlib
     PRIVATE
@@ -119,6 +130,7 @@ target_include_directories(objlib
 add_library(lib SHARED $<TARGET_OBJECTS:objlib>)
 set_target_properties(lib PROPERTIES OUTPUT_NAME hgszerox)
 target_link_libraries(lib PUBLIC Threads::Threads)
+target_compile_options(lib PUBLIC ${HGSZEROX_POPCNT_OPTIONS})
 target_include_directories(lib
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -130,6 +142,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     # static library
     add_library(lib_static STATIC $<TARGET_OBJECTS:objlib>)
     target_link_libraries(lib_static PUBLIC Threads::Threads)
+    target_compile_options(lib_static PUBLIC ${HGSZEROX_POPCNT_OPTIONS})
     set_target_properties(lib_static PROPERTIES OUTPUT_NAME hgszerox_static)
     target_include_directories(lib_static
         PUBLIC
