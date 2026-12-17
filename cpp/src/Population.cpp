@@ -9,10 +9,98 @@
 #include <format>
 #include <stdexcept>
 
-// Inserts after the equal elements, as std::multiset::insert does
-static void insertByProximity(std::vector < std::pair < double, Individual * > > & proximity, const std::pair < double, Individual * > & entry)
+int ProximityTable::acquire()
 {
-	proximity.insert(std::ranges::upper_bound(proximity, entry), entry);
+	if (freeSlots.empty()) grow(std::max(2 * capacity, 8));
+	const int slot = freeSlots.back();
+	freeSlots.pop_back();
+	nNearest[size_t(slot)] = 0;
+	members.push_back(slot);
+	return slot;
+}
+
+void ProximityTable::link(int a, int b, double distance)
+{
+	distances[size_t(a) * size_t(capacity) + size_t(b)] = distance;
+	distances[size_t(b) * size_t(capacity) + size_t(a)] = distance;
+	offer(a, b, distance);
+	offer(b, a, distance);
+}
+
+void ProximityTable::offer(int a, int b, double distance)
+{
+	Neighbor * near = &nearest[size_t(a) * size_t(nClose)];
+	int & n = nNearest[size_t(a)];
+	if (n == nClose && !(distance < near[n - 1].distance)) return;
+	int i = (n < nClose) ? n++ : n - 1;
+	for (; i > 0 && near[i - 1].distance > distance; i--) near[i] = near[i - 1];
+	near[i] = { distance, b };
+}
+
+void ProximityTable::release(int slot)
+{
+	auto it = std::ranges::find(members, slot);
+	if (it == members.end()) throw std::logic_error("Releasing a free proximity slot: this should not occur in HGS");
+	*it = members.back();
+	members.pop_back();
+	freeSlots.push_back(slot);
+
+	// The nearest members of the others remain the nearest ones, except where the removed one was among them.
+	// Which of equally distant members are kept does not matter: only the distances are read.
+	for (const int member : members)
+	{
+		const Neighbor * near = &nearest[size_t(member) * size_t(nClose)];
+		if (std::none_of(near, near + nNearest[size_t(member)], [slot](const Neighbor & neighbor) { return neighbor.slot == slot; }))
+			continue;
+		nNearest[size_t(member)] = 0;
+		const double * row = &distances[size_t(member) * size_t(capacity)];
+		for (const int other : members)
+			if (other != member) offer(member, other, row[other]);
+	}
+}
+
+void ProximityTable::clear()
+{
+	members.clear();
+	freeSlots.clear();
+	for (int slot = capacity - 1; slot >= 0; slot--) freeSlots.push_back(slot);
+}
+
+double ProximityTable::averageClosest(int slot, int n) const
+{
+	const int size = std::min<int>(n, (int)members.size() - 1);
+	double result = 0.;
+	if (size <= nNearest[size_t(slot)])
+	{
+		const Neighbor * near = &nearest[size_t(slot) * size_t(nClose)];
+		for (int i = 0; i < size; i++) result += near[i].distance;
+	}
+	else
+	{
+		std::vector < double > row;
+		row.reserve(members.size());
+		for (const int other : members)
+			if (other != slot) row.push_back(distances[size_t(slot) * size_t(capacity) + size_t(other)]);
+		std::partial_sort(row.begin(), row.begin() + size, row.end());
+		for (int i = 0; i < size; i++) result += row[size_t(i)];
+	}
+	return result / (double)size;
+}
+
+void ProximityTable::grow(int minCapacity)
+{
+	const auto oldCapacity = size_t(capacity);
+	const auto newCapacity = size_t(minCapacity);
+	std::vector < double > newDistances(newCapacity * newCapacity);
+	std::vector < Neighbor > newNearest(newCapacity * size_t(nClose));
+	for (size_t slot = 0; slot < oldCapacity; slot++)
+		std::copy_n(&distances[slot * oldCapacity], oldCapacity, &newDistances[slot * newCapacity]);
+	std::ranges::copy(nearest, newNearest.begin());
+	distances = std::move(newDistances);
+	nearest = std::move(newNearest);
+	nNearest.resize(newCapacity, 0);
+	for (int slot = minCapacity - 1; slot >= capacity; slot--) freeSlots.push_back(slot);
+	capacity = minCapacity;
 }
 
 void Population::decideTuning(double perIndividual, int built, double remainingThreadSeconds)
@@ -106,9 +194,10 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	const bool isSearchFeasible = myIndividual->eval.isSearchFeasible;
 	SubPopulation & subpop = isSearchFeasible ? feasibleSubpop : infeasibleSubpop;
 
-	// A copy of a member (same topology) adds nothing to the subpopulation: it would only take a slot, be drawn
-	// as a parent and be evicted first as a clone. It is still recorded as a solution of the run, as a newcomer
-	// would be.
+	// A copy of a member (same topology) adds nothing to the subpopulation: it would only take a slot and be
+	// drawn as a parent. Keeping copies out, unlike HGS-CVRP, also means that no two members are at distance 0,
+	// so survivor selection has no clones to remove first. A copy is still recorded as a solution of the run,
+	// as a newcomer would be.
 	if (std::ranges::any_of(subpop, [&](const Individual * member) { return member->linkBits == myIndividual->linkBits; }))
 	{
 		if (myIndividual->eval.isFeasible) offerOutput(*myIndividual);
@@ -117,15 +206,11 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	}
 
 	if (!isSearchFeasible) stampDiscovery(*myIndividual);
-	myIndividual->indivsPerProximity.clear();
-	myIndividual->indivsPerProximity.reserve(size_t(params.ap.mu + params.ap.lambda));
-	for (Individual * myIndividual2 : subpop)
-	{
-		const double myDistance = brokenPairsDistance(*myIndividual, *myIndividual2);
-		insertByProximity(myIndividual2->indivsPerProximity, { myDistance, myIndividual });
-		myIndividual->indivsPerProximity.emplace_back(myDistance, myIndividual2);
-	}
-	std::ranges::sort(myIndividual->indivsPerProximity);
+	ProximityTable & proximity = proximityOf(subpop);
+	const int slot = proximity.acquire();
+	myIndividual->proximitySlot = slot;
+	for (const Individual * member : subpop)
+		proximity.link(slot, member->proximitySlot, brokenPairsDistance(*myIndividual, *member));
 
 	// Identify the correct location in the subpopulation and insert the individual
 	const double eps = params.d().lengthEps;
@@ -213,10 +298,11 @@ bool Population::repairCrossings(const Individual & indiv)
 void Population::updateBiasedFitnesses(SubPopulation & pop)
 {
 	// Ranking the individuals based on their diversity contribution (decreasing order of distance)
+	const ProximityTable & proximity = proximityOf(pop);
 	rankingBuffer.clear();
 	rankingBuffer.reserve(pop.size());
 	for (int i = 0 ; i < (int)pop.size(); i++)
-		rankingBuffer.emplace_back(-averageBrokenPairsDistanceClosest(*pop[i], params.ap.nClose), i);
+		rankingBuffer.emplace_back(-proximity.averageClosest(pop[i]->proximitySlot, params.ap.nClose), i);
 	std::ranges::sort(rankingBuffer);
 
 	// Updating the biased fitness values
@@ -241,17 +327,15 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	updateBiasedFitnesses(pop);
 	if (pop.size() <= 1) throw std::logic_error("Eliminating the best individual: this should not occur in HGS");
 
+	// No clone to remove first, as HGS-CVRP does: addIndividual keeps copies of members out
 	Individual * worstIndividual = nullptr;
 	int worstIndividualPosition = -1;
-	bool isWorstIndividualClone = false;
 	double worstIndividualBiasedFitness = -std::numeric_limits<double>::infinity();
 	for (int i = 1; i < (int)pop.size(); i++)
 	{
-		bool isClone = (!pop[i]->indivsPerProximity.empty() && pop[i]->indivsPerProximity[0].first < 1.e-9); // A distance equal to 0 indicates that a clone exists
-		if ((isClone && !isWorstIndividualClone) || (isClone == isWorstIndividualClone && pop[i]->biasedFitness > worstIndividualBiasedFitness))
+		if (pop[i]->biasedFitness > worstIndividualBiasedFitness)
 		{
 			worstIndividualBiasedFitness = pop[i]->biasedFitness;
-			isWorstIndividualClone = isClone;
 			worstIndividualPosition = i;
 			worstIndividual = pop[i];
 		}
@@ -260,31 +344,24 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	// Only biased fitnesses that are NaN could leave it unset
 	if (worstIndividual == nullptr) throw std::logic_error("No individual to eliminate: this should not occur in HGS");
 
-	// Removing the individual from the population and freeing memory
+	// Removing the individual and its distances from the population
 	pop.erase(pop.begin() + worstIndividualPosition);
-
-	// Cleaning its distances from the other individuals in the population. Distances are recorded
-	// on both sides, so each entry of the removed individual locates the matching entry exactly.
-	for (const std::pair < double, Individual * > & entry : worstIndividual->indivsPerProximity)
-	{
-		std::vector < std::pair < double, Individual * > > & proximity = entry.second->indivsPerProximity;
-		auto it = std::ranges::lower_bound(proximity, std::pair < double, Individual * >(entry.first, worstIndividual));
-		if (it == proximity.end() || it->second != worstIndividual) throw std::logic_error("Asymmetric proximity structure: this should not occur in HGS");
-		proximity.erase(it);
-	}
+	proximityOf(pop).release(worstIndividual->proximitySlot);
+	worstIndividual->proximitySlot = -1;
 
 	// Recycle the individual slot instead of freeing its internal vectors
-	worstIndividual->indivsPerProximity.clear();
 	freeIndividuals.push_back(worstIndividual);
 }
 
 void Population::reset()
 {
 	if (params.verbose) params.log() << "----- RESET: CREATING A NEW POPULATION -----" << std::endl;
-	for (Individual * indiv : feasibleSubpop) { indiv->indivsPerProximity.clear(); freeIndividuals.push_back(indiv); }
-	for (Individual * indiv : infeasibleSubpop) { indiv->indivsPerProximity.clear(); freeIndividuals.push_back(indiv); }
+	for (Individual * indiv : feasibleSubpop) { indiv->proximitySlot = -1; freeIndividuals.push_back(indiv); }
+	for (Individual * indiv : infeasibleSubpop) { indiv->proximitySlot = -1; freeIndividuals.push_back(indiv); }
 	feasibleSubpop.clear();
 	infeasibleSubpop.clear();
+	feasibleProximity.clear();
+	infeasibleProximity.clear();
 	feasibleFitnessStale = true;
 	infeasibleFitnessStale = true;
 	repairedCrossingHashes.clear();
@@ -459,24 +536,12 @@ double Population::brokenPairsDistance(const Individual & indiv1, const Individu
 	return indiv1.linkBits.normalizedDistance(indiv2.linkBits);
 }
 
-double Population::averageBrokenPairsDistanceClosest(const Individual & indiv, int nClosest)
-{
-	double result = 0.;
-	int maxSize = std::min<int>(nClosest, indiv.indivsPerProximity.size());
-	auto it = indiv.indivsPerProximity.begin();
-	for (int i = 0; i < maxSize; i++)
-	{
-		result += it->first;
-		++it;
-	}
-	return result / (double)maxSize;
-}
-
 double Population::getDiversity(const SubPopulation & pop)
 {
 	double average = 0.;
 	int size = std::min<int>(params.ap.mu, pop.size()); // Only monitoring the "mu" better solutions to avoid too much noise in the measurements
-	for (int i = 0; i < size; i++) average += averageBrokenPairsDistanceClosest(*pop[i],size);
+	const ProximityTable & proximity = proximityOf(pop);
+	for (int i = 0; i < size; i++) average += proximity.averageClosest(pop[i]->proximitySlot, size);
 	if (size > 0) return average / (double)size;
 	else return -1.0;
 }
@@ -492,6 +557,7 @@ double Population::getAverageCost(const SubPopulation & pop) const
 
 Population::Population(Params & params, LocalSearch & localSearch)
 	: params(params), localSearch(localSearch),
+	  feasibleProximity(params.ap.nClose), infeasibleProximity(params.ap.nClose),
 	  listFeasibilityLoad(params.ap.nIterPenaltyManagement),
 	  listFeasibilityGroups(params.ap.nIterPenaltyManagement),
 	  listFeasibilityLinks(params.ap.nIterPenaltyManagement),

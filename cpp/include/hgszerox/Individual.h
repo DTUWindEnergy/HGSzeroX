@@ -82,7 +82,7 @@ public:
   std::vector < char > chromOrigin ;										// For each group slot, the parent (1 or 2) that the crossover copied the group from unchanged, whose
   																			// local search improved it with the parent's other groups, or 0 (empty if not from a crossover)
   LinkBits linkBits;														// Canonical (E + T * R)-bit topology encoding, with the unavailable terminal pairs used
-  std::vector < std::pair < double, Individual* > > indivsPerProximity ;	// The other individuals in the population, ordered by increasing proximity (sorted by the natural ordering of the pairs, first by distance)
+  int proximitySlot = -1;													// Slot in the ProximityTable of its subpopulation, while a member of one
   double biasedFitness = 0.;														// Biased fitness of the solution
 
   // Measuring cost and feasibility of an Individual from the information of chromR (needs chromR filled and access to Params).
