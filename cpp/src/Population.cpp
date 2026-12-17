@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <tuple>
 #include <format>
+#include <limits>
 #include <stdexcept>
 
 int ProximityTable::acquire()
@@ -15,6 +16,7 @@ int ProximityTable::acquire()
 	const int slot = freeSlots.back();
 	freeSlots.pop_back();
 	nNearest[size_t(slot)] = 0;
+	isStale[size_t(slot)] = 1;
 	members.push_back(slot);
 	return slot;
 }
@@ -35,6 +37,18 @@ void ProximityTable::offer(int a, int b, double distance)
 	int i = (n < nClose) ? n++ : n - 1;
 	for (; i > 0 && near[i - 1].distance > distance; i--) near[i] = near[i - 1];
 	near[i] = { distance, b };
+	isStale[size_t(a)] = 1;
+}
+
+void ProximityTable::refreshContribution(int slot)
+{
+	// As averageClosest, whose n nearest are always within those kept when n is nClose
+	const int size = std::min<int>(nClose, (int)members.size() - 1);
+	const Neighbor * near = &nearest[size_t(slot) * size_t(nClose)];
+	double sum = 0.;
+	for (int i = 0; i < size; i++) sum += near[i].distance;
+	contributions[size_t(slot)] = sum / (double)size;
+	isStale[size_t(slot)] = 0;
 }
 
 void ProximityTable::release(int slot)
@@ -45,17 +59,27 @@ void ProximityTable::release(int slot)
 	members.pop_back();
 	freeSlots.push_back(slot);
 
-	// The nearest members of the others remain the nearest ones, except where the removed one was among them.
+	// The nearest members of the others remain the nearest ones, except where the removed one was among them:
+	// it leaves them, and the nearest of the members not among them joins (none if they were all there).
 	// Which of equally distant members are kept does not matter: only the distances are read.
 	for (const int member : members)
 	{
-		const Neighbor * near = &nearest[size_t(member) * size_t(nClose)];
-		if (std::none_of(near, near + nNearest[size_t(member)], [slot](const Neighbor & neighbor) { return neighbor.slot == slot; }))
-			continue;
-		nNearest[size_t(member)] = 0;
+		Neighbor * near = &nearest[size_t(member) * size_t(nClose)];
+		int & n = nNearest[size_t(member)];
+		Neighbor * removed = std::find_if(near, near + n, [slot](const Neighbor & neighbor) { return neighbor.slot == slot; });
+		if (removed == near + n) continue;
+		std::copy(removed + 1, near + n, removed);
+		n--;
+		isStale[size_t(member)] = 1;
+		if (n == (int)members.size() - 1) continue;
+
 		const double * row = &distances[size_t(member) * size_t(capacity)];
+		Neighbor joining { std::numeric_limits<double>::infinity(), -1 };
 		for (const int other : members)
-			if (other != member) offer(member, other, row[other]);
+			if (row[other] < joining.distance && other != member
+				&& std::none_of(near, near + n, [other](const Neighbor & neighbor) { return neighbor.slot == other; }))
+				joining = { row[other], other };
+		near[n++] = joining; // No nearer than those kept, which were the nearest
 	}
 }
 
@@ -99,6 +123,8 @@ void ProximityTable::grow(int minCapacity)
 	distances = std::move(newDistances);
 	nearest = std::move(newNearest);
 	nNearest.resize(newCapacity, 0);
+	contributions.resize(newCapacity, 0.);
+	isStale.resize(newCapacity, 1);
 	for (int slot = minCapacity - 1; slot >= capacity; slot--) freeSlots.push_back(slot);
 	capacity = minCapacity;
 }
@@ -237,11 +263,8 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	}
 
 	// Trigger a survivor selection if the maximum subpopulation size is exceeded
-	if ((int)subpop.size() > params.ap.mu + params.ap.lambda)
-		while ((int)subpop.size() > params.ap.mu)
-			removeWorstBiasedFitness(subpop);
-	if (isSearchFeasible) feasibleFitnessStale = true;
-	else infeasibleFitnessStale = true;
+	if ((int)subpop.size() > params.ap.mu + params.ap.lambda) selectSurvivors(subpop);
+	(isSearchFeasible ? feasibleContributionsStale : infeasibleContributionsStale) = true;
 
 	return isNewBest;
 }
@@ -295,62 +318,105 @@ bool Population::repairCrossings(const Individual & indiv)
 	return addIndividual(repaired, false);
 }
 
-void Population::updateBiasedFitnesses(SubPopulation & pop)
+double Population::biasedFitness(int i, int d, int n) const
 {
-	// Ranking the individuals based on their diversity contribution (decreasing order of distance)
-	const ProximityTable & proximity = proximityOf(pop);
-	rankingBuffer.clear();
-	rankingBuffer.reserve(pop.size());
-	for (int i = 0 ; i < (int)pop.size(); i++)
-		rankingBuffer.emplace_back(-proximity.averageClosest(pop[i]->proximitySlot, params.ap.nClose), i);
-	std::ranges::sort(rankingBuffer);
-
-	// Updating the biased fitness values
-	if (pop.size() == 1)
-		pop[0]->biasedFitness = 0;
-	else
-	{
-		for (int i = 0; i < (int)pop.size(); i++)
-		{
-			double divRank = (double)i / (double)(pop.size() - 1); // Ranking from 0 to 1
-			double fitRank = (double)rankingBuffer[i].second / (double)(pop.size() - 1);
-			if ((int)pop.size() <= params.ap.nElite) // Elite individuals cannot be smaller than population size
-				pop[rankingBuffer[i].second]->biasedFitness = fitRank;
-			else
-				pop[rankingBuffer[i].second]->biasedFitness = fitRank + (1.0 - (double)params.ap.nElite / (double)pop.size()) * divRank;
-		}
-	}
+	if (n == 1) return 0.;
+	const double fitRank = (double)i / (double)(n - 1);
+	if (n <= params.ap.nElite) return fitRank; // Elite individuals cannot be smaller than population size
+	const double divRank = (double)d / (double)(n - 1);
+	return fitRank + (1.0 - (double)params.ap.nElite / (double)n) * divRank;
 }
 
-void Population::removeWorstBiasedFitness(SubPopulation & pop)
+double Population::biasedFitness(const SubPopulation & pop, int i)
 {
-	updateBiasedFitnesses(pop);
-	if (pop.size() <= 1) throw std::logic_error("Eliminating the best individual: this should not occur in HGS");
+	const int n = (int)pop.size();
+	if (n == 1 || n <= params.ap.nElite) return biasedFitness(i, 0, n);
 
-	// No clone to remove first, as HGS-CVRP does: addIndividual keeps copies of members out
-	Individual * worstIndividual = nullptr;
-	int worstIndividualPosition = -1;
-	double worstIndividualBiasedFitness = -std::numeric_limits<double>::infinity();
-	for (int i = 1; i < (int)pop.size(); i++)
+	// The members before i in the decreasing order of contribution, ties going to lower positions
+	const double * contributions = contributionsOf(pop).data();
+	const double own = contributions[i];
+	int before = 0;
+	for (int j = 0; j < i; j++) before += int(contributions[j] >= own);
+	for (int j = i + 1; j < n; j++) before += int(contributions[j] > own);
+	return biasedFitness(i, before, n);
+}
+
+const std::vector < double > & Population::contributionsOf(const SubPopulation & pop)
+{
+	const bool isFeasible = &pop == &feasibleSubpop;
+	std::vector < double > & contributions = isFeasible ? feasibleContributions : infeasibleContributions;
+	bool & isStale = isFeasible ? feasibleContributionsStale : infeasibleContributionsStale;
+	if (isStale)
 	{
-		if (pop[i]->biasedFitness > worstIndividualBiasedFitness)
+		ProximityTable & proximity = proximityOf(pop);
+		contributions.resize(pop.size());
+		for (size_t i = 0; i < pop.size(); i++) contributions[i] = proximity.contribution(pop[i]->proximitySlot);
+		isStale = false;
+	}
+	return contributions;
+}
+
+void Population::selectSurvivors(SubPopulation & pop)
+{
+	ProximityTable & proximity = proximityOf(pop);
+
+	// Members by decreasing contribution (increasing -contribution), ties by increasing position
+	rankingBuffer.clear();
+	for (int i = 0; i < (int)pop.size(); i++)
+		rankingBuffer.emplace_back(-proximity.contribution(pop[size_t(i)]->proximitySlot), i);
+	std::ranges::sort(rankingBuffer);
+
+	while ((int)pop.size() > params.ap.mu)
+	{
+		const int n = (int)pop.size();
+		if (n <= 1) throw std::logic_error("Eliminating the best individual: this should not occur in HGS");
+
+		fitnessBuffer.resize(size_t(n));
+		for (int d = 0; d < n; d++)
 		{
-			worstIndividualBiasedFitness = pop[i]->biasedFitness;
-			worstIndividualPosition = i;
-			worstIndividual = pop[i];
+			const int i = rankingBuffer[size_t(d)].second;
+			fitnessBuffer[size_t(i)] = biasedFitness(i, d, n);
+		}
+
+		// No clone to remove first, as HGS-CVRP does: addIndividual keeps copies of members out
+		int worst = -1;
+		double worstFitness = -std::numeric_limits<double>::infinity();
+		for (int i = 1; i < n; i++)
+			if (fitnessBuffer[size_t(i)] > worstFitness)
+			{
+				worstFitness = fitnessBuffer[size_t(i)];
+				worst = i;
+			}
+
+		// Only biased fitnesses that are NaN could leave it unset
+		if (worst < 0) throw std::logic_error("No individual to eliminate: this should not occur in HGS");
+
+		// Removing the individual and its distances from the population, recycling its slot instead of freeing
+		// its internal vectors
+		Individual * worstIndividual = pop[size_t(worst)];
+		pop.erase(pop.begin() + worst);
+		proximity.release(worstIndividual->proximitySlot);
+		worstIndividual->proximitySlot = -1;
+		freeIndividuals.push_back(worstIndividual);
+
+		// The ranking stays almost sorted: the positions after the removed one move down together, and only
+		// the members that had it among their nearest change contribution (no lower than before). An
+		// insertion sort restores the order in about linear time.
+		auto removed = std::ranges::find(rankingBuffer, worst, &std::pair < double, int >::second);
+		rankingBuffer.erase(removed);
+		for (auto & [key, i] : rankingBuffer)
+		{
+			if (i > worst) i--;
+			key = -proximity.contribution(pop[size_t(i)]->proximitySlot);
+		}
+		for (size_t d = 1; d < rankingBuffer.size(); d++)
+		{
+			const auto entry = rankingBuffer[d];
+			size_t e = d;
+			for (; e > 0 && entry < rankingBuffer[e - 1]; e--) rankingBuffer[e] = rankingBuffer[e - 1];
+			rankingBuffer[e] = entry;
 		}
 	}
-
-	// Only biased fitnesses that are NaN could leave it unset
-	if (worstIndividual == nullptr) throw std::logic_error("No individual to eliminate: this should not occur in HGS");
-
-	// Removing the individual and its distances from the population
-	pop.erase(pop.begin() + worstIndividualPosition);
-	proximityOf(pop).release(worstIndividual->proximitySlot);
-	worstIndividual->proximitySlot = -1;
-
-	// Recycle the individual slot instead of freeing its internal vectors
-	freeIndividuals.push_back(worstIndividual);
 }
 
 void Population::reset()
@@ -362,8 +428,8 @@ void Population::reset()
 	infeasibleSubpop.clear();
 	feasibleProximity.clear();
 	infeasibleProximity.clear();
-	feasibleFitnessStale = true;
-	infeasibleFitnessStale = true;
+	feasibleContributionsStale = true;
+	infeasibleContributionsStale = true;
 	repairedCrossingHashes.clear();
 	bestSolutionRestart = Individual(params);
 }
@@ -388,36 +454,26 @@ void Population::managePenalties()
 		indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
 	std::ranges::stable_sort(infeasibleSubpop,
 		[](const Individual * a, const Individual * b) { return a->eval.penalizedCost < b->eval.penalizedCost; });
-	infeasibleFitnessStale = true;
+	infeasibleContributionsStale = true;
 }
 
 const Individual & Population::getBinaryTournament ()
 {
-	updateBiasedFitnesses();
 	// Picking two individuals with uniform distribution over the union of the feasible and infeasible subpopulations
 	std::uniform_int_distribution<> distr(0, feasibleSubpop.size() + infeasibleSubpop.size() - 1);
 	int place1 = distr(params.ran);
 	int place2 = distr(params.ran);
-	Individual * indiv1 = (place1 >= (int)feasibleSubpop.size()) ? infeasibleSubpop[place1 - feasibleSubpop.size()] : feasibleSubpop[place1];
-	Individual * indiv2 = (place2 >= (int)feasibleSubpop.size()) ? infeasibleSubpop[place2 - feasibleSubpop.size()] : feasibleSubpop[place2];
+	const int nFeasible = (int)feasibleSubpop.size();
+	auto fitness = [&](int place) {
+		return (place >= nFeasible) ? biasedFitness(infeasibleSubpop, place - nFeasible) : biasedFitness(feasibleSubpop, place);
+	};
+	auto member = [&](int place) {
+		return (place >= nFeasible) ? infeasibleSubpop[size_t(place - nFeasible)] : feasibleSubpop[size_t(place)];
+	};
 
 	// Keeping the best of the two in terms of biased fitness
-	if (indiv1->biasedFitness < indiv2->biasedFitness) return *indiv1 ;
-	else return *indiv2 ;
-}
-
-void Population::updateBiasedFitnesses()
-{
-	if (feasibleFitnessStale)
-	{
-		updateBiasedFitnesses(feasibleSubpop);
-		feasibleFitnessStale = false;
-	}
-	if (infeasibleFitnessStale)
-	{
-		updateBiasedFitnesses(infeasibleSubpop);
-		infeasibleFitnessStale = false;
-	}
+	if (fitness(place1) < fitness(place2)) return *member(place1);
+	else return *member(place2);
 }
 
 const Individual * Population::getBestFeasible ()

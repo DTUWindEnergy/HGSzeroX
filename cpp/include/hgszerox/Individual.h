@@ -83,7 +83,6 @@ public:
   																			// local search improved it with the parent's other groups, or 0 (empty if not from a crossover)
   LinkBits linkBits;														// Canonical (E + T * R)-bit topology encoding, with the unavailable terminal pairs used
   int proximitySlot = -1;													// Slot in the ProximityTable of its subpopulation, while a member of one
-  double biasedFitness = 0.;														// Biased fitness of the solution
 
   // Measuring cost and feasibility of an Individual from the information of chromR (needs chromR filled and access to Params).
   // When knownCrossings >= 0 (e.g. tracked incrementally by LocalSearch), skips recomputing crossings.
