@@ -15,7 +15,7 @@ pip install -e . --group dev
 prek install
 ```
 
-The `dev` dependency group of `pyproject.toml` gathers the `test`, `lint` and `docs` groups, which can also be installed on their own (`--group` needs pip 25.1 or newer). The installation builds the C++ extension: after changing the C++ code, run `pip install -e .` again. Ruff, the linter and formatter of the Python code, is supplied through prek from the version pinned in `.pre-commit-config.yaml`. `prek install` adds the commit hook; the same configuration can also be run with `pre-commit` if that is already part of your workflow.
+The `dev` dependency group of `pyproject.toml` gathers the `test`, `lint`, `bench` and `docs` groups, which can also be installed on their own (`--group` needs pip 25.1 or newer). The installation builds the C++ extension: after changing the C++ code, run `pip install -e .` again. Ruff, the linter and formatter of the Python code, is supplied through prek from the version pinned in `.pre-commit-config.yaml`. `prek install` adds the commit hook; the same configuration can also be run with `pre-commit` if that is already part of your workflow.
 
 The `lint` group includes [clang-tidy](https://clang.llvm.org/extra/clang-tidy/), for linting the C++ code; applying its fixes with `run-clang-tidy` needs `clang-apply-replacements`, from LLVM's clang tools.
 
@@ -103,6 +103,10 @@ The documentation in `docs/` is built with Sphinx and published at [hgszerox.rea
 python -m sphinx -W --keep-going -b html docs docs/_build/html
 ```
 
+## Benchmarks
+
+Changes to the search are judged by their effect on the quality of solutions, which the tests do not measure. `python -m benchmarks` provides a shared harness for two suites: `detoured` (default), which measures the detoured length OptiWindNet delivers on hundreds of instances against the best known solutions, and `sites`, a quick check on the six test sites of `tests/instances` without OptiWindNet; see `benchmarks/README.md` for their requirements and workflow. A few sites or a run without detours say little about a build in general.
+
 ## Making a reviewable contribution
 
 Focused changes are generally easier to review, though related cleanup is welcome when its connection to the contribution is explained.
@@ -111,5 +115,6 @@ Where practical, add focused tests for changed behavior or bug fixes, in Python,
 
 A few areas deserve additional context in the pull request:
 
+- Changes to the search (moves, crossover, population management, penalties, stopping): include the benchmark results, with the commands that produced them.
 - Changes to the public APIs, `hgszerox.solve()` and its results or the C++ `Solve.h`, should describe the effect on OptiWindNet, which calls them.
-- `tests/instances` holds OptiWindNet sites exported by `tests/instances/export.py`. For changes there, explain how the new data was produced.
+- `tests/instances` holds OptiWindNet sites exported by `tests/instances/export.py`, and `benchmarks/data` the instances and best known solutions of the benchmarks. For changes there, explain how the new data was produced.

@@ -1,0 +1,7 @@
+version = 1
+
+# Documentation, configuration and data files, which carry no header of their own
+[[annotations]]
+path = [".gitignore", "README.md", "data/**"]
+SPDX-FileCopyrightText = "2026 Technical University of Denmark"
+SPDX-License-Identifier = "MIT"

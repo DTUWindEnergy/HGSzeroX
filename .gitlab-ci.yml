@@ -64,6 +64,14 @@ test:
     - python -m pip install --group test dist/*.tar.gz
     - cd /tmp && python -m pytest -v "$CI_PROJECT_DIR/tests"
 
+bench-test:
+  stage: test
+  image: python:3.14-trixie
+  script:
+    - python -m pip install --upgrade pip
+    - python -m pip install --group test --group bench
+    - python -m pytest -v benchmarks/tests
+
 cpp-test:
   stage: test
   image: python:3.14-trixie

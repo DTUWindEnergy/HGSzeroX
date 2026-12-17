@@ -1,0 +1,3 @@
+# Bookkeeping of best_known.py
+data/*.lock
+data/*.tmp
