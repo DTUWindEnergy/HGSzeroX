@@ -184,8 +184,8 @@ std::shared_ptr<const ProblemData> prepareProblem(const Problem & problem);
 
 // Parameters of the genetic search: AlgorithmParameters{} holds the defaults
 struct AlgorithmParameters {
-	int mu = 25;					// Minimum population size
-	int lambda = 40;				// Number of solutions created before reaching the maximum population size (i.e., generation size)
+	int mu = 25;					// Members of a subpopulation besides the lambda / 2 newest: each holds mu + lambda / 2 (see Population, SURVIVOR SELECTION)
+	int lambda = 40;				// Twice the grace period of a new member: it is not removed before lambda / 2 more have entered its subpopulation
 	int nElite = 4;				// Number of elite individuals
 	int nClose = 5;				// Number of closest solutions/individuals considered when calculating diversity contribution
 

@@ -243,6 +243,15 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 	int place = (int)subpop.size();
 	while (place > 0 && subpop[place - 1]->eval.penalizedCost > myIndividual->eval.penalizedCost - eps) place--;
 	subpop.emplace(subpop.begin() + place, myIndividual);
+	Diversity & diversity = diversityOf(subpop);
+	myIndividual->admission = diversity.nAdmitted++;
+	diversity.isContributionsStale = true;
+	if (!diversity.isRankingStale)
+	{
+		for (auto & [key, i] : diversity.ranking)
+			if (i >= place) i++;
+		diversity.ranking.emplace_back(0., place); // Its contribution comes with the next update
+	}
 
 	// Record outputs and best-of-restart before survivor selection may evict and delete myIndividual
 	if (myIndividual->eval.isFeasible) offerOutput(*myIndividual);
@@ -262,9 +271,8 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 		isNewBest = true;
 	}
 
-	// Trigger a survivor selection if the maximum subpopulation size is exceeded
-	if ((int)subpop.size() > params.ap.mu + params.ap.lambda) selectSurvivors(subpop);
-	(isSearchFeasible ? feasibleContributionsStale : infeasibleContributionsStale) = true;
+	// Survivor selection (more than one removal only where autotune has just reduced mu and lambda)
+	while ((int)subpop.size() > params.ap.mu + params.ap.lambda / 2) removeWorstBiasedFitness(subpop);
 
 	return isNewBest;
 }
@@ -343,80 +351,80 @@ double Population::biasedFitness(const SubPopulation & pop, int i)
 
 const std::vector < double > & Population::contributionsOf(const SubPopulation & pop)
 {
-	const bool isFeasible = &pop == &feasibleSubpop;
-	std::vector < double > & contributions = isFeasible ? feasibleContributions : infeasibleContributions;
-	bool & isStale = isFeasible ? feasibleContributionsStale : infeasibleContributionsStale;
-	if (isStale)
+	Diversity & diversity = diversityOf(pop);
+	if (diversity.isContributionsStale)
 	{
-		ProximityTable & proximity = proximityOf(pop);
-		contributions.resize(pop.size());
-		for (size_t i = 0; i < pop.size(); i++) contributions[i] = proximity.contribution(pop[i]->proximitySlot);
-		isStale = false;
+		diversity.contributions.resize(pop.size());
+		for (size_t i = 0; i < pop.size(); i++) diversity.contributions[i] = diversity.proximity.contribution(pop[i]->proximitySlot);
+		diversity.isContributionsStale = false;
 	}
-	return contributions;
+	return diversity.contributions;
 }
 
-void Population::selectSurvivors(SubPopulation & pop)
+void Population::updateRanking(SubPopulation & pop)
 {
-	ProximityTable & proximity = proximityOf(pop);
-
 	// Members by decreasing contribution (increasing -contribution), ties by increasing position
-	rankingBuffer.clear();
-	for (int i = 0; i < (int)pop.size(); i++)
-		rankingBuffer.emplace_back(-proximity.contribution(pop[size_t(i)]->proximitySlot), i);
-	std::ranges::sort(rankingBuffer);
-
-	while ((int)pop.size() > params.ap.mu)
+	Diversity & diversity = diversityOf(pop);
+	std::vector < std::pair < double, int > > & ranking = diversity.ranking;
+	if (diversity.isRankingStale)
 	{
-		const int n = (int)pop.size();
-		if (n <= 1) throw std::logic_error("Eliminating the best individual: this should not occur in HGS");
-
-		fitnessBuffer.resize(size_t(n));
-		for (int d = 0; d < n; d++)
-		{
-			const int i = rankingBuffer[size_t(d)].second;
-			fitnessBuffer[size_t(i)] = biasedFitness(i, d, n);
-		}
-
-		// No clone to remove first, as HGS-CVRP does: addIndividual keeps copies of members out
-		int worst = -1;
-		double worstFitness = -std::numeric_limits<double>::infinity();
-		for (int i = 1; i < n; i++)
-			if (fitnessBuffer[size_t(i)] > worstFitness)
-			{
-				worstFitness = fitnessBuffer[size_t(i)];
-				worst = i;
-			}
-
-		// Only biased fitnesses that are NaN could leave it unset
-		if (worst < 0) throw std::logic_error("No individual to eliminate: this should not occur in HGS");
-
-		// Removing the individual and its distances from the population, recycling its slot instead of freeing
-		// its internal vectors
-		Individual * worstIndividual = pop[size_t(worst)];
-		pop.erase(pop.begin() + worst);
-		proximity.release(worstIndividual->proximitySlot);
-		worstIndividual->proximitySlot = -1;
-		freeIndividuals.push_back(worstIndividual);
-
-		// The ranking stays almost sorted: the positions after the removed one move down together, and only
-		// the members that had it among their nearest change contribution (no lower than before). An
-		// insertion sort restores the order in about linear time.
-		auto removed = std::ranges::find(rankingBuffer, worst, &std::pair < double, int >::second);
-		rankingBuffer.erase(removed);
-		for (auto & [key, i] : rankingBuffer)
-		{
-			if (i > worst) i--;
-			key = -proximity.contribution(pop[size_t(i)]->proximitySlot);
-		}
-		for (size_t d = 1; d < rankingBuffer.size(); d++)
-		{
-			const auto entry = rankingBuffer[d];
-			size_t e = d;
-			for (; e > 0 && entry < rankingBuffer[e - 1]; e--) rankingBuffer[e] = rankingBuffer[e - 1];
-			rankingBuffer[e] = entry;
-		}
+		ranking.clear();
+		for (int i = 0; i < (int)pop.size(); i++)
+			ranking.emplace_back(-diversity.proximity.contribution(pop[size_t(i)]->proximitySlot), i);
+		std::ranges::sort(ranking);
+		diversity.isRankingStale = false;
+		return;
 	}
+	for (auto & [key, i] : ranking) key = -diversity.proximity.contribution(pop[size_t(i)]->proximitySlot);
+	for (size_t d = 1; d < ranking.size(); d++)
+	{
+		const auto entry = ranking[d];
+		size_t e = d;
+		for (; e > 0 && entry < ranking[e - 1]; e--) ranking[e] = ranking[e - 1];
+		ranking[e] = entry;
+	}
+}
+
+void Population::removeWorstBiasedFitness(SubPopulation & pop)
+{
+	const int n = (int)pop.size();
+	if (n <= 1) throw std::logic_error("Eliminating the best individual: this should not occur in HGS");
+	updateRanking(pop);
+	Diversity & diversity = diversityOf(pop);
+	fitnessBuffer.resize(size_t(n));
+	for (int d = 0; d < n; d++)
+	{
+		const int i = diversity.ranking[size_t(d)].second;
+		fitnessBuffer[size_t(i)] = biasedFitness(i, d, n);
+	}
+
+	// No clone to remove first, as HGS-CVRP does: addIndividual keeps copies of members out. At least
+	// mu + 1 >= 2 members are past their grace period, as only the lambda / 2 newest are within it.
+	const long lastAdmission = diversity.nAdmitted - 1;
+	const long grace = params.ap.lambda / 2;
+	int worst = -1;
+	double worstFitness = -std::numeric_limits<double>::infinity();
+	for (int i = 1; i < n; i++)
+		if (fitnessBuffer[size_t(i)] > worstFitness && lastAdmission - pop[size_t(i)]->admission >= grace)
+		{
+			worstFitness = fitnessBuffer[size_t(i)];
+			worst = i;
+		}
+
+	// Only biased fitnesses that are NaN could leave it unset
+	if (worst < 0) throw std::logic_error("No individual to eliminate: this should not occur in HGS");
+
+	// Removing the individual and its distances from the population, recycling its slot instead of freeing
+	// its internal vectors
+	Individual * worstIndividual = pop[size_t(worst)];
+	pop.erase(pop.begin() + worst);
+	diversity.proximity.release(worstIndividual->proximitySlot);
+	worstIndividual->proximitySlot = -1;
+	freeIndividuals.push_back(worstIndividual);
+	diversity.isContributionsStale = true;
+	std::erase_if(diversity.ranking, [worst](const std::pair < double, int > & entry) { return entry.second == worst; });
+	for (auto & [key, i] : diversity.ranking)
+		if (i > worst) i--;
 }
 
 void Population::reset()
@@ -426,10 +434,12 @@ void Population::reset()
 	for (Individual * indiv : infeasibleSubpop) { indiv->proximitySlot = -1; freeIndividuals.push_back(indiv); }
 	feasibleSubpop.clear();
 	infeasibleSubpop.clear();
-	feasibleProximity.clear();
-	infeasibleProximity.clear();
-	feasibleContributionsStale = true;
-	infeasibleContributionsStale = true;
+	for (Diversity * diversity : { &feasibleDiversity, &infeasibleDiversity })
+	{
+		diversity->proximity.clear();
+		diversity->isContributionsStale = true;
+		diversity->isRankingStale = true;
+	}
 	repairedCrossingHashes.clear();
 	bestSolutionRestart = Individual(params);
 }
@@ -454,7 +464,8 @@ void Population::managePenalties()
 		indiv->eval.penalizedCost = indiv->eval.penalized(params.penalties);
 	std::ranges::stable_sort(infeasibleSubpop,
 		[](const Individual * a, const Individual * b) { return a->eval.penalizedCost < b->eval.penalizedCost; });
-	infeasibleContributionsStale = true;
+	infeasibleDiversity.isContributionsStale = true;
+	infeasibleDiversity.isRankingStale = true;
 }
 
 const Individual & Population::getBinaryTournament ()
@@ -613,7 +624,7 @@ double Population::getAverageCost(const SubPopulation & pop) const
 
 Population::Population(Params & params, LocalSearch & localSearch)
 	: params(params), localSearch(localSearch),
-	  feasibleProximity(params.ap.nClose), infeasibleProximity(params.ap.nClose),
+	  feasibleDiversity(params.ap.nClose), infeasibleDiversity(params.ap.nClose),
 	  listFeasibilityLoad(params.ap.nIterPenaltyManagement),
 	  listFeasibilityGroups(params.ap.nIterPenaltyManagement),
 	  listFeasibilityLinks(params.ap.nIterPenaltyManagement),

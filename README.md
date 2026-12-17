@@ -111,8 +111,8 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
-| `mu` | `25` | Minimum population size |
-| `lambda_` | `40` | Generation size (offspring created before survivor selection) |
+| `mu` | `25` | Members of a subpopulation besides the `lambda_ // 2` newest: each holds `mu + lambda_ // 2`, and every insertion beyond that removes the worst member by biased fitness |
+| `lambda_` | `40` | Twice the grace period of a new member: it is not removed before `lambda_ // 2` more have entered its subpopulation |
 | `n_elite` | `4` | Number of elite individuals preserved for diversity |
 | `n_close` | `5` | Closest individuals considered for diversity contribution |
 | `n_iter_penalty_management` | `100` | Iterations between penalty updates |
