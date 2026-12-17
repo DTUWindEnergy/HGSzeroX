@@ -288,10 +288,12 @@ private:
 void Genetic::search()
 {
 	// A single thread runs each job as it is dispatched, one at a time, so that every offspring comes from the
-	// population that the previous one entered; worker threads keep a few jobs queued each
+	// population that the previous one entered. Worker threads keep one job queued per worker: the workers
+	// finish jobs at a rate proportional to their number, and the queue must last until the master, which may
+	// be busy committing or asleep, refills it; with fewer, the workers of short jobs wait for work
 	const int nWorkers = params.ap.nThreads;
 	const bool runsInline = nWorkers == 1;
-	const int maxInFlight = runsInline ? 1 : nWorkers + std::max(2, nWorkers / 2);
+	const int maxInFlight = runsInline ? 1 : 2 * nWorkers;
 	const Clock::time_point startTime = Clock::now();
 	const bool hasTimeLimit = params.ap.timeLimit > 0.;
 
