@@ -43,11 +43,8 @@ class ProximityTable
    // Frees every slot
    void clear();
 
-   // Average distance from the member of slot to its n nearest other members (all of them if fewer)
-   double averageClosest(int slot, int n) const;
-
-   // Diversity contribution of the member of slot: averageClosest(slot, nClose), kept between changes of its
-   // nearest members. Undefined for the only member.
+   // Diversity contribution of the member of slot: its average distance to its nClose nearest other members (all
+   // of them if fewer), kept between changes of its nearest members. Undefined for the only member.
    double contribution(int slot)
    {
       if (isStale[size_t(slot)]) refreshContribution(slot);
@@ -67,7 +64,7 @@ class ProximityTable
    std::vector < double > distances;            // capacity x capacity, by slot (only rows and columns of members are valid)
    std::vector < Neighbor > nearest;            // capacity x nClose, by slot: its nNearest nearest members, by increasing distance
    std::vector < int > nNearest;                // By slot
-   std::vector < double > contributions;        // By slot: averageClosest(slot, nClose) unless isStale
+   std::vector < double > contributions;        // By slot: contribution(slot) unless isStale
    std::vector < uint8_t > isStale;             // By slot: whether its nearest members changed since contributions
    std::vector < int > members;                 // Slots in use
    std::vector < int > freeSlots;
@@ -137,7 +134,7 @@ class Population
    std::vector < uint64_t > rootMaskScratch;    // Scratch buffer for offerToPool per-root terminal masks
    std::vector < uint64_t > repairedCrossingHashes; // Sorted linkBits hashes already submitted to repairCrossings in this restart
    std::vector < Individual * > freeIndividuals; // Recycled Individual slots to avoid per-iteration new/delete and chromR churn
-   int muGiven;                                 // ap.mu as given, before any autotune decision
+   int subpopSizeGiven;                         // ap.subpopSize as given, before any autotune decision
    int initialSize = -1;                        // Individuals of an initial population; -1 until autotune decides
 
    // Records a feasible, distinct indiv if at most ap.poolMaxDominators members dominate it,
@@ -169,12 +166,13 @@ class Population
 
    /* SURVIVOR SELECTION
     * HGS-CVRP lets a subpopulation grow from mu to mu + lambda members, then removes the worst ones by biased
-    * fitness, one at a time, until mu are left. Here a subpopulation holds mu + lambda / 2 members, and each
+    * fitness, one at a time, until mu are left. Here a subpopulation holds subpopSize members, and each
     * insertion beyond that removes one: the worst by biased fitness among the members past their grace
-    * period, which ends once lambda / 2 more members have entered after them. The best member is never
-    * removed; of equally bad ones, the first. On average, the size of a subpopulation, how long a member stays
-    * and how long a newcomer is safe are those of HGS-CVRP, but the removals come one per insertion instead of
-    * lambda at once: the parents a tournament draws from change little from one insertion to the next, and
+    * period, which ends once gracePeriod more members have entered after them. The best member is never
+    * removed; of equally bad ones, the first. With subpopSize = mu + lambda / 2 and gracePeriod = lambda / 2,
+    * the size of a subpopulation, how long a member stays and how long a newcomer is safe are on average those
+    * of HGS-CVRP, but the removals come one per insertion instead of lambda at once: the parents a tournament
+    * draws from change little from one insertion to the next, and
     * the master thread of a parallel search has no burst of removals to do while the workers wait.
     * Between two removals, the positions after an inserted or removed member move together and only a few
     * contributions change, so the ranking by contribution stays almost sorted, and an insertion sort restores
@@ -204,27 +202,29 @@ class Population
 
    /* AUTOTUNE (see AlgorithmParameters::autotune)
     * The fewer GA iterations a budget affords, the better a smaller population does: below about 1,000
-    * iterations, halving mu and lambda and starting from 2 * mu individuals gives shorter networks, and up to
-    * about 2,500, starting from 2 * mu individuals instead of 4 * mu does (measurements of 2026-12-09 on
-    * OptiWindNet problems, artifacts/search-experiments/short_time). The decision is taken once per solve,
+    * iterations, halving the subpopulations and the grace period and starting from as many individuals as a
+    * halved subpopulation holds gives shorter networks, and up to about 2,500, starting from subpopSize
+    * individuals instead of 2 * subpopSize does (measurements of 2026-12-09 on OptiWindNet problems,
+    * artifacts/search-experiments/short_time, made with HGS-CVRP's mu and lambda and initial populations of
+    * 24, 2 * mu and 4 * mu individuals, within 10% of these). The decision is taken once per solve,
     * after the first probeSize() initial individuals, which every level builds, from their cost and the
     * budget left; it holds for the restarts. */
    std::string tuning = "off";                  // "off", or the level chosen: "short", "medium" or "long" ("pending" until decided)
 
    // Initial individuals built before autotune decides: those of the short level
-   int probeSize() const { return 2 * std::max(2, muGiven / 2); }
+   int probeSize() const { return std::max(2, subpopSizeGiven / 2); }
 
    // Individuals of an initial population, or -1 while autotune has not decided
    int initialTarget() const { return initialSize; }
 
    // Chooses the level from the active solve time of one initial individual (0 if unmeasured), the individuals of
    // the population so far and the active solve time left to the solve over all its workers (thread-seconds), and
-   // applies it to params.ap.mu, params.ap.lambda and the initial size. Without autotune, keeps the parameters
-   // and 4 * mu initial individuals
+   // applies it to params.ap.subpopSize, params.ap.gracePeriod and the initial size. Without autotune, keeps the
+   // parameters and 2 * subpopSize initial individuals
    void decideTuning(double perIndividual, int built, double remainingThreadSeconds);
 
    // Whether to build initial individuals beyond the chosen size (autotune only): while the population holds
-   // fewer than 2 search-feasible individuals and no feasible solution, up to 4 * mu individuals and a quarter
+   // fewer than 2 search-feasible individuals and no feasible solution, up to 2 * subpopSize individuals and a quarter
    // of the time limit, since the initial population is the main source of feasible material when the
    // search rarely produces any (rings with non-unit inflows, say)
    bool needsMoreInitial(int built) const;
@@ -310,10 +310,10 @@ class Population
    // Distance measure between two individuals, used for diversity calculations
    double brokenPairsDistance(const Individual & indiv1, const Individual & indiv2) const;
 
-   // Returns the average diversity value among the 50% best individuals in the subpopulation
+   // Average diversity contribution of the members of pop (-1 if it has fewer than 2)
    double getDiversity(const SubPopulation & pop);
 
-   // Returns the average solution value among the 50% best individuals in the subpopulation
+   // Average penalized cost of the members of pop (-1 if it has none)
    double getAverageCost(const SubPopulation & pop) const;
 
    // Constructor

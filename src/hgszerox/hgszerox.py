@@ -500,12 +500,21 @@ def solve(
             other pool entries that may dominate a solution in length and
             per-root blockage. ``0`` keeps only undominated solutions.
 
+            ``subpop_size`` (default ``45``) is the number of members of each
+            subpopulation (feasible and infeasible): every insertion beyond
+            that removes the worst member by biased fitness among those past
+            their ``grace_period`` (default ``20``), the number of insertions
+            into its subpopulation during which a new member is not removed.
+            HGS-CVRP's ``mu`` and ``lambda`` correspond to ``subpop_size -
+            grace_period`` and ``2 * grace_period``.
+
             ``autotune`` (default ``True``) sizes the population for the
-            budget: once the first 24 initial individuals are built, it
-            estimates the iterations that ``time_limit`` and ``max_iter``
-            leave, and for few of them halves ``mu`` and ``lambda_`` and starts
-            from fewer individuals (see ``Solution.tuning``). ``False`` keeps
-            ``mu``, ``lambda_`` and ``4 * mu`` initial individuals.
+            budget: once the first ``subpop_size // 2`` initial individuals
+            are built, it estimates the iterations that ``time_limit`` and
+            ``max_iter`` leave, and for few of them halves ``subpop_size`` and
+            ``grace_period`` and starts from fewer individuals (see
+            ``Solution.tuning``). ``False`` keeps ``subpop_size``,
+            ``grace_period`` and ``2 * subpop_size`` initial individuals.
 
             Stopping and restarts: the search stops as soon as any active limit
             is reached — ``time_limit > 0`` (seconds of active solve time: CPU

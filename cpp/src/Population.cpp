@@ -42,7 +42,7 @@ void ProximityTable::offer(int a, int b, double distance)
 
 void ProximityTable::refreshContribution(int slot)
 {
-	// As averageClosest, whose n nearest are always within those kept when n is nClose
+	// The nearest members kept are all the others when they are fewer than nClose
 	const int size = std::min<int>(nClose, (int)members.size() - 1);
 	const Neighbor * near = &nearest[size_t(slot) * size_t(nClose)];
 	double sum = 0.;
@@ -90,27 +90,6 @@ void ProximityTable::clear()
 	for (int slot = capacity - 1; slot >= 0; slot--) freeSlots.push_back(slot);
 }
 
-double ProximityTable::averageClosest(int slot, int n) const
-{
-	const int size = std::min<int>(n, (int)members.size() - 1);
-	double result = 0.;
-	if (size <= nNearest[size_t(slot)])
-	{
-		const Neighbor * near = &nearest[size_t(slot) * size_t(nClose)];
-		for (int i = 0; i < size; i++) result += near[i].distance;
-	}
-	else
-	{
-		std::vector < double > row;
-		row.reserve(members.size());
-		for (const int other : members)
-			if (other != slot) row.push_back(distances[size_t(slot) * size_t(capacity) + size_t(other)]);
-		std::partial_sort(row.begin(), row.begin() + size, row.end());
-		for (int i = 0; i < size; i++) result += row[size_t(i)];
-	}
-	return result / (double)size;
-}
-
 void ProximityTable::grow(int minCapacity)
 {
 	const auto oldCapacity = size_t(capacity);
@@ -134,7 +113,7 @@ void Population::decideTuning(double perIndividual, int built, double remainingT
 	if (!params.ap.autotune)
 	{
 		tuning = "off";
-		initialSize = 4 * muGiven;
+		initialSize = 2 * subpopSizeGiven;
 		return;
 	}
 
@@ -145,10 +124,10 @@ void Population::decideTuning(double perIndividual, int built, double remainingT
 	constexpr double kShortIterations = 1000.;
 	constexpr double kLongIterations = 2500.;
 
-	// GA iterations of the budget left if the population started from 4 * mu individuals
+	// GA iterations of the budget left if the population started from 2 * subpopSize individuals
 	double iterations = -1.;
 	if (params.ap.timeLimit > 0. && perIndividual > 0.)
-		iterations = std::max(0., remainingThreadSeconds - std::max(0, 4 * muGiven - built) * perIndividual)
+		iterations = std::max(0., remainingThreadSeconds - std::max(0, 2 * subpopSizeGiven - built) * perIndividual)
 			/ (kIterationCostRatio * perIndividual);
 	else if (params.ap.timeLimit > 0. && built == 0)
 		iterations = 0.;
@@ -157,28 +136,28 @@ void Population::decideTuning(double perIndividual, int built, double remainingT
 	if (iterations < 0. || iterations >= kLongIterations)
 	{
 		tuning = "long";
-		initialSize = 4 * muGiven;
+		initialSize = 2 * subpopSizeGiven;
 	}
 	else if (iterations >= kShortIterations)
 	{
 		tuning = "medium";
-		initialSize = 2 * muGiven;
+		initialSize = subpopSizeGiven;
 	}
 	else
 	{
 		tuning = "short";
-		params.ap.mu = std::max(2, muGiven / 2);
-		params.ap.lambda = std::max(1, params.ap.lambda / 2);
-		initialSize = 2 * params.ap.mu;
+		params.ap.subpopSize = std::max(2, subpopSizeGiven / 2);
+		params.ap.gracePeriod = std::min(params.ap.gracePeriod / 2, params.ap.subpopSize - 1);
+		initialSize = params.ap.subpopSize;
 	}
 	if (params.verbose)
-		params.log() << "----- AUTOTUNE: " << tuning << " (about " << std::max(0., iterations) << " iterations): mu " << params.ap.mu
-			<< ", lambda " << params.ap.lambda << ", " << initialSize << " initial individuals" << std::endl;
+		params.log() << "----- AUTOTUNE: " << tuning << " (about " << std::max(0., iterations) << " iterations): subpopulations of "
+			<< params.ap.subpopSize << ", grace period " << params.ap.gracePeriod << ", " << initialSize << " initial individuals" << std::endl;
 }
 
 bool Population::needsMoreInitial(int built) const
 {
-	if (!params.ap.autotune || built >= 4 * muGiven) return false;
+	if (!params.ap.autotune || built >= 2 * subpopSizeGiven) return false;
 	if (feasibleSubpop.size() >= 2 || bestSolutionOverall.eval.isFeasible) return false;
 	return params.ap.timeLimit <= 0. || params.activeSeconds() < 0.25 * params.ap.timeLimit;
 }
@@ -271,8 +250,8 @@ bool Population::addIndividual(Individual * myIndividual, bool updateFeasible)
 		isNewBest = true;
 	}
 
-	// Survivor selection (more than one removal only where autotune has just reduced mu and lambda)
-	while ((int)subpop.size() > params.ap.mu + params.ap.lambda / 2) removeWorstBiasedFitness(subpop);
+	// Survivor selection (more than one removal only where autotune has just halved the subpopulations)
+	while ((int)subpop.size() > params.ap.subpopSize) removeWorstBiasedFitness(subpop);
 
 	return isNewBest;
 }
@@ -399,9 +378,9 @@ void Population::removeWorstBiasedFitness(SubPopulation & pop)
 	}
 
 	// No clone to remove first, as HGS-CVRP does: addIndividual keeps copies of members out. At least
-	// mu + 1 >= 2 members are past their grace period, as only the lambda / 2 newest are within it.
+	// n - gracePeriod >= 2 members are past their grace period, as only the gracePeriod newest are within it.
 	const long lastAdmission = diversity.nAdmitted - 1;
-	const long grace = params.ap.lambda / 2;
+	const long grace = params.ap.gracePeriod;
 	int worst = -1;
 	double worstFitness = -std::numeric_limits<double>::infinity();
 	for (int i = 1; i < n; i++)
@@ -605,21 +584,18 @@ double Population::brokenPairsDistance(const Individual & indiv1, const Individu
 
 double Population::getDiversity(const SubPopulation & pop)
 {
-	double average = 0.;
-	int size = std::min<int>(params.ap.mu, pop.size()); // Only monitoring the "mu" better solutions to avoid too much noise in the measurements
-	const ProximityTable & proximity = proximityOf(pop);
-	for (int i = 0; i < size; i++) average += proximity.averageClosest(pop[i]->proximitySlot, size);
-	if (size > 0) return average / (double)size;
-	else return -1.0;
+	if (pop.size() < 2) return -1.0;
+	double sum = 0.;
+	for (const double contribution : contributionsOf(pop)) sum += contribution;
+	return sum / (double)pop.size();
 }
 
 double Population::getAverageCost(const SubPopulation & pop) const
 {
-	double average = 0.;
-	int size = std::min<int>(params.ap.mu, pop.size()); // Only monitoring the "mu" better solutions to avoid too much noise in the measurements
-	for (int i = 0; i < size; i++) average += pop[i]->eval.penalizedCost;
-	if (size > 0) return average / (double)size;
-	else return -1.0;
+	if (pop.empty()) return -1.0;
+	double sum = 0.;
+	for (const Individual * indiv : pop) sum += indiv->eval.penalizedCost;
+	return sum / (double)pop.size();
 }
 
 Population::Population(Params & params, LocalSearch & localSearch)
@@ -628,7 +604,7 @@ Population::Population(Params & params, LocalSearch & localSearch)
 	  listFeasibilityLoad(params.ap.nIterPenaltyManagement),
 	  listFeasibilityGroups(params.ap.nIterPenaltyManagement),
 	  listFeasibilityLinks(params.ap.nIterPenaltyManagement),
-	  bestSolutionRestart(params), bestSolutionOverall(params), muGiven(params.ap.mu),
+	  bestSolutionRestart(params), bestSolutionOverall(params), subpopSizeGiven(params.ap.subpopSize),
 	  tuning(params.ap.autotune ? "pending" : "off")
 {
 }

@@ -111,8 +111,8 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
-| `mu` | `25` | Members of a subpopulation besides the `lambda_ // 2` newest: each holds `mu + lambda_ // 2`, and every insertion beyond that removes the worst member by biased fitness |
-| `lambda_` | `40` | Twice the grace period of a new member: it is not removed before `lambda_ // 2` more have entered its subpopulation |
+| `subpop_size` | `45` | Members of each subpopulation: every insertion beyond that removes the worst member by biased fitness among those past their grace period |
+| `grace_period` | `20` | Insertions into its subpopulation during which a new member is not removed (less than `subpop_size`; HGS-CVRP's `mu` and `lambda` are `subpop_size - grace_period` and `2 * grace_period`) |
 | `n_elite` | `4` | Number of elite individuals preserved for diversity |
 | `n_close` | `5` | Closest individuals considered for diversity contribution |
 | `n_iter_penalty_management` | `100` | Iterations between penalty updates |
@@ -130,7 +130,7 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 | `n_threads` | `1` | Worker threads per solve (`1` = all in the calling thread) |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
 | `pool_max_dominators` | `3` | Maximum number of other pool entries that may dominate a solution in length and per-root blockage (`0` keeps only undominated solutions) |
-| `autotune` | `True` | Size the population for the budget: halve `mu` and `lambda_` and start from fewer individuals when `time_limit` or `max_iter` leave few iterations (`False` keeps `mu`, `lambda_` and `4 * mu` initial individuals) |
+| `autotune` | `True` | Size the population for the budget: halve `subpop_size` and `grace_period` and start from fewer individuals when `time_limit` or `max_iter` leave few iterations (`False` keeps `subpop_size`, `grace_period` and `2 * subpop_size` initial individuals) |
 
 <!-- docs-usage-end -->
 ### Running Python tests

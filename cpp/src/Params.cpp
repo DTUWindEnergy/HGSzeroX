@@ -403,7 +403,7 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 	if (ap.poolMaxDominators < 0) throw std::invalid_argument("The maximum number of pool dominators must be non-negative.");
 
 	if (!data) throw std::invalid_argument("The prepared problem is missing.");
-	if (ap.mu < 1 || ap.mu > INT_MAX / 4 || ap.lambda < 0 || ap.lambda > INT_MAX - ap.mu || ap.nClose < 1 || ap.nElite < 0 ||
+	if (ap.subpopSize < 1 || ap.subpopSize > INT_MAX / 2 || ap.gracePeriod < 0 || ap.gracePeriod >= ap.subpopSize || ap.nClose < 1 || ap.nElite < 0 ||
 		ap.nIterNoImprovement < 1 || ap.maxIter < 0 || ap.maxRestarts < -1 || ap.nIterPenaltyManagement < 1 || ap.nIterTraces < 1 ||
 		!std::isfinite(ap.minRelImprovement) || ap.minRelImprovement < 0. || ap.minRelImprovement >= 1. ||
 		!std::isfinite(ap.timeLimit) || ap.timeLimit < 0.)

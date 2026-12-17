@@ -184,8 +184,8 @@ std::shared_ptr<const ProblemData> prepareProblem(const Problem & problem);
 
 // Parameters of the genetic search: AlgorithmParameters{} holds the defaults
 struct AlgorithmParameters {
-	int mu = 25;					// Members of a subpopulation besides the lambda / 2 newest: each holds mu + lambda / 2 (see Population, SURVIVOR SELECTION)
-	int lambda = 40;				// Twice the grace period of a new member: it is not removed before lambda / 2 more have entered its subpopulation
+	int subpopSize = 45;			// Members of each subpopulation: every insertion beyond that removes one (see Population, SURVIVOR SELECTION)
+	int gracePeriod = 20;			// Insertions into its subpopulation during which a new member is not removed (less than subpopSize)
 	int nElite = 4;				// Number of elite individuals
 	int nClose = 5;				// Number of closest solutions/individuals considered when calculating diversity contribution
 
@@ -216,7 +216,7 @@ struct AlgorithmParameters {
 	int nThreads = 1;				// Number of threads breeding and improving offspring (1 = all in the calling thread)
 	int poolSize = 65;				// Maximum number of solutions in the pool of feasible solutions (see Population::getFeasiblePool)
 	int poolMaxDominators = 3;		// Maximum number of other pool entries that may dominate a solution in length and per-root blockage
-	bool autotune = true;			// Size the population for the budget (see Population::decideTuning): false keeps mu, lambda and 4 * mu initial individuals
+	bool autotune = true;			// Size the population for the budget (see Population::decideTuning): false keeps subpopSize, gracePeriod and 2 * subpopSize initial individuals
 };
 
 // CPU time used so far by the calling thread, in seconds (Windows: sampled at clock ticks)

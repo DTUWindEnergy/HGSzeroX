@@ -75,8 +75,8 @@ static std::span<const T> rows(const Array& array) {
 }
 
 static void forEachAlgoParam(AlgorithmParameters& ap, auto&& fn) {
-    fn("mu", ap.mu);
-    fn("lambda_", ap.lambda);
+    fn("subpop_size", ap.subpopSize);
+    fn("grace_period", ap.gracePeriod);
     fn("n_elite", ap.nElite);
     fn("n_close", ap.nClose);
     fn("n_iter_penalty_management", ap.nIterPenaltyManagement);
