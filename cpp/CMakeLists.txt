@@ -12,6 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(
         src_files
+        src/Autotune.cpp
         src/Blockmap.cpp
         src/Genetic.cpp
         src/GeneticParallel.cpp
@@ -26,6 +27,7 @@ set(
 
 set(
         public_headers
+        include/hgszerox/Autotune.h
         include/hgszerox/Blockmap.h
         include/hgszerox/Genetic.h
         include/hgszerox/Individual.h

@@ -249,6 +249,10 @@ class Solution(PoolEntry):
         tuning: population size chosen by ``autotune``: ``'short'``,
             ``'medium'`` or ``'long'`` for budgets of few to many iterations,
             or ``'off'``.
+        tuning_iterations: number of iterations ``autotune`` expected the
+            budget to allow when it chose ``tuning``: ``inf`` without a
+            ``time_limit`` or ``max_iter``, ``nan`` when ``tuning`` is
+            ``'off'``.
         discovery_time: [s] active solve time when the best candidate was
             recorded.
         discovery_restart: number of population restarts performed when the
@@ -285,6 +289,7 @@ class Solution(PoolEntry):
         self.termination = result.termination
         self.time = result.time
         self.tuning = result.tuning
+        self.tuning_iterations = result.tuning_iterations
         self.log = result.log
         self.pool = _Pool(result.n_pool, result.pool_member)
 
@@ -506,14 +511,20 @@ def solve(
             their ``grace_period`` (default ``20``), the number of insertions
             into its subpopulation during which a new member is not removed.
             HGS-CVRP's ``mu`` and ``lambda`` correspond to ``subpop_size -
-            grace_period`` and ``2 * grace_period``.
+            grace_period`` and ``2 * grace_period``. Both apply only with
+            ``autotune=False``.
 
             ``autotune`` (default ``True``) sizes the population for the
-            budget: once the first ``subpop_size // 2`` initial individuals
-            are built, it estimates the iterations that ``time_limit`` and
-            ``max_iter`` leave, and for few of them halves ``subpop_size`` and
-            ``grace_period`` and starts from fewer individuals (see
-            ``Solution.tuning``). ``False`` keeps ``subpop_size``,
+            budget, and ignores ``subpop_size`` and ``grace_period``: its
+            levels were calibrated with subpopulations of 45 and a grace
+            period of 20, which it starts from. Once the first 22 initial
+            individuals are built, it estimates the iterations that
+            ``time_limit`` and ``max_iter`` leave and picks a level
+            (``Solution.tuning``, with the iterations it expected in
+            ``Solution.tuning_iterations``): ``'long'`` keeps 45 and 20 and
+            starts from 90 individuals, ``'medium'`` starts from 45, and
+            ``'short'``, below about 1,000 iterations, halves both to 22 and
+            10 and starts from 22. ``False`` uses ``subpop_size``,
             ``grace_period`` and ``2 * subpop_size`` initial individuals.
 
             Stopping and restarts: the search stops as soon as any active limit

@@ -6,6 +6,7 @@
 #ifndef POPULATION_H
 #define POPULATION_H
 
+#include "Autotune.h"
 #include "Individual.h"
 #include "LocalSearch.h"
 
@@ -200,28 +201,17 @@ class Population
    int nRestarts = 0;							// Restarts performed so far
    int iterInRestart = 0;						// Iterations of the current restart, counting the one in progress
 
-   /* AUTOTUNE (see AlgorithmParameters::autotune)
-    * The fewer GA iterations a budget affords, the better a smaller population does: below about 1,000
-    * iterations, halving the subpopulations and the grace period and starting from as many individuals as a
-    * halved subpopulation holds gives shorter networks, and up to about 2,500, starting from subpopSize
-    * individuals instead of 2 * subpopSize does (measurements of 2026-12-09 on OptiWindNet problems,
-    * artifacts/search-experiments/short_time, made with HGS-CVRP's mu and lambda and initial populations of
-    * 24, 2 * mu and 4 * mu individuals, within 10% of these). The decision is taken once per solve,
-    * after the first probeSize() initial individuals, which every level builds, from their cost and the
-    * budget left; it holds for the restarts. */
-   std::string tuning = "off";                  // "off", or the level chosen: "short", "medium" or "long" ("pending" until decided)
+   // The population the solve starts from (see Autotune), with level "pending" until autotune decides
+   Tuning tuning;
 
    // Initial individuals built before autotune decides: those of the short level
-   int probeSize() const { return std::max(2, subpopSizeGiven / 2); }
+   int probeSize() const { return Autotune::probeSize(subpopSizeGiven); }
 
    // Individuals of an initial population, or -1 while autotune has not decided
    int initialTarget() const { return initialSize; }
 
-   // Chooses the level from the active solve time of one initial individual (0 if unmeasured), the individuals of
-   // the population so far and the active solve time left to the solve over all its workers (thread-seconds), and
-   // applies it to params.ap.subpopSize, params.ap.gracePeriod and the initial size. Without autotune, keeps the
-   // parameters and 2 * subpopSize initial individuals
-   void decideTuning(double perIndividual, int built, double remainingThreadSeconds);
+   // Sizes the population as tuning says: params.ap.subpopSize, params.ap.gracePeriod and the initial size
+   void applyTuning(const Tuning & tuning);
 
    // Whether to build initial individuals beyond the chosen size (autotune only): while the population holds
    // fewer than 2 search-feasible individuals and no feasible solution, up to 2 * subpopSize individuals and a quarter

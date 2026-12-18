@@ -10,7 +10,7 @@ void Genetic::run()
 	if (params.nTerminals == 1)
 	{
 		population.addIndividual(Individual(params, std::vector < std::vector < int > >{{0}}, true), false);
-		population.decideTuning(0., 1, 0.);
+		population.applyTuning(Autotune::decide(params, 0., 1, 0.));
 		termination = "singleton";
 		activeTime = params.activeSeconds();
 		return;

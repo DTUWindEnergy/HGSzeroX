@@ -103,7 +103,7 @@ The search stops as soon as any active stopping criterion is met:
 2. **Total iterations (`max_iter > 0`)** → `termination == "iteration_limit"`
 3. **Stagnation after `max_restarts` restarts (`max_restarts >= 0`)**: `n_iter_no_improvement` consecutive iterations pass without a relative cost improvement of at least `min_rel_improvement`, and `max_restarts` population restarts have already been performed → `termination == "no_improvement"`
 
-`Solution` reports how the search went: `time` (active solve time), `tuning` (the population size chosen by `autotune`), `iterations` (total across restarts), `n_restarts`, and when the best candidate was recorded: `discovery_time`, `discovery_restart` (restarts performed by then) and `discovery_iter` (iterations of that restart by then, counting the one in progress; `0` for a member of its initial population or an initial solution).
+`Solution` reports how the search went: `time` (active solve time), `tuning` (the population size chosen by `autotune`) and `tuning_iterations` (the iterations it expected the budget to allow), `iterations` (total across restarts), `n_restarts`, and when the best candidate was recorded: `discovery_time`, `discovery_restart` (restarts performed by then) and `discovery_iter` (iterations of that restart by then, counting the one in progress; `0` for a member of its initial population or an initial solution).
 
 When stagnation occurs before `max_restarts` is reached (or whenever `max_restarts == -1`, the default), the population is restarted and the no-improvement counter resets. Because `max_restarts` defaults to `-1` (unlimited restarts), at least one stopping criterion must be active (`time_limit > 0`, `max_iter > 0`, or `max_restarts >= 0`); otherwise `ValueError` / `std::invalid_argument` is raised.
 
@@ -111,8 +111,8 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
-| `subpop_size` | `45` | Members of each subpopulation: every insertion beyond that removes the worst member by biased fitness among those past their grace period |
-| `grace_period` | `20` | Insertions into its subpopulation during which a new member is not removed (less than `subpop_size`; HGS-CVRP's `mu` and `lambda` are `subpop_size - grace_period` and `2 * grace_period`) |
+| `subpop_size` | `45` | Members of each subpopulation: every insertion beyond that removes the worst member by biased fitness among those past their grace period (ignored when `autotune` is on) |
+| `grace_period` | `20` | Insertions into its subpopulation during which a new member is not removed (less than `subpop_size`; HGS-CVRP's `mu` and `lambda` are `subpop_size - grace_period` and `2 * grace_period`; ignored when `autotune` is on) |
 | `n_elite` | `4` | Number of elite individuals preserved for diversity |
 | `n_close` | `5` | Closest individuals considered for diversity contribution |
 | `n_iter_penalty_management` | `100` | Iterations between penalty updates |
@@ -130,7 +130,7 @@ When stagnation occurs before `max_restarts` is reached (or whenever `max_restar
 | `n_threads` | `1` | Worker threads per solve (`1` = all in the calling thread) |
 | `pool_size` | `65` | Maximum number of solutions kept in `pool` |
 | `pool_max_dominators` | `3` | Maximum number of other pool entries that may dominate a solution in length and per-root blockage (`0` keeps only undominated solutions) |
-| `autotune` | `True` | Size the population for the budget: halve `subpop_size` and `grace_period` and start from fewer individuals when `time_limit` or `max_iter` leave few iterations (`False` keeps `subpop_size`, `grace_period` and `2 * subpop_size` initial individuals) |
+| `autotune` | `True` | Size the population for the budget, ignoring `subpop_size` and `grace_period`: from the subpopulations of 45 and grace period of 20 it was calibrated with, start from 90, 45 or 22 individuals, the last with both halved, as `time_limit` or `max_iter` leave many, some or few iterations (`False` uses `subpop_size`, `grace_period` and `2 * subpop_size` initial individuals) |
 
 <!-- docs-usage-end -->
 ### Running Python tests

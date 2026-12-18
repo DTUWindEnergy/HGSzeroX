@@ -147,6 +147,7 @@ NB_MODULE(_core, m) {
         .def_ro("n_crossings", &PyResult::crossings)
         .def_ro("time", &PyResult::activeTime)
         .def_ro("tuning", &PyResult::tuning)
+        .def_ro("tuning_iterations", &PyResult::tuningIterations)
         .def_ro("termination", &PyResult::termination)
         .def_ro("discovery_time", &PyResult::discoveryTime)
         .def_ro("discovery_iter", &PyResult::discoveryIter)

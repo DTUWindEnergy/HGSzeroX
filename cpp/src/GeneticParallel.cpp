@@ -327,7 +327,7 @@ void Genetic::search()
 
 	// Autotune decides after the first probeSize() individuals, unless the budget is a number of iterations only
 	if (population.initialTarget() < 0 && (!params.ap.autotune || params.ap.timeLimit <= 0. || nGiven >= population.probeSize()))
-		population.decideTuning(0., nGiven, 0.);
+		population.applyTuning(Autotune::decide(params, 0., nGiven, 0.));
 	auto initialGoal = [&] { return population.initialTarget() >= 0 ? population.initialTarget() : population.probeSize(); };
 	int nGivenInEpoch = nGiven;	// Given solutions in the population of the current epoch (none after a restart)
 	int nRandomDispatched = 0;		// Initial individuals dispatched in the current epoch
@@ -494,8 +494,8 @@ void Genetic::search()
 				probeSeconds += job->cpuSeconds;
 				if (nGiven + nRandomCommitted >= population.probeSize())
 				{
-					population.decideTuning(probeSeconds / nRandomCommitted, nGiven + nRandomCommitted,
-						(params.ap.timeLimit - params.activeSeconds()) * nWorkers);
+					population.applyTuning(Autotune::decide(params, probeSeconds / nRandomCommitted, nGiven + nRandomCommitted,
+						(params.ap.timeLimit - params.activeSeconds()) * nWorkers));
 					nRandomPending = std::max(0, population.initialTarget() - nGiven - nRandomDispatched);
 				}
 			}
@@ -553,7 +553,7 @@ void Genetic::search()
 	pool.stop();
 	nIterations = nIter;
 	activeTime = params.activeSeconds();
-	if (population.initialTarget() < 0) population.decideTuning(0., 0, 0.);
+	if (population.initialTarget() < 0) population.applyTuning(Autotune::decide(params, 0., 0, 0.));
 
 	if (params.verbose)
 	{

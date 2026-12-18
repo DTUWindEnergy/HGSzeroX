@@ -52,7 +52,8 @@ struct SolveResult
 	double rootLoadViolation = 0.;
 	double discoveryTime = 0.;               // Active solve time when the best candidate was recorded
 	double activeTime = 0.;                  // Active solve time, which timeLimit bounds (see Params::activeSeconds)
-	std::string tuning;                      // Autotune level: "off", "short", "medium" or "long" (see Population::decideTuning)
+	std::string tuning;                      // Autotune level: "off", "short", "medium" or "long" (see Autotune)
+	double tuningIterations = 0.;            // GA iterations autotune expected of the budget when it chose the level (infinite without a limit, NaN when off)
 	// Search position when the best candidate was recorded: restarts performed, and iterations of that restart counting
 	// the one in progress (0: while building its population, or from the initial solutions)
 	int discoveryRestart = 0, discoveryIter = 0;

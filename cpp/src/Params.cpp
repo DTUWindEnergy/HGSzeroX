@@ -4,6 +4,7 @@
 // Derived from HGS-CVRP: https://github.com/vidalt/HGS-CVRP
 
 #include "Params.h"
+#include "Autotune.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -414,6 +415,12 @@ Params::Params(std::shared_ptr<const ProblemData> prepared, const AlgorithmParam
 		!(ap.penaltyDecrease > 0. && ap.penaltyDecrease <= 1.) ||
 		!std::isfinite(ap.penaltyIncrease) || ap.penaltyIncrease < 1.)
 		throw std::invalid_argument("Invalid penalty adaptation parameters.");
+	// Autotune sizes the population from the subpopulation size and grace period it was calibrated with
+	if (ap.autotune)
+	{
+		this->ap.subpopSize = Autotune::kSubpopSize;
+		this->ap.gracePeriod = Autotune::kGracePeriod;
+	}
 	nTerminals = data->nTerminals;
 	maxGroups = data->maxGroups;
 	topology = data->topology;

@@ -111,7 +111,8 @@ SolveResult solveProblem(std::shared_ptr<const ProblemData> problem, const Algor
 	result.unavailable = eval.nUnavailable;
 	result.crossings = eval.nCrossings;
 	result.activeTime = solver.activeTime;
-	result.tuning = solver.population.tuning;
+	result.tuning = solver.population.tuning.level;
+	result.tuningIterations = solver.population.tuning.expectedIterations;
 	result.discoveryTime = best->discoveryTime;
 	result.discoveryIter = best->discoveryIter;
 	result.discoveryRestart = best->discoveryRestart;

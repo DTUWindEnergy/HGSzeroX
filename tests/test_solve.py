@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import itertools
+import math
 
 import numpy as np
 import pytest
@@ -816,6 +817,32 @@ def test_autotune_sizes_the_population_for_the_iteration_budget():
     assert tuning(max_iter=300, autotune=False) == 'off'
     # Without a budget, the population keeps its size
     assert tuning(n_iter_no_improvement=200, max_restarts=0) == 'long'
+
+
+def test_autotune_ignores_the_given_population_size():
+    problem = instances.load('toy')
+
+    def solve(**options):
+        return hgszerox.solve(**problem, capacity=4, seed=1, max_iter=300, **options)
+
+    given = {'subpop_size': 10, 'grace_period': 3}
+    assert bytes(solve(**given).linkbits) == bytes(solve().linkbits)
+    # 300 iterations make it short: the calibrated sizes halved, not the given ones
+    log = solve(**given, verbose=True).log
+    assert 'subpopulations of 22, grace period 10, 22 initial' in log
+
+
+def test_autotune_reports_the_iterations_it_expected():
+    problem = instances.load('toy')
+
+    def expected(**options):
+        solution = hgszerox.solve(**problem, capacity=4, seed=1, **options)
+        return solution.tuning_iterations
+
+    assert expected(max_iter=300) == 300
+    assert math.isnan(expected(max_iter=300, autotune=False))
+    assert math.isinf(expected(n_iter_no_improvement=200, max_restarts=0))
+    assert 0 < expected(time_limit=0.05) < math.inf
 
 
 def test_unavailable_links_behave_as_dropped_links():

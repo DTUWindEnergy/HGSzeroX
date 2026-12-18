@@ -108,51 +108,15 @@ void ProximityTable::grow(int minCapacity)
 	capacity = minCapacity;
 }
 
-void Population::decideTuning(double perIndividual, int built, double remainingThreadSeconds)
+void Population::applyTuning(const Tuning & chosen)
 {
-	if (!params.ap.autotune)
-	{
-		tuning = "off";
-		initialSize = 2 * subpopSizeGiven;
-		return;
-	}
-
-	// Active solve time of a GA iteration relative to an initial individual, whose local search starts from a
-	// random solution (median 0.46, 0.34 to 0.60 by size band, on the measurements above; the decision
-	// tolerates errors of 3x either way)
-	constexpr double kIterationCostRatio = 0.45;
-	constexpr double kShortIterations = 1000.;
-	constexpr double kLongIterations = 2500.;
-
-	// GA iterations of the budget left if the population started from 2 * subpopSize individuals
-	double iterations = -1.;
-	if (params.ap.timeLimit > 0. && perIndividual > 0.)
-		iterations = std::max(0., remainingThreadSeconds - std::max(0, 2 * subpopSizeGiven - built) * perIndividual)
-			/ (kIterationCostRatio * perIndividual);
-	else if (params.ap.timeLimit > 0. && built == 0)
-		iterations = 0.;
-	if (params.ap.maxIter > 0) iterations = (iterations < 0.) ? params.ap.maxIter : std::min<double>(iterations, params.ap.maxIter);
-
-	if (iterations < 0. || iterations >= kLongIterations)
-	{
-		tuning = "long";
-		initialSize = 2 * subpopSizeGiven;
-	}
-	else if (iterations >= kShortIterations)
-	{
-		tuning = "medium";
-		initialSize = subpopSizeGiven;
-	}
-	else
-	{
-		tuning = "short";
-		params.ap.subpopSize = std::max(2, subpopSizeGiven / 2);
-		params.ap.gracePeriod = std::min(params.ap.gracePeriod / 2, params.ap.subpopSize - 1);
-		initialSize = params.ap.subpopSize;
-	}
-	if (params.verbose)
-		params.log() << "----- AUTOTUNE: " << tuning << " (about " << std::max(0., iterations) << " iterations): subpopulations of "
-			<< params.ap.subpopSize << ", grace period " << params.ap.gracePeriod << ", " << initialSize << " initial individuals" << std::endl;
+	tuning = chosen;
+	params.ap.subpopSize = chosen.subpopSize;
+	params.ap.gracePeriod = chosen.gracePeriod;
+	initialSize = chosen.initialSize;
+	if (params.verbose && chosen.level != "off")
+		params.log() << "----- AUTOTUNE: " << chosen.level << " (about " << chosen.expectedIterations << " iterations): subpopulations of "
+			<< chosen.subpopSize << ", grace period " << chosen.gracePeriod << ", " << chosen.initialSize << " initial individuals" << std::endl;
 }
 
 bool Population::needsMoreInitial(int built) const
@@ -605,7 +569,7 @@ Population::Population(Params & params, LocalSearch & localSearch)
 	  listFeasibilityGroups(params.ap.nIterPenaltyManagement),
 	  listFeasibilityLinks(params.ap.nIterPenaltyManagement),
 	  bestSolutionRestart(params), bestSolutionOverall(params), subpopSizeGiven(params.ap.subpopSize),
-	  tuning(params.ap.autotune ? "pending" : "off")
+	  tuning{.level = params.ap.autotune ? "pending" : "off", .expectedIterations = std::numeric_limits<double>::quiet_NaN()}
 {
 }
 
