@@ -211,7 +211,7 @@ class Population
    int initialTarget() const { return initialSize; }
 
    // Sizes the population as tuning says: params.ap.subpopSize, params.ap.gracePeriod and the initial size
-   void applyTuning(const Tuning & tuning);
+   void applyTuning(const Tuning & chosen);
 
    // Whether to build initial individuals beyond the chosen size (autotune only): while the population holds
    // fewer than 2 search-feasible individuals and no feasible solution, up to 2 * subpopSize individuals and a quarter
