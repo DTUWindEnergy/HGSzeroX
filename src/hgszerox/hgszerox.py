@@ -225,10 +225,9 @@ class Solution(PoolEntry):
             used: the
             ``crossing_pairs`` with both links used, plus ``u * (u - 1) / 2``
             for each of the ``crossing_triples`` with ``u`` links used.
-        n_unavailable: number of consecutive terminals of a group that are not
-            an available inter-terminal link (a pair of ``links`` not in
-            ``unavailable``), plus the feeder links used that are in
-            ``unavailable``.
+        n_unavailable: number of unavailable links used. Count each consecutive
+            pair of terminals missing from ``links`` and each inter-terminal
+            or feeder link listed in ``unavailable``.
         load_violation: load outside the group bounds (``capacity``, or the
             ``balanced`` range), plus a ring's arm load in excess of
             ``capacity``, summed over the groups.
@@ -425,11 +424,10 @@ def solve(
 ) -> Solution:
     """Find a short network of groups connecting the terminals to the roots.
 
-    Only the inter-terminal links and the feeder links not in ``unavailable``
-    may be used, no two inter-terminal links of a crossing pair or triple may
-    both be used, and the feeder link counts and the loads must be within the
-    bounds: the search penalizes solutions that break these rules and never
-    returns one as feasible.
+    A feasible solution uses only available inter-terminal and feeder links.
+    It uses at most one link from each specified crossing pair or triple and
+    respects the bounds on feeder counts and loads. The search penalizes
+    violations and marks solutions with violations as infeasible.
 
     Args:
         coords: coordinates of the ``T`` terminals, then of any extra points
@@ -444,26 +442,25 @@ def solve(
             (a ring holds up to ``2 * capacity`` total load).
         topology: ``'radial'`` (subtrees) or ``'ringed'`` (rings).
         inflow: (T,) integer inflow of each terminal (one each if ``None``).
-        unavailable: inter-terminal and feeder links that may not be used, as
-            linkbits positions (see :class:`PoolEntry`): ``e`` for
-            inter-terminal link ``e`` and ``E + t * R + r`` for the feeder link
-            of terminal ``t`` to root ``r``.
-            A solution using one is infeasible, and it is priced at its length
-            in ``link_length`` or ``d2root``. All lengths must be finite and
-            non-negative.
+        unavailable: zero-based bit positions of links to exclude (see
+            :class:`PoolEntry`). By default, all links in ``links`` and all
+            terminal-to-root feeder links are available. Use ``e`` for row
+            ``e`` of ``links`` and ``E + t * R + r`` for the feeder link from
+            terminal ``t`` to root ``r``. An excluded link makes a solution
+            infeasible but still contributes its length to the total.
+            All lengths must be finite and non-negative.
         blockage_targets: optional integer array of shape ``(T, R)`` (or
             ``(T,)`` when ``R == 1``) overriding the geometric blockage target
             of each ``(t, r)``: ``-1`` excludes ``(t, r)``, otherwise a row of
             ``coords`` before the roots (a terminal or an extra point).
-        crossing_pairs: (P, 2) inter-terminal links that cross, each link in
-            at most one
-            pair: a Delaunay link and the diagonal of the quadrilateral around
-            it.
-        crossing_triples: (Q, 3) inter-terminal links that cross pairwise,
-            ``-1`` for a
-            missing member, each link in at most two triples: the diagonals
-            across the sides of a triangle. No two links may cross in more
-            than one pair or triple.
+        crossing_pairs: (P, 2) row indices in ``links`` for each crossing
+            pair (a Delaunay link and the diagonal crossing it). Each link
+            may appear in at most one pair.
+        crossing_triples: (Q, 3) row indices in ``links`` for each set of
+            pairwise crossing diagonals across the sides of a triangle.
+            Use ``-1`` for a missing member. Each link may appear in at most
+            two triples. No two links may occur together in more than one
+            pair or triple.
         balanced: keep the loads of the ``g`` groups within
             ``[floor(T / g), ceil(T / g)]`` (unit inflows only).
         feeders_lb: minimum number of feeder links, over all roots. A subtree
@@ -489,10 +486,9 @@ def solve(
         initial_linkbits: initial solutions of the search, each packed
             big-endian ``linkbits`` (see :class:`PoolEntry`) of length
             ``ceil((E + T * R) / 8)``. Solutions must satisfy all load, feeder
-            link, root, and crossing constraints; unavailable inter-terminal or
-            feeder links are
-            accepted into the infeasible subpopulation and
-            immediately repaired before the search starts.
+            count, root, and crossing constraints. The solver adds solutions
+            that use unavailable links to the infeasible subpopulation and
+            attempts to repair them before the search starts.
         verbose: write the search progress to the log.
         log_callback: callable receiving each log line.
         **algorithm_parameters: search parameters (see
