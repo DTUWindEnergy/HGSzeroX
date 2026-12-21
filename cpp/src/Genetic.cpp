@@ -366,8 +366,11 @@ void Genetic::crossoverSREX(Individual & result, const Individual & parent1, con
 		{
 			const auto & seq = cand[size_t(r)];
 			totalCost += candFeeder[size_t(r)] + pricing.loadPenalty(candLoad[size_t(r)]);
-			for (auto [a, b] : seq | std::views::pairwise)
+			for (size_t k = 1; k < seq.size(); k++)
+			{
+				const int a = seq[k - 1], b = seq[k];
 				totalCost += pricing.cost(a, b);
+			}
 		}
 		return totalCost;
 	};

@@ -13,9 +13,11 @@ void Pricing::select(const Penalties & penalties)
 {
 	weights = penalties;
 	nSelections++;
-	auto * found = std::ranges::find(tables, penalties.link, &Tables::linkPenalty);
-	Tables & selected = (found != tables.end()) ? *found : *std::ranges::min_element(tables, {}, &Tables::lastUse);
-	if (found == tables.end())
+	// An index, as the iterators of std::array are pointers in some standard libraries and classes in others (MSVC)
+	const auto found = size_t(std::ranges::find(tables, penalties.link, &Tables::linkPenalty) - tables.begin());
+	const bool isCached = found < tables.size();
+	Tables & selected = isCached ? tables[found] : *std::ranges::min_element(tables, {}, &Tables::lastUse);
+	if (!isCached)
 	{
 		const auto N = size_t(stride), R = size_t(data.nRoots);
 		selected.link.resize(N * N);

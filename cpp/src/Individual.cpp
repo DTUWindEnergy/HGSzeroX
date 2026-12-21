@@ -153,8 +153,9 @@ void Individual::evaluateCompleteCost(const Params & params, int knownCrossings)
 		if (group.empty()) continue;
 		const int first = group.front(), last = group.back();
 		double load = data.inflow[first];
-		for (auto [a, b] : group | std::views::pairwise)
+		for (size_t k = 1; k < group.size(); k++)
 		{
+			const int a = group[k - 1], b = group[k];
 			eval.length += params.pairLength(a, b);
 			const int e = params.pairLink(a, b);
 			if (e >= 0)

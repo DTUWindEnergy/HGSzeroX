@@ -1403,8 +1403,9 @@ double LocalSearch::sequenceCost(const std::vector < int > & sequence, RootPair 
 	if (sequence.empty()) { if (outLoad) *outLoad = 0.; return 0.; }
 	double linkCost = 0.;
 	double load = data->inflow[sequence[0]];
-	for (auto [a, b] : sequence | std::views::pairwise)
+	for (size_t k = 1; k < sequence.size(); k++)
 	{
+		const int a = sequence[k - 1], b = sequence[k];
 		linkCost += cost(a, b);
 		load += data->inflow[b];
 	}
@@ -1451,8 +1452,11 @@ double LocalSearch::exactSwapStarCost(const SwapStarElement & move, LinkChange &
 		auto pairs = [](const std::vector < int > & a, const std::vector < int > & b) {
 			std::vector < std::pair < int, int > > result;
 			for (const std::vector < int > * sequence : {&a, &b})
-				for (auto [p, q] : *sequence | std::views::pairwise)
+				for (size_t k = 1; k < sequence->size(); k++)
+				{
+					const int p = (*sequence)[k - 1], q = (*sequence)[k];
 					result.emplace_back(std::min(p, q), std::max(p, q));
+				}
 			std::ranges::sort(result);
 			return result;
 		};
@@ -1676,8 +1680,9 @@ void LocalSearch::loadIndividual(const Individual & indiv)
 	{
 		std::ranges::fill(crossCount, 0);
 		for (const std::vector < int > & group : indiv.chromR)
-			for (auto [a, b] : group | std::views::pairwise)
+			for (size_t k = 1; k < group.size(); k++)
 			{
+				const int a = group[k - 1], b = group[k];
 				const int e = linkOf(a, b);
 				if (e >= 0) { currentCrossings += crossCount[e]; activateLink(e, 1, false); }
 			}
