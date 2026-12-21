@@ -1217,11 +1217,23 @@ bool LocalSearch::swapStar()
 			const double deltaPen = (u.inflow == v.inflow) ? 0.
 				: deltaInterRouteLoads(routeU->load + v.inflow - u.inflow, routeV->load + u.inflow - v.inflow);
 
-			// Quick filter: possibly early elimination of many SWAP* due to the load penalties and bounds on insertion costs
+			// Costs of reinserting in place: v where u was in route U, and u where v was in route V
+			auto inPlaceCost = [&](const SwapNode & rem, double inPlaceLink, int inCour, RootPair targetRoot) -> double {
+				double c = inPlaceLink - rem.costPrevNext;
+				if (rem.isEnd)
+					c += feederCost(afterInsertion(rem.endsWithout, rem.prev, inCour, inCour, 1), targetRoot) - rem.feederWithout;
+				return c;
+			};
+			const double inPlaceU = inPlaceCost(u, rowUprev[v.cour] + rowUnext[v.cour], v.cour, rURoot);
+			const double inPlaceV = inPlaceCost(v, rowU[v.prevCour] + rowU[v.nextCour], u.cour, rVRoot);
+
+			// Quick filter: possibly early elimination of many SWAP* due to the load penalties and bounds on insertion costs.
+			// A reinsertion in place may cost less than nothing: it takes back the link penalty of a removal that joins
+			// two terminals without an inter-terminal link, or the penalty of a feeder link the removal makes the route use
 			const double base = deltaPen + u.deltaRemoval + v.deltaRemoval;
-			if (base <= 0.)
+			if (base + std::min(0., inPlaceU) + std::min(0., inPlaceV) <= 0.)
 			{
-				auto bestReinsert = [&](const ThreeBestInsert * ins, const SwapNode & rem, double inPlaceLink, int inCour, RootPair targetRoot, Node * & outPos) -> double {
+				auto bestReinsert = [&](const ThreeBestInsert * ins, const SwapNode & rem, double costInPlace, Node * & outPos) -> double {
 					Node * pos = ins->bestLocation[0];
 					double best = ins->bestCost[0];
 					bool found = (pos != rem.node && pos != rem.prev);
@@ -1237,17 +1249,14 @@ bool LocalSearch::swapStar()
 							found = true;
 						}
 					}
-					double costInPlace = inPlaceLink - rem.costPrevNext;
-					if (rem.isEnd)
-						costInPlace += feederCost(afterInsertion(rem.endsWithout, rem.prev, inCour, inCour, 1), targetRoot) - rem.feederWithout;
 					if (!found || costInPlace < best) { pos = rem.prev; best = costInPlace; }
 					outPos = pos;
 					return best;
 				};
 				Node * bestPosU = nullptr;
-				const double extraV = bestReinsert(insUinV, v, rowU[v.prevCour] + rowU[v.nextCour], u.cour, rVRoot, bestPosU);
+				const double extraV = bestReinsert(insUinV, v, inPlaceV, bestPosU);
 				Node * bestPosV = nullptr;
-				const double extraU = bestReinsert(v.bestInsertOther, u, rowUprev[v.cour] + rowUnext[v.cour], v.cour, rURoot, bestPosV);
+				const double extraU = bestReinsert(v.bestInsertOther, u, inPlaceU, bestPosV);
 
 				const double moveCost = base + extraU + extraV;
 				if (moveCost < myBestSwapStar.moveCost)
