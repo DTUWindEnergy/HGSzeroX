@@ -30,6 +30,11 @@ namespace
 
 using Clock = std::chrono::steady_clock;
 
+#ifdef _WIN32
+// Interval at which threadCpuSeconds() advances on Windows, in seconds: longer than most jobs
+constexpr double kCpuClockTick = 1. / 64.;
+#endif
+
 uint64_t splitmix64(uint64_t x)
 {
 	x += 0x9E3779B97F4A7C15ULL;
@@ -62,6 +67,9 @@ struct Job
 	bool hasRepaired = false;
 	bool repairFeasible = false;
 	double cpuSeconds = 0.;							// CPU time the worker spent on the job
+#ifdef _WIN32
+	double wallSeconds = 0.;						// Wall-clock time the worker spent on the job
+#endif
 	std::exception_ptr error;
 
 	explicit Job(const Individual & prototype)
@@ -233,6 +241,9 @@ private:
 	void execute(Worker & worker, Job & job)
 	{
 		const double cpuBefore = threadCpuSeconds();
+#ifdef _WIN32
+		const Clock::time_point wallBefore = Clock::now();
+#endif
 		job.error = nullptr;
 		try
 		{
@@ -243,6 +254,9 @@ private:
 			job.error = std::current_exception();
 		}
 		job.cpuSeconds = threadCpuSeconds() - cpuBefore;
+#ifdef _WIN32
+		job.wallSeconds = std::chrono::duration<double>(Clock::now() - wallBefore).count();
+#endif
 	}
 
 	void markDone(Job * job)
@@ -333,6 +347,9 @@ void Genetic::search()
 	int nRandomDispatched = 0;		// Initial individuals dispatched in the current epoch
 	int nRandomCommitted = 0;		// Initial individuals committed before autotune decides, and their CPU time
 	double probeSeconds = 0.;
+#ifdef _WIN32
+	double probeWallSeconds = 0.;
+#endif
 	bool isGeneticStarted = false;	// Whether an offspring has been dispatched in the current epoch
 
 	std::deque < Individual > pendingRepairs;
@@ -492,8 +509,16 @@ void Genetic::search()
 			{
 				nRandomCommitted++;
 				probeSeconds += job->cpuSeconds;
+#ifdef _WIN32
+				probeWallSeconds += job->wallSeconds;
+#endif
 				if (nGiven + nRandomCommitted >= population.probeSize())
 				{
+#ifdef _WIN32
+					// The CPU clock may not have advanced at all: take the wall-clock time, but at most a tick above the
+					// CPU time, as it includes the time that other threads kept the worker off its core
+					probeSeconds = std::min(probeWallSeconds, probeSeconds + kCpuClockTick);
+#endif
 					population.applyTuning(Autotune::decide(params, probeSeconds / nRandomCommitted, nGiven + nRandomCommitted,
 						(params.ap.timeLimit - params.activeSeconds()) * nWorkers));
 					nRandomPending = std::max(0, population.initialTarget() - nGiven - nRandomDispatched);
